@@ -6,8 +6,8 @@
 104 RCDATA "tail.bin"
 
 1 VERSIONINFO
-FILEVERSION 1,2,9,0
-PRODUCTVERSION 1,2,9,0
+FILEVERSION 1,2,10,0
+PRODUCTVERSION 1,2,10,0
 FILETYPE 1
 BEGIN
     BLOCK "StringFileInfo"
@@ -15,12 +15,12 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "PureTune\0"
-            VALUE "FileVersion", "1.2.9\0"
+            VALUE "FileVersion", "1.2.10\0"
             VALUE "CompanyName", "i-han9\0"
             VALUE "LegalCopyright", "Copyright (c) 2026 i-han9\0"
             VALUE "OriginalFilename", "PureTune.exe\0"
             VALUE "ProductName", "PureTune\0"
-            VALUE "ProductVersion", "1.2.9\0"
+            VALUE "ProductVersion", "1.2.10\0"
         END
     END
     BLOCK "VarFileInfo"

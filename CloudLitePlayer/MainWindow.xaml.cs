@@ -162,6 +162,7 @@ public partial class MainWindow : Window
     // 共享冻结缓动函数：避免每次动画在 UI 线程分配新对象，同时允许 WPF 合成线程走零拷贝快速路径
     private static readonly CubicEase SharedEaseOutCubic = FreezeEase(new CubicEase { EasingMode = EasingMode.EaseOut });
     private static readonly CubicEase SharedEaseInOutCubic = FreezeEase(new CubicEase { EasingMode = EasingMode.EaseInOut });
+    private static readonly SineEase SharedEaseInOutSine = FreezeEase(new SineEase { EasingMode = EasingMode.EaseInOut });
     private static readonly CubicEase SharedEaseInCubic = FreezeEase(new CubicEase { EasingMode = EasingMode.EaseIn });
     private static readonly QuarticEase SharedEaseOutQuart = FreezeEase(new QuarticEase { EasingMode = EasingMode.EaseOut });
     private static readonly ExponentialEase SharedEaseOutExpo = FreezeEase(new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 4.5 });
@@ -5459,11 +5460,11 @@ public partial class MainWindow : Window
             return;
 
         int generation = _artworkGeneration;
-        int opening = _openLyricsAnimGen;
+        int opening = _lyricsTransitionGeneration;
         try
         {
             var cover = await _imageCache.GetLyricsCoverAsync(_lyricsCoverUrl, ct);
-            if (cover != null && generation == _artworkGeneration && opening == _openLyricsAnimGen &&
+            if (cover != null && generation == _artworkGeneration && opening == _lyricsTransitionGeneration &&
                 _isLyricsViewOpen && !_isInLowPowerBackground && !ct.IsCancellationRequested &&
                 (BigCoverImage.Source is not System.Windows.Media.Imaging.BitmapSource preview || cover.PixelWidth > preview.PixelWidth))
                 BigCoverImage.Source = cover;
@@ -6198,43 +6199,76 @@ public partial class MainWindow : Window
 
     #region Immersive Lyrics View & Ambient Animations
 
-    private int _openLyricsAnimGen;
+    private int _lyricsTransitionGeneration;
+
+    private void AnimateLyricsLayer(int generation, Action completed)
+    {
+        // 中途反向时接续当前合成值，避免从全亮或全透明重新开始。
+        bool opening = _isLyricsViewOpen;
+        bool hidden = ImmersiveLyricsLayer.Visibility != Visibility.Visible;
+        double opacity = hidden ? 0 : ImmersiveLyricsLayer.Opacity;
+        double y = hidden ? 36 : LyricsLayerTranslate.Y;
+        double targetOpacity = opening ? 1 : 0;
+        double targetY = opening ? 0 : 48;
+
+        ImmersiveLyricsLayer.CacheMode ??= new BitmapCache { RenderAtScale = 0.75 };
+        ImmersiveLyricsLayer.Opacity = opacity;
+        LyricsLayerTranslate.Y = y;
+        ImmersiveLyricsLayer.Visibility = Visibility.Visible;
+
+        // 退场末段先降到零，再结束位移，避免最后一帧仍能看到整页歌词。
+        var fade = new DoubleAnimation(opacity, targetOpacity, TimeSpan.FromMilliseconds(opening ? 240 : 190))
+        {
+            EasingFunction = opening ? SharedEaseOutCubic : SharedEaseInOutSine
+        };
+        var slide = new DoubleAnimation(y, targetY, TimeSpan.FromMilliseconds(opening ? 260 : 220))
+        {
+            EasingFunction = opening ? SharedEaseOutExpo : SharedEaseInOutSine
+        };
+        int fps = EffectiveAnimationFps;
+        Timeline.SetDesiredFrameRate(fade, fps);
+        Timeline.SetDesiredFrameRate(slide, fps);
+        slide.Completed += (_, _) =>
+        {
+            if (generation != _lyricsTransitionGeneration || opening != _isLyricsViewOpen) return;
+
+            // 固定最终值后再移除动画时钟。隐藏后才允许拆缓存、替换封面和解绑歌词。
+            ImmersiveLyricsLayer.Opacity = targetOpacity;
+            LyricsLayerTranslate.Y = targetY;
+            if (!opening) ImmersiveLyricsLayer.Visibility = Visibility.Collapsed;
+            ImmersiveLyricsLayer.BeginAnimation(OpacityProperty, null);
+            LyricsLayerTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            ImmersiveLyricsLayer.CacheMode = null;
+            completed();
+        };
+        ImmersiveLyricsLayer.BeginAnimation(OpacityProperty, fade);
+        LyricsLayerTranslate.BeginAnimation(TranslateTransform.YProperty, slide);
+    }
 
     private void OpenLyricsView_Click(object sender, RoutedEventArgs e)
     {
         if (_isLyricsViewOpen) return;
         EndBatchForNavigation();
         _isLyricsViewOpen = true;
-        int animGen = ++_openLyricsAnimGen;
+        int animGen = ++_lyricsTransitionGeneration;
         _ = UpgradeLyricsCoverAsync();
         UpdateNavIndicators();
 
-        // 先完成歌词绑定与状态同步，避免在 280ms 进场动画期间触发布局与重绘
+        // 先完成歌词绑定与状态同步，避免在进场动画期间触发布局与重绘
         if (!_lyricsBound)
             BindLyricsToVisualTree();
         UpdateActiveLyric(LyricPlaybackPosition);
 
         BigCurrentTimeText.Text = CurrentTimeText.Text;
         BigProgressFill.SetRatio(_currentProgressRatio);
-        BigCoverContainer.CacheMode = new BitmapCache { RenderAtScale = 1.25 };
+        BigCoverContainer.CacheMode ??= new BitmapCache { RenderAtScale = 1.25 };
 
         // 进场过渡期间暂缓动态背景/频谱海浪/封面律动，整层挂 0.75x GPU 纹理滑入淡入（4K/2K 显存拷贝减半，落定瞬间切回 1:1 原生锐利）
         PauseAmbientMotion();
         if (LyricsVisualizerHost != null)
             LyricsVisualizerHost.Visibility = Visibility.Collapsed;
-        ImmersiveLyricsLayer.CacheMode = new BitmapCache { RenderAtScale = 0.75 };
-        ImmersiveLyricsLayer.Opacity = 0;
-        ImmersiveLyricsLayer.Visibility = Visibility.Visible;
-
-        int openFps = EffectiveAnimationFps;
-        var openFade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240)) { EasingFunction = SharedEaseOutCubic };
-        Timeline.SetDesiredFrameRate(openFade, openFps);
-        var openSlide = new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(260)) { EasingFunction = SharedEaseOutExpo };
-        Timeline.SetDesiredFrameRate(openSlide, openFps);
-        openSlide.Completed += (_, _) =>
+        AnimateLyricsLayer(animGen, () =>
         {
-            if (!_isLyricsViewOpen || animGen != _openLyricsAnimGen) return;
-            ImmersiveLyricsLayer.CacheMode = null;
             if (!_isInLowPowerBackground)
                 MainShellGrid.Visibility = Visibility.Hidden;
 
@@ -6252,10 +6286,7 @@ public partial class MainWindow : Window
                 _ambientPaused = false;
             }
             StartCoverRhythm();
-        };
-
-        ImmersiveLyricsLayer.BeginAnimation(OpacityProperty, openFade);
-        LyricsLayerTranslate.BeginAnimation(TranslateTransform.YProperty, openSlide);
+        });
 
         SetImmersiveIdleState(false);
         SetImmersiveCursorHidden(false);
@@ -6400,12 +6431,12 @@ public partial class MainWindow : Window
     private void CloseLyricsView_Click(object sender, RoutedEventArgs e)
     {
         if (!_isLyricsViewOpen) return;
+        int animGen = ++_lyricsTransitionGeneration;
+        _isLyricsViewOpen = false;
         LyricTimingPopup.IsOpen = false;
         LyricsMatchPopup.IsOpen = false;
-        ExitLyricsFullscreen();
         CancelLyricCue();
         EndBatchForNavigation();
-        _isLyricsViewOpen = false;
         _wordClock.Stop();
         EndLyricBrowse(recenter: false);
         SetCoverQueue(false, animate: false);
@@ -6413,6 +6444,9 @@ public partial class MainWindow : Window
             MainShellGrid.Visibility = Visibility.Visible;
         CurrentTimeText.Text = BigCurrentTimeText.Text;
         MiniProgressFill?.SetRatio(_currentProgressRatio);
+        // 恢复窗口边界可能同步触发合成，先让主页准备好。
+        ExitLyricsFullscreen();
+        if (animGen != _lyricsTransitionGeneration) return;
         ScheduleQueueWarmup();
         if (_isCoverFocusMode)
             SetCoverFocusMode(false, animate: false);
@@ -6423,33 +6457,19 @@ public partial class MainWindow : Window
         SetImmersiveIdleState(false);
         SetImmersiveCursorHidden(false);
 
-        // 收起时掉帧的主因：整层透明度动画会让每一帧都对「多行模糊歌词 + 环境光」重新合成。
-        // 只在这 200ms 里挂一张位图缓存（退场期间内容是静止的），合成从"逐行重算模糊"降成一次位图混合，
-        // 动画结束立刻摘掉，不会长期占那张全窗纹理。
         if (Resources["AmbientGlowStoryboard"] is Storyboard stopSb)
             stopSb.Stop(this);
-        ImmersiveLyricsLayer.CacheMode = new BitmapCache { RenderAtScale = 0.75 };
-
-        var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = SharedEaseInCubic };
-        fadeOut.Completed += (_, _) =>
+        AnimateLyricsLayer(animGen, () =>
         {
-            if (!_isLyricsViewOpen)
+            BigCoverContainer.CacheMode = null;
+            BigCoverPrevImage.Source = null;
+            BigCoverImage.Source = MiniCoverImage.Source;
+            if (_lyricsBound)
             {
-                ImmersiveLyricsLayer.CacheMode = null;
-                BigCoverContainer.CacheMode = null;
-                BigCoverPrevImage.Source = null;
-                BigCoverImage.Source = MiniCoverImage.Source;
-                ImmersiveLyricsLayer.Visibility = Visibility.Collapsed;
-                // 歌词页收起后卸载隐藏的歌词行可视化容器（保留纯文本 _lyrics，再打开 <2ms 瞬时重建）
-                if (_lyricsBound)
-                {
-                    LyricsItemsControl.ItemsSource = null;
-                    _lyricsBound = false;
-                }
+                LyricsItemsControl.ItemsSource = null;
+                _lyricsBound = false;
             }
-        };
-        ImmersiveLyricsLayer.BeginAnimation(OpacityProperty, fadeOut);
-        LyricsLayerTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 48, TimeSpan.FromMilliseconds(200)) { EasingFunction = SharedEaseInCubic });
+        });
     }
 
     private void AnimateAmbientPalette(AmbientPalette p)

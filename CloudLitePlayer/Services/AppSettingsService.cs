@@ -7,7 +7,7 @@ namespace CloudLitePlayer.Services;
 
 public class AppSettings
 {
-    public const string CurrentAppVersion = "1.2.9";
+    public const string CurrentAppVersion = "1.2.10";
 
     public string LastSeenVersion { get; set; } = string.Empty;
     public bool StartInBackground { get; set; }

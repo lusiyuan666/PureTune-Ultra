@@ -1,5 +1,13 @@
 # PureTune Ultra 更新日志
 
+## 1.2.10 · 2026 年 12 月 14 日
+
+[下载安装包与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v1.2.10) · [对比 1.2.9](https://github.com/lusiyuan666/PureTune-Ultra/compare/v1.2.9...v1.2.10)
+
+- 修复收起歌词时，封面和歌词在主页上短暂闪现的问题。现在先让歌词完全淡出，再释放缓存。
+- 快速切换主页和歌词页时，动画从当前亮度和位置接着播放，避免画面突然变亮。
+- 从全屏歌词返回主页时，先准备好主页内容，再恢复窗口大小。
+
 ## 1.2.9 · 2026 年 12 月 14 日
 
 [下载安装包与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v1.2.9) · [对比 1.2.1](https://github.com/lusiyuan666/PureTune-Ultra/compare/v1.2.1...v1.2.9)
