@@ -1,11 +1,11 @@
 {
-  "version": "1.2.13",
+  "version": "1.2.15",
   "channel": "stable",
-  "publishedAt": "2026-12-14T12:43:32.0000000+00:00",
-  "notes": "支持一键更新。软件自动验证 PureTune 发布签名，保存播放进度，在原目录升级并重启，保留设置、曲库和队列。v1.2.12 及以前用户请点「查看详情」，下载 EXE 覆盖安装一次。以后更新可直接点「立即更新」。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.13/PureTune-1.2.13-Setup-x64.exe",
-  "sha256": "eeabecab17726210df0c2da07aaaa0fda500b84278accabfe008ef0e7791c5c5",
-  "size": 76148539,
+  "publishedAt": "2026-12-14T14:31:20.6167845+00:00",
+  "notes": "QQ 音乐和网易云音乐支持跨平台歌单、分平台搜索和可选的智能音源补全。跨平台记录只存本机，可筛选、排序和导出。新增 QQ 音乐副歌定位与白底流光沉浸，减少切换目标歌单时的闪烁，改进登录提示和播放兼容性。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.15/PureTune-1.2.15-Setup-x64.exe",
+  "sha256": "0dc20ec5a80f19fe3057db22c8f012eec07f367568e5dec825a8f824f0a95a42",
+  "size": 76179288,
   "minVersion": "1.2.13",
   "force": false
 }
