@@ -148,6 +148,47 @@ internal static class UpdatePackage
         return Convert.ToHexString(SHA256.HashData(raw));
     }
 
+    // The detached signature covers the EXE itself. Its URL is derived from
+    // the authenticated release URL, with the same HTTPS/redirect policy.
+    internal static async Task VerifyDetachedAsync(HttpClient client, UpdateItem item, RSA key, CancellationToken token)
+    {
+        UpdateFeed.CheckFields(item, item.Channel);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        using var response = await Open(client, new Uri(item.InstallerUrl + ".sig"), 0, limit.Token);
+        if (response.StatusCode != HttpStatusCode.OK)
+            throw new UpdateError($"无法获取安装包签名（HTTP {(int)response.StatusCode}），请稍后重试。");
+        int length = key.KeySize / 8;
+        if (response.Content.Headers.ContentLength is long size && size != length)
+            throw new UpdateError("安装包签名长度异常。");
+        var signature = new byte[length + 1];
+        await using var input = await response.Content.ReadAsStreamAsync(limit.Token);
+        int read = await input.ReadAtLeastAsync(signature, signature.Length, false, limit.Token);
+        if (read != length || !key.VerifyHash(Convert.FromHexString(item.Sha256), signature.AsSpan(0, length),
+                HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+            throw new UpdateError("安装包的 PureTune 发布签名无效，已停止更新。");
+    }
+
+    internal static async Task VerifyReleaseAsync(FileStream file, UpdateOffer offer, CancellationToken token)
+    {
+        // Only a verified manifest can authorize the package. Never switch
+        // signers after a failure, even if the Windows signature is missing.
+        var verified = UpdateFeed.Verify(offer.Source, offer.Item.Channel);
+        if (verified.Item != offer.Item || verified.Signer != offer.Signer || offer.Signer == UpdateFeed.VersionOnly)
+            throw new UpdateError("此清单未授权安装该版本。");
+        await CheckHash(file, verified.Item, token);
+        if (verified.Signer == UpdateFeed.ProjectSigner)
+        {
+            using var key = RSA.Create();
+            key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(UpdateConfig.PublicKey), out _);
+            await VerifyDetachedAsync(UpdateFeed.Client, verified.Item, key, token);
+        }
+        else
+        {
+            await Task.Run(() => CheckPublisher(file.Name, verified.Signer), token);
+        }
+    }
+
     internal static void CheckPublisher(string file, string expected)
     {
         // VERIFY_V2 checks the PE signature and Windows trust chain. Keep FileShare.Read

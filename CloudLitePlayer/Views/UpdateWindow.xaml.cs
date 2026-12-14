@@ -24,8 +24,8 @@ public partial class UpdateWindow : Window
         Summary.Text = $"{item.Channel}   ·   {item.PublishedAt.ToLocalTime():yyyy-MM-dd HH:mm}   ·   {item.Size / 1048576d:F1} MB";
         Notes.Text = item.Notes;
         Skip.IsEnabled = !item.Force;
-        Status.Text = offer.RequiresManual ? $"本次更新最低需要 v{item.MinVersion}，请查看详情获取完整安装包。" :
-            "下载并验证成功后，将保存播放进度、退出播放器并自动重启。";
+        Status.Text = offer.RequiresManual ? $"本次更新最低需要 v{item.MinVersion}，请在发布页下载完整安装包。" :
+            "更新将保留曲库和设置，自动保存播放进度并重启播放器。";
         Install.IsEnabled = !offer.RequiresManual;
         Closing += (_, e) =>
         {
@@ -97,19 +97,21 @@ public partial class UpdateWindow : Window
             Bar.Value = 1;
             Bar.IsIndeterminate = true;
             Later.Content = "取消";
-            Status.Text = "正在校验 SHA-256…";
+            Status.Text = "正在校验安装包和发布者签名…";
             token.ThrowIfCancellationRequested();
             File.Move(partial, package, true);
-            await using var locked = new FileStream(package, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
-            await UpdatePackage.CheckHash(locked, item, token);
-            Status.Text = "正在验证 Windows 数字签名和发布者…";
-            await Task.Run(() => UpdatePackage.CheckPublisher(package, _offer.Signer), token);
-            token.ThrowIfCancellationRequested();
-            _installing = true;
-            Later.IsEnabled = false;
-            bool reboot = await _session.InstallAsync(_offer, package, text => Status.Text = text);
+            bool reboot = await _session.InstallAsync(_offer, package, text => Status.Text = text, () =>
+            {
+                _installing = true;
+                Later.IsEnabled = false;
+            }, token);
             Status.Text = reboot ? "安装完成，请重启 Windows。" : "更新完成，已重新启动播放器。";
             _done = true;
+            if (!reboot)
+            {
+                _transfer = null;
+                Close();
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

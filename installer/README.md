@@ -1,6 +1,6 @@
 # PureTune 1.2.1 · Windows x64 发行说明
 
-**构建产物**　编译后，安装器和校验清单位于 `dist/` 目录。分发 `PureTune-1.2.1-Setup-x64.exe` 即可。可用 `SHA256SUMS.txt` 校验，请勿分享包含登录信息的 `Data` 文件夹。
+**构建产物**　编译后，安装器和校验清单位于 `dist/` 目录。用户手动安装只需下载 EXE。发布应用内更新时另需生成和上传[签名文件](UPDATES.md)。可用 `SHA256SUMS.txt` 校验，请勿分享包含登录信息的 `Data` 文件夹。
 
 ## 构建
 
@@ -31,7 +31,7 @@ Set-Content -LiteralPath '.\dist\SHA256SUMS.txt' -Value "$sha  $($file.Name)" -E
 
 ## 签名
 
-这份构建未签名。SHA-256 可核对文件是否一致，不能证明发行者身份。正式签名需要 Windows SDK 的 signtool.exe 和当前用户证书库中含私钥的代码签名证书。脚本对播放器、两个助手、NSIS 卸载器和最终安装包签名。可通过 -TimestampUrl 指定证书提供方的 RFC 3161 时间戳地址。域名和地址由签名方提供，仅构建时使用。签名之后才计算摘要。
+默认构建可使用[项目发布签名](UPDATES.md)提供应用内升级。SHA-256 可核对文件是否一致，不能证明发行者身份。正式签名需要 Windows SDK 的 signtool.exe 和当前用户证书库中含私钥的代码签名证书。脚本对播放器、两个助手、NSIS 卸载器和最终安装包签名。可通过 -TimestampUrl 指定证书提供方的 RFC 3161 时间戳地址。域名和地址由签名方提供，仅构建时使用。签名之后才计算摘要。
 
 ~~~powershell
 $cert=Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object HasPrivateKey | Sort-Object NotAfter -Descending | Select-Object -First 1

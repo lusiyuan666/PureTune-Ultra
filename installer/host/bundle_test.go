@@ -99,6 +99,10 @@ func TestBundle(t *testing.T) {
 	}
 	cfg := join(target, "Data", "settings.json")
 	put(t, cfg, "test")
+	run(0, "/VERYSILENT", "/UPGRADE", "/KEEPDATA", "/INAPP="+strings.TrimSuffix(ver, ".0"))
+	if read(t, cfg) != "test" {
+		t.Fatal("in-app install changed settings")
+	}
 	run(0, "/UPGRADE")
 	run(1603, "/CLEAN")
 	if read(t, cfg) != "test" {

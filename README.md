@@ -1,6 +1,6 @@
 # PureTune Ultra
 
-> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **源码 v1.2.12**
+> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **源码 v1.2.13**
 >
 > 原作 [i-han9 / PureTune](https://github.com/i-han9/PureTune)　·　Ultra 维护 [@lusiyuan666](https://github.com/lusiyuan666)
 
@@ -36,7 +36,7 @@ PureTune Ultra 支持 **QQ 音乐、网易云音乐和本地音乐**。在歌词
 - **界面与安装**　侧栏选中项使用透明玻璃高光，列表和播放控件采用缓动过渡。标准版和兼容版共用一个启动器，支持覆盖升级并保留数据。
 - **版本与更新**　在偏好设置顶部手动检查更新，或开启每天一次的启动检查。可选稳定版与测试版，也可在独立窗口查看更新内容、稍后再看或跳过该版本。
 
-应用内升级需要[签名清单和受信任的安装包](installer/UPDATES.md)。源码版本可能高于最新公开安装包，检查时会显示两者的版本差异。
+从 v1.2.13 起，在更新窗口点击「立即更新」即可自动下载、验签、保留数据安装并重启。v1.2.12 及更早版本请先从 [Releases](https://github.com/lusiyuan666/PureTune-Ultra/releases/latest) 下载一次 EXE，在原目录覆盖安装。[更新与签名说明](installer/UPDATES.md)
 
 ## 问题修复
 

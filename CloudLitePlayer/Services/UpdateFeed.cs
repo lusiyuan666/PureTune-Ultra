@@ -59,7 +59,13 @@ internal sealed class UpdateFeed(HttpClient http)
         return new Version(v.Major, v.Minor, v.Build, Math.Max(0, v.Revision));
     }
 
-    // The signed envelope binds both the exact JSON bytes and the allowed Authenticode leaf.
+    // The signed pin selects exactly one verification policy. A zero pin is
+    // reserved for old, informational feeds and never authorizes execution.
+    internal static readonly string VersionOnly = new('0', 64);
+    internal static readonly string ProjectSigner = Convert.ToHexStringLower(
+        SHA256.HashData(Convert.FromBase64String(UpdateConfig.PublicKey)));
+
+    // The signed envelope binds the exact JSON bytes and the required signer.
     internal static UpdateOffer Verify(SignedFeed feed, string channel, RSA? verificationKey = null)
     {
         if (feed.Payload.Length is 0 or > 65536 || feed.Proof.Length is 0 or > 4096)
@@ -182,8 +188,8 @@ internal sealed class UpdateFeed(HttpClient http)
         }
         if (latest != null && Number(latest) > Number(selected.Item.Version) && !selected.Item.Force)
             return new UpdateResult(latest, null);
-        if (selected.Signer == new string('0', 64) && Available(selected.Item, BuildInfo.Version))
-            throw new UpdateError($"已发布 v{selected.Item.Version}，此历史安装包未签名，无法自动安装。");
+        if (selected.Signer == VersionOnly && Available(selected.Item, BuildInfo.Version))
+            throw new UpdateError($"已发布 v{selected.Item.Version}，此版本仅提供手动安装，请前往发布页下载。");
         return new UpdateResult(selected.Item.Version, Available(selected.Item, BuildInfo.Version) ? selected : null);
     }
 }

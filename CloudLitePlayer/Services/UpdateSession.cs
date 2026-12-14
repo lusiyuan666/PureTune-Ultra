@@ -16,6 +16,25 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
     private static string WorkerPath => Path.Combine(UpdateConfig.DirectoryPath, "PureTuneUpdate-" + BuildInfo.Version + ".exe");
     private string Launcher => Path.Combine(installDir, "PureTune.exe");
 
+    // After a successful update the original player is gone before the
+    // worker exits. Reclaim only old copies of our own single-file worker.
+    internal static void CleanupWorkers()
+    {
+        try
+        {
+            if (!Directory.Exists(UpdateConfig.DirectoryPath)) return;
+            foreach (var file in Directory.EnumerateFiles(UpdateConfig.DirectoryPath, "PureTuneUpdate-*.exe"))
+            {
+                var stem = Path.GetFileNameWithoutExtension(file);
+                if (stem.StartsWith("PureTuneUpdate-", StringComparison.Ordinal) &&
+                    Version.TryParse(stem["PureTuneUpdate-".Length..], out var version) &&
+                    version.ToString() != BuildInfo.Version)
+                    UpdatePackage.Discard(file);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     internal static async Task OpenAsync(UpdateOffer offer, Action shutdown, CancellationToken lifetime)
     {
         if (EventWaitHandle.TryOpenExisting(Wake, out var existing))
@@ -96,6 +115,7 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
             var source = JsonSerializer.Deserialize<SignedFeed>(File.ReadAllBytes(path)) ?? throw new JsonException();
             File.Delete(path);
             var offer = UpdateFeed.Verify(source, args[4]);
+            if (offer.Signer == UpdateFeed.VersionOnly) throw new UpdateError("此版本仅提供手动安装。");
             if (!UpdateFeed.Available(offer.Item, BuildInfo.Version)) throw new UpdateError("此版本无需更新。");
             var window = new UpdateWindow(offer, new UpdateSession(pid, args[1], Path.GetFullPath(args[3])));
             var wake = new EventWaitHandle(false, EventResetMode.AutoReset, Wake);
@@ -167,8 +187,15 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
         catch (UnauthorizedAccessException) { return true; }
     }
 
-    internal async Task<bool> InstallAsync(UpdateOffer offer, string path, Action<string> stage)
+    internal async Task<bool> InstallAsync(UpdateOffer offer, string path, Action<string> stage,
+        Action beginInstall, CancellationToken token)
     {
+        if (offer.RequiresManual || !UpdateFeed.Available(offer.Item, BuildInfo.Version))
+            throw new UpdateError("当前版本不适用于此更新。");
+        // Do not release this handle between verification and installer exit.
+        await using var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
+        await UpdatePackage.VerifyReleaseAsync(locked, offer, token);
+        UpdateConfig.Log("安装包校验通过 v" + offer.Item.Version);
         await VerifyInstallation(BuildInfo.Version);
         if (UpdateFeed.Number(FileVersionInfo.GetVersionInfo(path).FileVersion ?? "") != UpdateFeed.Number(offer.Item.Version))
             throw new UpdateError("安装包版本与清单不一致。");
@@ -180,26 +207,35 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
             info.ArgumentList.Add(arg);
         if (offer.Item.Force && UpdateFeed.Number(offer.Item.Version) < UpdateFeed.Number(BuildInfo.Version))
             info.ArgumentList.Add("/allow-downgrade");
+        token.ThrowIfCancellationRequested();
+        beginInstall();
         stage("正在保存播放进度并等待播放器退出…");
         await StopPlayer();
         stage("正在原目录覆盖安装，保留配置和曲库…");
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        int code;
+        try
         {
-            // No files have been changed. Restore the player after a rejected UAC prompt.
-            try { Restart(); } catch (Exception error) { UpdateConfig.Log(UpdateFeed.Explain(error)); }
+            using var installer = Process.Start(info) ?? throw new UpdateError("无法启动安装程序。");
+            await installer.WaitForExitAsync();
+            code = installer.ExitCode;
+            if (code is 1223 or 2) throw new System.ComponentModel.Win32Exception(1223);
+            if (code is not (0 or 3010))
+                throw new UpdateError($"安装未完成（{code}），请检查权限并关闭其他播放器实例后重试。");
+            stage("正在核对安装后的版本和程序文件…");
+            await VerifyInstallation(offer.Item.Version);
+            UpdateConfig.Log("安装验证通过 v" + offer.Item.Version);
+        }
+        catch
+        {
+            // Restart only if the original installation is still intact.
+            try
+            {
+                await VerifyInstallation(BuildInfo.Version);
+                Restart();
+            }
+            catch (Exception error) { UpdateConfig.Log("恢复播放器 " + UpdateFeed.Explain(error)); }
             throw;
         }
-        using var installer = started ?? throw new UpdateError("无法启动安装程序。");
-        await installer.WaitForExitAsync();
-        int code = installer.ExitCode;
-        if (code is 1223 or 2) throw new System.ComponentModel.Win32Exception(1223);
-        if (code is not (0 or 3010))
-            throw new UpdateError($"安装未完成（{code}），请检查权限并关闭其他播放器实例后重试。");
-        stage("正在核对安装后的版本和程序文件…");
-        await VerifyInstallation(offer.Item.Version);
-        UpdateConfig.Log("安装验证通过 v" + offer.Item.Version);
         if (code == 3010) return true;
         Restart();
         return false;

@@ -65,6 +65,26 @@ internal static class UpdateChecks
             return new(json, JsonSerializer.SerializeToUtf8Bytes(proof, UpdateConfig.Json));
         }
         var signed = Sign(JsonSerializer.SerializeToUtf8Bytes(item, UpdateConfig.Json));
+        // A project-signed executable has a separate signature over its SHA-256.
+        var detached = key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        async Task CheckSignature(byte[] sig, HttpStatusCode status = HttpStatusCode.OK)
+        {
+            using var client = new HttpClient(new Stub(request =>
+            {
+                Require(request.RequestUri!.AbsoluteUri == item.InstallerUrl + ".sig");
+                return new(status) { Content = new ByteArrayContent(sig) };
+            }));
+            await UpdatePackage.VerifyDetachedAsync(client, item, key, default);
+        }
+        await CheckSignature(detached);
+        await Reject<UpdateError>(() => CheckSignature(detached, HttpStatusCode.NotFound));
+        await Reject<UpdateError>(() => CheckSignature(detached[..^1]));
+        await Reject<UpdateError>(() => CheckSignature([.. detached, 0]));
+        await Reject<UpdateError>(() => CheckSignature(key.SignData("other"u8.ToArray(),
+            HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)));
+        detached[0] ^= 1;
+        await Reject<UpdateError>(() => CheckSignature(detached));
+        Require(UpdateFeed.ProjectSigner != UpdateFeed.VersionOnly && UpdateFeed.ProjectSigner.Length == 64);
         Require(UpdateFeed.Verify(signed, "stable", key).Item == item);
         await Reject<UpdateError>(() => Task.FromResult(UpdateFeed.Verify(signed, "beta", key)));
         await Reject<UpdateError>(() => Task.FromResult(UpdateFeed.Verify(signed, "stable")));
@@ -115,6 +135,6 @@ internal static class UpdateChecks
             await Reject<UpdateError>(() => { UpdatePackage.CheckPublisher(path, hash); return Task.CompletedTask; });
         }
         finally { File.Delete(path); }
-        Console.WriteLine("PASS feed/signature, channels, scheduling, redirects, SHA-256, range and cancellation");
+        Console.WriteLine("PASS feed/signature, detached package signature, channels, scheduling, redirects, SHA-256, range and cancellation");
     }
 }

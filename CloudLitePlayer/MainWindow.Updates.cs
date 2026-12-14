@@ -42,6 +42,7 @@ public partial class MainWindow
         try
         {
             await Task.Delay(UpdateConfig.Delay, _updateLifetime.Token);
+            await Task.Run(UpdateSession.CleanupWorkers, _updateLifetime.Token);
             if (_checkingUpdates == null &&
                 UpdateConfig.Automatic(_settings, Environment.GetCommandLineArgs(), DateTimeOffset.UtcNow))
                 await CheckUpdatesAsync(false);
