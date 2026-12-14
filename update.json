@@ -1,11 +1,11 @@
 {
-  "version": "1.2.12",
+  "version": "1.2.13",
   "channel": "stable",
-  "publishedAt": "2026-12-14T12:30:22Z",
-  "notes": "新增应用内检查更新与独立更新窗口，修复通道切换时的闪白、侧边栏图标移位和暂停退出后进度偶尔丢失的问题。此版本的 Windows 安装包未签名，仅支持手动安装。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.12/PureTune-1.2.12-Setup-x64.exe",
-  "sha256": "bdf202603d7afdcd60051051cf96f1e81ad18d61762879b0a847c92c2171ccdc",
-  "size": 76146498,
-  "minVersion": "1.2.12",
+  "publishedAt": "2026-12-14T12:43:32.0000000+00:00",
+  "notes": "支持一键更新。软件自动验证 PureTune 发布签名，保存播放进度，在原目录升级并重启，保留设置、曲库和队列。v1.2.12 及以前用户请点「查看详情」，下载 EXE 覆盖安装一次。以后更新可直接点「立即更新」。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.13/PureTune-1.2.13-Setup-x64.exe",
+  "sha256": "eeabecab17726210df0c2da07aaaa0fda500b84278accabfe008ef0e7791c5c5",
+  "size": 76148539,
+  "minVersion": "1.2.13",
   "force": false
 }
