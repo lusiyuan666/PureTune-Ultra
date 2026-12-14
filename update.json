@@ -1,0 +1,11 @@
+{
+  "version": "1.2.10",
+  "channel": "stable",
+  "publishedAt": "2026-12-13T21:14:41Z",
+  "notes": "修复收起歌词时最后一帧闪烁的问题。此历史版本的安装包未签名，仅供查询版本。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.10/PureTune-1.2.10-Setup-x64.exe",
+  "sha256": "ab64de852eec3e5bc33c6c3f973ec76b3f94453343606196678b0d958d046e69",
+  "size": 76114612,
+  "minVersion": "1.0.0",
+  "force": false
+}
