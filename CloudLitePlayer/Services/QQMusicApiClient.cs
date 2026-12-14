@@ -60,7 +60,42 @@ public sealed class QQMusicApiClient : IDisposable
     public string AvatarUrl => _avatarUrl;
 
     /// <summary>当前 QQ 音乐账号是否为绿钻 / 超级会员 VIP。</summary>
-    public bool IsVip => _isVip;
+    public bool IsVip => _isVip && !NeedsLogin;
+    internal string AccountId => HasCookie && _uin != "0" ? _uin : "";
+    internal bool NeedsLogin { get; private set; }
+    private long _loginGeneration;
+    private long _verifiedAt;
+    private readonly SemaphoreSlim _loginCheck = new(1, 1);
+
+    private void SessionChanged()
+    {
+        Interlocked.Increment(ref _loginGeneration);
+        NeedsLogin = false;
+        _verifiedAt = 0;
+    }
+
+    // A public profile (including VIP icons) can outlive the playback session.
+    // Check only on denial, never sign out or clear a cookie on a network failure.
+    private async Task CheckPlaybackLoginAsync(CancellationToken ct)
+    {
+        await _loginCheck.WaitAsync(ct);
+        try
+        {
+            var generation = Interlocked.Read(ref _loginGeneration);
+            if (_verifiedAt != 0 && Environment.TickCount64 - _verifiedAt < 60000) return;
+            _verifiedAt = Environment.TickCount64;
+            using var doc = await PostPublicAsync("music.UserInfo.userInfoServer", "GetLoginUserInfo", new { }, ct);
+            var root = doc.RootElement;
+            if (generation != Interlocked.Read(ref _loginGeneration) ||
+                !root.TryGetProperty("code", out var code) || !code.TryGetInt32(out int rc) || rc != 0 ||
+                !root.TryGetProperty("req_1", out var req) || !req.TryGetProperty("code", out var sub) ||
+                !sub.TryGetInt32(out int status) || status is not (0 or 1000)) return;
+            NeedsLogin = status == 1000;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException) { }
+        finally { _loginCheck.Release(); }
+    }
 
     /// <summary>VIP 身份文案（如「绿钻 VIP」「超级会员」）。</summary>
     public string VipLabel => string.IsNullOrEmpty(_vipLabel) ? (_isVip ? "绿钻 VIP" : string.Empty) : _vipLabel;
@@ -443,6 +478,7 @@ public sealed class QQMusicApiClient : IDisposable
         }
         catch { }
 
+        SessionChanged();
         _uin = "0";
         _encryptedUin = string.Empty;
         _nickname = string.Empty;
@@ -496,6 +532,7 @@ public sealed class QQMusicApiClient : IDisposable
             }
         }
 
+        if (hasKey) SessionChanged();
         return hasKey;
     }
 
@@ -804,6 +841,7 @@ public sealed class QQMusicApiClient : IDisposable
     /// <summary>把内存里的音乐站 Cookie 序列化落盘，下次启动直接复用。</summary>
     private void PersistCookies()
     {
+        SessionChanged();
         var parts = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var host in new[] { "https://u.y.qq.com", "https://y.qq.com", "https://graph.qq.com" })
@@ -1277,13 +1315,7 @@ public sealed class QQMusicApiClient : IDisposable
             }
         }
 
-        // 兜底：不传 filename 让 QQ 服务端自动按真实 media_mid 下发默认直链
-        var (autoUrl, autoResult) = await RequestVkeyAsync(songMid, fileName: null, useWebFallback: !HasCookie, ct);
-        if (!string.IsNullOrEmpty(autoUrl))
-            return (autoUrl, InferQualityFromUrl(autoUrl), null);
-        if (lastResult == 0)
-            lastResult = autoResult;
-
+        // 已登录候选中已含默认文件名，Web 默认只请求一次。
         // 再兜底：Web 端 CgiGetVkey（ct=24）拉取直链
         foreach (var webFile in new string?[] { null, $"M800{mm}.mp3", $"M500{mm}.mp3", $"C400{mm}.m4a" })
         {
@@ -1297,9 +1329,16 @@ public sealed class QQMusicApiClient : IDisposable
         if (!HasCookie)
             return (null, null, "QQ 音乐该曲需要登录 QQ 音乐账号（或绿钻 VIP）才能播放");
 
+        if (lastResult == 104003)
+        {
+            await CheckPlaybackLoginAsync(ct);
+            if (NeedsLogin) return (null, null, "QQ 音乐登录已失效，请在设置中点击「重新扫码」");
+        }
+
         return (null, null, lastResult switch
         {
-            104003 => "QQ 音乐未下发明文直链（可能需要绿钻 VIP，或该已购版权曲仅限官方 App 加密格式播放）",
+            NetworkUnavailable => "连接 QQ 音乐超时或失败，请检查网络或代理后重试",
+            104003 => "QQ 音乐未提供这首歌的完整音源（104003），请检查曲目权限",
             -1314 => "QQ 音乐提示版权受限，无法播放",
             _ => "QQ 音乐没有返回可播放地址（可能需要会员或该曲已下架）"
         });
@@ -1432,6 +1471,7 @@ public sealed class QQMusicApiClient : IDisposable
         }
     }
 
+    private const int NetworkUnavailable = int.MinValue;
     private async Task<(string? Url, int Result)> RequestVkeyAsync(string songMid, string? fileName, bool useWebFallback, CancellationToken ct)
     {
         try
@@ -1471,7 +1511,7 @@ public sealed class QQMusicApiClient : IDisposable
             }
             else
             {
-                // 使用完整安卓登录信封（带 authst / tmeAppID / tmeLoginType），确保服务端正确识别已购数字专辑与会员权益
+                // 使用安卓登录信封（带 authst / tmeAppID / tmeLoginType），确保服务端正确识别已购数字专辑与会员权益
                 doc = await PostAndroidAsync("vkey.GetVkeyServer", "CgiGetVkey", param, ct);
             }
 
@@ -1527,6 +1567,11 @@ public sealed class QQMusicApiClient : IDisposable
 
                 return (null, result);
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            return (null, NetworkUnavailable);
         }
         catch
         {
@@ -1830,6 +1875,8 @@ public sealed class QQMusicApiClient : IDisposable
             if (received < PageSize && total < 0) break;
         }
 
+        if (requireComplete && verifySongId == 0 && (total < 0 || songs.Count != total))
+            throw new InvalidOperationException("无法核对 QQ 音乐的完整顺序");
         if (requireComplete && (total >= 0 ? begin != total : begin >= maxSongs))
             throw new InvalidOperationException("歌单未读取完整，已暂停操作");
         return songs;

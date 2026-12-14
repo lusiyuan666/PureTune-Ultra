@@ -40,7 +40,7 @@ public partial class MainWindow
         }
         string source = track.Source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐";
         string actual = _actualQualityTrackId == track.Id && _actualQualitySource == track.Source && _actualTrackQuality is { } quality
-            ? quality.ToDisplayName(track.Source) : "待音源确认";
+            ? (_playingSource == track.Source ? "" : PlatformName(_playingSource) + " · ") + quality.ToDisplayName(_playingSource) : "待音源确认";
         SettingsQualityStatusText.Text = $"{source} · 目标：{GetPreferredQuality(track.Source).ToDisplayName(track.Source)} · 实际：{actual}";
     }
 
@@ -144,6 +144,7 @@ public partial class MainWindow
             _actualQualityTrackId = track.Id;
             _actualQualitySource = track.Source;
             _actualTrackQuality = actual;
+            MarkAudioSource(resolved.Key);
             UpdateQualityBadgeTexts();
             string result = actual is { } granted ? granted.ToDisplayName(source) : "音源未报告";
             ShowToast(actual is { } q && q < quality

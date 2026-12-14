@@ -40,11 +40,6 @@ public partial class MainWindow
         // Keep the original song selected even if playback advances while the menu is open.
         var song = anchor == MiniCollectBtn || anchor == BigCollectBtn ? _player.CurrentTrack : anchor.Tag as TrackItem;
         if (song == null || song.IsLocal) return;
-        if (song.Source != _activeSource)
-        {
-            ShowToast(song.Source == MusicSource.QQ ? "请先切换到 QQ 音乐" : "请先切换到网易云音乐");
-            return;
-        }
         OpenSongActions(anchor, song, PlacementMode.Bottom, collectOnly: true);
     }
 
@@ -52,12 +47,7 @@ public partial class MainWindow
         bool fromQueue = false, bool collectOnly = false)
     {
         if (_editingPlaylist) { ShowToast("正在同步歌单，请稍候"); return; }
-        bool canEdit = !track.IsLocal && (track.Source == MusicSource.QQ ? _qq.HasCookie : _api.CurrentUser.IsLoggedIn);
-        if (collectOnly && !canEdit)
-        {
-            ShowToast("请先登录当前音源，再添加到歌单");
-            return;
-        }
+        bool canEdit = !track.IsLocal;
         _menuFromQueue = fromQueue;
         _editSong = track;
         QueuePicker.Visibility = Visibility.Collapsed;
@@ -72,10 +62,15 @@ public partial class MainWindow
         SongMenuBody.Visibility = canEdit ? Visibility.Visible : Visibility.Collapsed;
         _editSource = collectOnly || fromQueue || !canEdit ? null : _createdPlaylists.FirstOrDefault(p => p.Source == track.Source &&
             _activeViewKey == $"pl_{p.Id}" && PlaylistSongEditor.CanEdit(p));
+        bool localImport = !fromQueue && !collectOnly && track.IsImported && _openOwner is { } owner &&
+            Viewing(owner) && track.Source != owner.Platform;
+        if (localImport) _editSource = _openPlaylist;
+        PlaylistMove.IsEnabled = !localImport;
+        PlaylistMove.Opacity = localImport ? .4 : 1;
+        PlaylistRemove.ToolTip = localImport ? "仅移除本机的跨平台记录" : "从云端歌单移除";
         _editTarget = null;
         _movingSong = false;
         SongMenuTrack.DataContext = track;
-        AddToPlaylistList.ItemsSource = PlaylistSongEditor.Destinations(_createdPlaylists, track, _editSource);
         PlaylistActions.Visibility = _editSource == null ? Visibility.Collapsed : Visibility.Visible;
         AddToPlaylistEmptyText.Text = collectOnly ? "暂无可用歌单，请先在侧边栏新建歌单" : "暂无其他可用的自建歌单";
         ShowSongDestinations();
@@ -141,6 +136,8 @@ public partial class MainWindow
 
     private void SongMenu_Closed(object sender, EventArgs e)
     {
+        CancelDestinationLoad();
+        _destinationCache = null;
         if (SongMenuHost.Resources.Contains("GlassPopupTint"))
         {
             foreach (string key in new[] { "ThemeTextPrimary", "GlassDetailText", "ThemeHoverBrush", "GlassLensEdge", "GlassPopupTint" })
@@ -225,10 +222,11 @@ public partial class MainWindow
     {
         bool returning = PlaylistConfirmation.Visibility == Visibility.Visible;
         PlaylistConfirmation.Visibility = Visibility.Collapsed;
+        SongDestinationSlot.Visibility = Visibility.Visible;
         PlaylistDestinations.Visibility = Visibility.Visible;
         PlaylistDestinations.ScrollToHome();
         AddToPlaylistEmptyText.Visibility = AddToPlaylistList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        PlaylistActionHeading.Text = _movingSong ? "移动到歌单" : "添加到歌单";
+        if (_editSong is { IsLocal: false } song) SetupDestinations(false, [song], false);
         if (AddToPlaylistPopup.IsOpen)
         {
             MoveSongActionLens(_movingSong ? PlaylistMove : PlaylistAdd, animate: true);
@@ -248,11 +246,16 @@ public partial class MainWindow
     {
         if (_editSource == null || _editSong == null) return;
         PlaylistActionHeading.Text = _movingSong ? "移动歌曲" : "移除歌曲";
+        CancelDestinationLoad();
+        SongDestinationSlot.Visibility = Visibility.Collapsed;
+        SongCross.Visibility = Visibility.Collapsed;
         PlaylistDestinations.Visibility = AddToPlaylistEmptyText.Visibility = Visibility.Collapsed;
         PlaylistConfirmation.Visibility = Visibility.Visible;
         PlaylistConfirmationText.Text = _movingSong
             ? $"确认将《{_editSong.Name}》从「{_editSource.Name}」移动到「{_editTarget?.Name}」？"
             : $"确认从「{_editSource.Name}」移除《{_editSong.Name}》？这不会删除音频文件。";
+        if (_editSource.Source != _editSong.Source)
+            PlaylistConfirmationText.Text = $"仅从本机的「{_editSource.Name}」移除《{_editSong.Name}》？不会修改任何云端歌单。";
         PlaylistConfirmButton.Content = _movingSong ? "确认移动" : "确认移除";
         if (_movingSong) PlaylistConfirmButton.SetResourceReference(BackgroundProperty, "ThemeAccentBrush");
         else PlaylistConfirmButton.Background = FreezeBrush(Color.FromRgb(210, 35, 55));
@@ -264,7 +267,8 @@ public partial class MainWindow
 
     private async void AddToPlaylistTarget_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { Tag: PlaylistItem target } || _editSong == null) return;
+        if (sender is not FrameworkElement { Tag: PlaylistItem target } || _editSong == null ||
+            !_boundTargets.TryGetValue(target, out var owner) || owner != OwnerOf(target)) return;
         _editTarget = target;
         if (_movingSong) ShowSongConfirmation();
         else await EditPlaylistSongAsync(_editSong, null, target);
@@ -283,6 +287,18 @@ public partial class MainWindow
         _editingPlaylist = true;
         try
         {
+            if ((from ?? to) is { } list && song.Source != list.Source)
+            {
+                if (from != null && to != null) return;
+                try
+                {
+                    int n = await ChangeImportsAsync(list, [song], from != null);
+                    ShowToast(n == 0 ? "歌单中已存在此记录或已移除" :
+                        from != null ? "已从本机歌单移除" : $"已添加到「{list.Name}」· 仅保存在本机");
+                }
+                catch (Exception) { ShowToast("未能保存跨平台记录，请检查账号和数据目录"); }
+                return;
+            }
             var editor = CreateSongEditor(song, ApplyPlaylistEdit);
             ShowToast("正在同步歌单…");
             ShowToast(await editor.EditAsync(song, from, to));
@@ -311,22 +327,27 @@ public partial class MainWindow
         return new PlaylistSongEditor(Read, Write, refresh);
     }
 
-    private void ApplyPlaylistEdit(PlaylistItem playlist, List<TrackItem> tracks)
+    private void ApplyPlaylistEdit(PlaylistItem playlist, List<TrackItem> tracks) =>
+        ApplyPlaylistEdit(playlist, tracks, null);
+
+    private void ApplyPlaylistEdit(PlaylistItem playlist, List<TrackItem> tracks, List<TrackItem>? alreadyDisplayed)
     {
         var key = $"pl_{playlist.Id}";
-        _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(key, tracks));
+        var native = tracks;
+        _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(key, native));
         if (playlist.Source != _activeSource) return;
         CachePlaylistInMemory(key, tracks);
         var current = _createdPlaylists.FirstOrDefault(p => p.Id == playlist.Id) ?? playlist;
         current.TrackCount = tracks.Count;
         SyncQqPlaylistCoverFromTracks(current, tracks, key);
-        if (_activeViewKey == key)
+        if (_activeViewKey == key && !ReferenceEquals(alreadyDisplayed, _allTracksInView))
         {
             // Retain search and scroll position. The running queue is independent.
             _playlistOpenGen++;
             var viewer = FindDescendant<ScrollViewer>(TracksListBox);
             double offset = viewer?.VerticalOffset ?? 0;
             if (viewer != null) CancelWheelScroll(viewer);
+            tracks = ComposePlaylist(current, tracks);
             SyncLikedFlags(tracks);
             SyncPlayingFlags(tracks);
             _allTracksInView = tracks;

@@ -179,6 +179,8 @@ public partial class MainWindow
         _settings.LastTrack = null;
         _settings.LastPositionSeconds = 0;
         _lastUiTrack = null;
+        ClearChorusMarker();
+        MiniImported.DataContext = null;
         _lyricTimingTrackKey = null;
         SetLocalLyricsTarget(null);
         _usingEstimatedSweep = false;

@@ -141,6 +141,8 @@ public class TrackItem : INotifyPropertyChanged
     /// <summary>本地歌曲的原文件绝对路径；导入只建立索引，不复制音频。</summary>
     public string LocalFilePath { get; set; } = string.Empty;
     public bool IsLocal => Source == MusicSource.Local;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsImported { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public LocalTrackTags? LocalTags { get; set; }
     /// <summary>源站自己的标识（QQ 音乐是 songmid），网易云曲目留空。</summary>
@@ -315,6 +317,21 @@ public class PlaylistItem : INotifyPropertyChanged
                 ? CoverUrl
                 : $"{CoverUrl}{(CoverUrl.Contains('?') ? "&" : "?")}param=80y80");
 
+    private int _importedCount;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int ImportedCount
+    {
+        get => _importedCount;
+        set
+        {
+            if (_importedCount == value) return;
+            _importedCount = value;
+            OnPropertyChanged(nameof(TotalTrackCount));
+        }
+    }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int TotalTrackCount => TrackCount + ImportedCount;
+
     private int _trackCount;
     public int TrackCount
     {
@@ -325,6 +342,7 @@ public class PlaylistItem : INotifyPropertyChanged
             {
                 _trackCount = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(TotalTrackCount));
             }
         }
     }

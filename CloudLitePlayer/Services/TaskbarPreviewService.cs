@@ -247,14 +247,19 @@ internal sealed class TaskbarPreviewService : IDisposable
         _disposed = true;
         _window.SourceInitialized -= OnSourceInitialized;
         _window.Closed -= OnClosed;
-        if (_source != null)
-        {
-            _source.RemoveHook(WndProc);
-            int disabled = 0;
-            DwmSetWindowAttribute(_source.Handle, DwmwaForceIconicRepresentation, ref disabled, sizeof(int));
-            DwmSetWindowAttribute(_source.Handle, DwmwaHasIconicBitmap, ref disabled, sizeof(int));
-        }
+        var source = _source;
         _source = null;
+        if (source is { IsDisposed: false })
+        {
+            var handle = source.Handle;
+            source.RemoveHook(WndProc);
+            if (handle != IntPtr.Zero)
+            {
+                int disabled = 0;
+                DwmSetWindowAttribute(handle, DwmwaForceIconicRepresentation, ref disabled, sizeof(int));
+                DwmSetWindowAttribute(handle, DwmwaHasIconicBitmap, ref disabled, sizeof(int));
+            }
+        }
         _customPreviewEnabled = false;
         _track = null;
         _cover = null;

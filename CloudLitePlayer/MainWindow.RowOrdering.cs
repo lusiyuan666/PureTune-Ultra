@@ -53,18 +53,22 @@ public partial class MainWindow
         list.PreviewMouseWheel += (_, e) => { if (_rowDrag?.Active == true) e.Handled = true; };
     }
 
-    private PlaylistItem? SortablePlaylist() =>
-        _activeSource == MusicSource.Netease && _api.CurrentUser.IsLoggedIn && !_editingPlaylist &&
-        string.IsNullOrWhiteSpace(PlaylistFilterBox.Text) && ReferenceEquals(TracksListBox.ItemsSource, _allTracksInView)
-            ? _createdPlaylists.FirstOrDefault(p => p.Source == MusicSource.Netease &&
-                _activeViewKey == $"pl_{p.Id}" && PlaylistSongEditor.CanEdit(p)) : null;
+    private PlaylistItem? SortablePlaylist(TrackItem song)
+    {
+        if (_editingPlaylist || _onlyImports || !string.IsNullOrWhiteSpace(PlaylistFilterBox.Text) ||
+            !ReferenceEquals(TracksListBox.ItemsSource, _allTracksInView) ||
+            _openOwner is not { } owner || !Viewing(owner) ||
+            _openPlaylist is not { } list || OwnerOf(list) != owner) return null;
+        if (song.IsImported && song.Source != list.Source) return list;
+        return song.Source == list.Source && (PlaylistSongEditor.CanEdit(list) || IsLikes(list)) ? list : null;
+    }
 
     private void BeginRowPress(object sender, MouseButtonEventArgs e)
     {
         ClearDrag();
         if (sender == _batchHost || e.ClickCount != 1 || sender is not ListBox list || e.OriginalSource is not DependencyObject node ||
             ItemsControl.ContainerFromElement(list, node) is not ListBoxItem { DataContext: TrackItem song } row) return;
-        var playlist = list == TracksListBox ? SortablePlaylist() : null;
+        var playlist = list == TracksListBox ? SortablePlaylist(song) : null;
         if (list == TracksListBox && playlist == null) return;
         for (var n = node; n != null && n != row; n = ScrollInputParent(n))
             if (n is ScrollBar or System.Windows.Documents.Hyperlink || n is ButtonBase btn && (list != CoverQueueList || btn.Name != "CoverRowPlay")) return;
@@ -201,45 +205,109 @@ public partial class MainWindow
         {
             if (_player.MoveQueuedTrack(d.Track, d.Target)) QueueMutationCompleted();
         }
-        else if (d.Playlist == SortablePlaylist()) await CommitPlaylistOrderAsync(d.Playlist, d.Start, d.Target);
+        else if (d.Playlist == SortablePlaylist(d.Track)) await CommitPlaylistOrderAsync(d.Playlist, d.Start, d.Target);
     }
 
     private async Task CommitPlaylistOrderAsync(PlaylistItem playlist, int from, int to)
     {
         if (_editingPlaylist || from < 0 || to < 0 || Math.Max(from, to) >= _allTracksInView.Count) return;
-        var before = _allTracksInView.ToList();
+        var before = _allTracksInView;
+        if (from == to || _openOwner is not { } owner || !Viewing(owner) ||
+            playlist != SortablePlaylist(before[from]) ||
+            before.Any(t => t.IsLocal || t.IsImported != (t.Source != playlist.Source))) return;
         var updated = before.ToList();
         updated.RemoveAt(from);
         updated.Insert(to, before[from]);
+
+        var original = before.Where(t => !t.IsImported).Select(t => t.Id).ToArray();
+        var native = updated.Where(t => !t.IsImported).ToList();
+        var next = native.Select(t => t.Id).ToArray();
+        bool changed = !original.SequenceEqual(next);
+        bool sync = changed && playlist.Source == MusicSource.Netease && PlaylistSongEditor.CanEdit(playlist);
+        long[]? localOrder = changed && !sync ? next : null;
+        var rows = ImportedTrack.Capture(updated, playlist.Source);
         _editingPlaylist = true;
         try
         {
-            long owner = _api.CurrentUser.UserId;
-            ++_playlistOpenGen;
+            if (localOrder != null && !_settings.LocalOrderAcknowledged)
+            {
+                if (!await ConfirmOrderAsync("此排序仅保存在本机",
+                    "此歌单暂不支持将顺序写回平台。确认后可在本机拖动排序，随时到设置中选择「同步平台顺序」恢复。仅提示一次。",
+                    "继续排序")) return;
+                _settings.LocalOrderAcknowledged = true;
+                AppSettingsService.SaveAsync(_settings);
+                if (!Viewing(owner) || _isReallyExiting) return;
+                if (!ReferenceEquals(_allTracksInView, before))
+                {
+                    ShowToast("歌单已刷新，请重新拖动");
+                    return;
+                }
+            }
+            if (sync) ++_playlistOpenGen;
             DisplayOrder(updated);
-            bool confirmed = false;
-            try
+            if (sync)
             {
-                confirmed = await _api.ReorderPlaylistAsync(playlist.Id, before.Select(t => t.Id).ToArray(),
-                    updated.Select(t => t.Id).ToArray());
-            }
-            catch { }
-            if (owner != _api.CurrentUser.UserId) return;
-            if (confirmed)
-            {
-                ApplyPlaylistEdit(playlist, updated);
-                ShowToast("歌曲顺序已同步到网易云音乐");
-            }
-            else
-            {
-                if (ReferenceEquals(_allTracksInView, updated)) DisplayOrder(before);
+                bool confirmed = false;
                 try
                 {
-                    var fresh = await _api.GetPlaylistTracksAsync(playlist.Id, requireComplete: true);
-                    if (owner == _api.CurrentUser.UserId) ApplyPlaylistEdit(playlist, fresh);
+                    confirmed = await _api.ReorderPlaylistAsync(playlist.Id, original, next,
+                        _updateLifetime.Token);
                 }
-                catch { }
-                ShowToast("未能确认新顺序，请刷新歌单核对");
+                catch (Exception) { /* Re-read before deciding which order to display. */ }
+                if (OwnerOf(playlist) != owner || _isReallyExiting) return;
+                if (!confirmed)
+                {
+                    if (ReferenceEquals(_allTracksInView, updated)) DisplayOrder(before);
+                    try
+                    {
+                        var fresh = await _api.GetPlaylistTracksAsync(playlist.Id, _updateLifetime.Token, requireComplete: true);
+                        if (OwnerOf(playlist) != owner || _isReallyExiting) return;
+                        if (fresh.Select(t => t.Id).SequenceEqual(next)) confirmed = true;
+                        else if (fresh.Count > 0) ApplyPlaylistEdit(playlist, fresh);
+                    }
+                    catch (Exception) { }
+                    if (!confirmed) { ShowToast("网易云未确认新顺序，已撤回本次拖动，请刷新核对"); return; }
+                }
+            }
+
+            // Re-anchor imports even when the dragged native song crossed only an imported row.
+            // Save after confirmation, so a refused network request leaves both orders unchanged.
+            if (rows.Length > 0 || localOrder != null)
+            {
+                try
+                {
+                    rows = await _crossStore.OrderAsync(owner, rows, localOrder, playlist.Name);
+                }
+                catch (Exception)
+                {
+                    if (sync && OwnerOf(playlist) == owner)
+                    {
+                        ApplyPlaylistEdit(playlist, native);
+                        ShowToast("网易云顺序已同步，跨平台位置保存失败，请检查本机目录");
+                    }
+                    else
+                    {
+                        if (ReferenceEquals(_allTracksInView, updated)) DisplayOrder(before);
+                        ShowToast("本机排序保存失败，已恢复原顺序");
+                    }
+                    return;
+                }
+            }
+            if (OwnerOf(playlist) != owner || _isReallyExiting) return;
+            if (Viewing(owner))
+            {
+                _imports = rows;
+                if (localOrder != null)
+                {
+                    _nativeOrder = localOrder;
+                    ViewCategoryBadgeText.Text = $"{PlatformName(playlist.Source)} · 排序仅本机";
+                }
+                if (!sync && !ReferenceEquals(_allTracksInView, updated)) ShowImports(playlist, owner, rows);
+            }
+            if (sync)
+            {
+                ApplyPlaylistEdit(playlist, native, updated);
+                ShowToast("本平台歌曲顺序已同步到网易云音乐");
             }
         }
         finally { _editingPlaylist = false; }
@@ -247,6 +315,7 @@ public partial class MainWindow
         void DisplayOrder(List<TrackItem> rows)
         {
             var viewer = FindDescendant<ScrollViewer>(TracksListBox);
+            if (viewer != null) CancelWheelScroll(viewer);
             double y = viewer?.VerticalOffset ?? 0;
             _allTracksInView = rows;
             ApplyPlaylistFilter(PlaylistFilterBox.Text);

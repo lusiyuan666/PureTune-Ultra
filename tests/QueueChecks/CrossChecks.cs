@@ -1,0 +1,247 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using CloudLitePlayer.Models;
+using CloudLitePlayer.Services;
+
+internal static class CrossChecks
+{
+    private static void Must(bool ok, string name)
+    {
+        if (!ok) throw new InvalidOperationException(name);
+    }
+
+    private static TrackItem Track(long id, string title = "测试曲目", string artist = "测试歌手", long duration = 210000) =>
+        new() { Id = id, Source = id < 0 ? MusicSource.QQ : MusicSource.Netease,
+            ExternalId = id < 0 ? $"mid{-id}" : "", Name = title, Artists = artist, PrimaryArtistName = artist,
+            Album = "Example", DurationMs = duration };
+
+    private sealed class AuthReply(int status) : HttpMessageHandler
+    {
+        public int LoginChecks;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            bool login = body.Contains("GetLoginUserInfo");
+            if (login) LoginChecks++;
+            string json = login ? "{\"code\":0,\"req_1\":{\"code\":" + status + "}}" :
+                """{"code":0,"req_1":{"code":0,"data":{"midurlinfo":[{"result":104003,"purl":""}]}}}""";
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private sealed class PlaylistReply(int kind = 0, bool retainOld = false, bool missingDetail = false) : HttpMessageHandler
+    {
+        public int Writes;
+        public Action? Read;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/manipulate/tracks")) Writes++;
+            else Read?.Invoke();
+            var ids = Writes == 0 || retainOld ? new[] { 1, 2, 3 } : [2, 3, 1];
+            if (request.RequestUri.AbsolutePath.EndsWith("/song/detail"))
+            {
+                var detail = JsonSerializer.Serialize(new { code = 200,
+                    songs = ids.Reverse().Skip(missingDetail ? 1 : 0).Select(id => new { id, name = $"Song{id}" }) });
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(detail) });
+            }
+            var body = JsonSerializer.Serialize(new { code = 200, playlist = new
+            {
+                id = 17, userId = 45, specialType = kind, trackCount = ids.Length,
+                trackIds = ids.Select(id => new { id })
+            }});
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+        }
+    }
+
+    private static async Task CheckSync()
+    {
+        {
+            var replies = new PlaylistReply();
+            using var client = new NeteaseApiClient(replies);
+            client.CurrentUser.UserId = 45;
+            string? body = null;
+            client.RequestPayloadObserver = (path, value) =>
+            {
+                if (path.EndsWith("/manipulate/tracks")) body = value.GetProperty("trackIds").GetString();
+            };
+            Must(!await client.ReorderPlaylistAsync(17, [1,-2,3],[-2,3,1]), "foreign id blocked");
+            Must(!await client.ReorderPlaylistAsync(17, [2,1,3],[2,3,1]), "stale view blocked");
+            Must(!await client.ReorderPlaylistAsync(17, [1,2],[2,1]), "partial list blocked");
+            Must(replies.Writes == 0, "no stale or mixed requests");
+            Must(await client.ReorderPlaylistAsync(17, [1,2,3],[2,3,1]), "server order verified");
+            Must(replies.Writes == 1 && body == "[2,3,1]", "only native ids sent");
+        }
+        using var special = new NeteaseApiClient(new PlaylistReply(5));
+        special.CurrentUser.UserId = 45;
+        Must(!await special.ReorderPlaylistAsync(17, [1,2,3],[2,3,1]),"special playlist blocked");
+        var old = new PlaylistReply(retainOld:true);
+        using var blocked = new NeteaseApiClient(old);
+        blocked.CurrentUser.UserId = 45;
+        Must(!await blocked.ReorderPlaylistAsync(17,[1,2,3],[2,3,1]), "reject unconfirmed order");
+        Must(old.Writes == 1,"no second write on readback mismatch");
+        var sorted = await blocked.ReadOwnedOrderAsync(17, false, default);
+        Must(sorted.Select(x => x.Id).SequenceEqual(new long[] {1,2,3}) &&
+            sorted.Select(x => x.Index).SequenceEqual(new[] {1,2,3}), "use playlist order for shuffled song details");
+        using var partial = new NeteaseApiClient(new PlaylistReply(missingDetail:true));
+        partial.CurrentUser.UserId = 45;
+        try { await partial.ReadOwnedOrderAsync(17, false, default); throw new Exception("missing detail accepted"); }
+        catch (InvalidDataException) { }
+
+        var stale = new PlaylistReply();
+        using var switched = new NeteaseApiClient(stale);
+        switched.CurrentUser.UserId = 45;
+        stale.Read = () => switched.CurrentUser.UserId = 46;
+        Must(!await switched.ReorderPlaylistAsync(17,[1,2,3],[2,3,1]) && stale.Writes == 0, "session switched");
+    }
+
+    internal static async Task Run()
+    {
+        await CheckSync();
+        var lines = Enumerable.Range(0, 8).Select(i => new LyricLine
+        {
+            Text = "测试歌词" + (i % 4), Time = TimeSpan.FromSeconds(42 + 4 * (i % 4) + (i / 4) * 68)
+        }).ToList();
+        Must(ChorusLocator.Estimate(lines, 210000) == 42000, "repeat timestamp");
+        foreach (var line in lines) line.Text = "一二三四五";
+        Must(ChorusLocator.Estimate(lines,210000) == null, "single repeated line is not a chorus");
+        Must(!ChorusLocator.InRange(60000,60000) && !ChorusLocator.InRange(-1,100000), "marker range");
+        string folder = Path.Combine(AppPaths.DataDirectory, "test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new CrossPlaylistStore(folder);
+            foreach (int sign in new[] { 1, -1 })
+            {
+                var key = new PlaylistOwner(sign == 1 ? MusicSource.Netease : MusicSource.QQ, "user", sign * 17);
+                List<TrackItem> native = [Track(sign), Track(sign * 2), Track(sign * 3)];
+                var a = Track(-sign);
+                var b = Track(-sign * 2);
+                var added = await store.ChangeAsync(key, [a, b, a], false);
+                Must(added.Length == 2 && !a.IsImported, "duplicate and original instance");
+                var view = ImportedTrack.Merge(native, added);
+                Must(view[0].IsImported && view[1].Id == b.Id && !native[0].IsImported, "top insert");
+                Must(SavedTrackSnapshot.FromTrack(view[0]).ToTrackItem().IsImported, "queue source marker");
+                var order = ImportedTrack.Capture([native[0], view[1], view[0], native[1], native[2]], key.Platform);
+                await store.OrderAsync(key, order);
+                var fresh = await new CrossPlaylistStore(folder).LoadAsync(key);
+                Must(ImportedTrack.Merge(native, fresh).Select(t => t.Id).SequenceEqual(new long[]{sign,b.Id,a.Id,2*sign,3*sign}), "anchor reorder");
+                Must(ImportedTrack.Merge([native[0],native[2]], fresh)[1].Id == b.Id, "lost right");
+                Must(ImportedTrack.Merge([native[2]], fresh)[0].Id == b.Id, "lost both");
+                Must(ImportedTrack.Merge([native[2],native[1]], fresh)[1].Id == b.Id, "lost left");
+                Must((await store.LoadAsync(key with {User = "another"})).Length == 0, "account split");
+                Must((await store.LoadAsync(key with {Playlist = 89})).Length == 0, "list split");
+                try { await store.ChangeAsync(key, native, false); throw new Exception("native crossed"); }
+                catch (InvalidDataException) { }
+                var left = await store.ChangeAsync(key, [a], true);
+                Must(left.Length == 1 && left[0].Song.Id == b.Id, "local remove");
+                Must((await store.ChangeAsync(key, [b], true)).Length == 0, "clear");
+                await Task.WhenAll(Enumerable.Range(1, 12).Select(i=> store.ChangeAsync(key, [Track(-sign*i)],false)));
+                Must((await store.LoadAsync(key)).Length == 12, "concurrent writes");
+            }
+            var localKey = new PlaylistOwner(MusicSource.QQ, "do-not-export-me", -989);
+            var foreign = Track(888, "中文标题");
+            foreign.CoverUrl = "https://example.org/private?secret=excluded";
+            await store.ChangeAsync(localKey,[foreign],false);
+            var own = new[]{Track(-1),Track(-2),Track(-3)};
+            var desired = ImportedTrack.Capture([own[0],foreign,own[1],own[2]], MusicSource.QQ);
+            await store.OrderAsync(localKey,desired);
+            var reload = await new CrossPlaylistStore(folder).LoadAsync(localKey);
+            Must(ImportedTrack.Merge([..own],reload).Select(t=>t.Id).SequenceEqual(new long[]{-1,888,-2,-3}), "QQ restart");
+            // v1.2.14 stored an array, without an order or a playlist name.
+            var legacy = Path.Combine(folder,localKey.Filename);
+            await File.WriteAllTextAsync(legacy,JsonSerializer.Serialize(desired));
+            var upgraded = new CrossPlaylistStore(folder);
+            var original = await upgraded.LoadSnapshotAsync(localKey);
+            Must(original.NativeOrder.Length == 0 && original.Rows.Single().Song.Id == 888, "v14 array migration");
+            await upgraded.OrderAsync(localKey,original.Rows,[-3,-1,-2],"测试歌单");
+            await upgraded.OrderAsync(localKey,desired);
+            var state = await new CrossPlaylistStore(folder).LoadSnapshotAsync(localKey);
+            Must(state.NativeOrder.SequenceEqual(new long[]{-3,-1,-2}), "order survives anchor-only edit and restart");
+            var changed = CrossPlaylistStore.ApplyNativeOrder([Track(-4),Track(-1),Track(-3)],state.NativeOrder);
+            Must(changed.Select(t=>t.Id).SequenceEqual(new long[]{-4,-3,-1}), "new platform song kept, deleted song not restored");
+            var file = folder + "-export.json";
+            try
+            {
+                var names = new Dictionary<string,(string,long)>{{localKey.Filename,("测试歌单",-989)}};
+                var stats = await store.ExportAsync(file,names);
+                string saved = File.ReadAllText(file);
+                Must(stats == (3,25) && saved.Contains("测试歌单") && saved.Contains("中文标题") &&
+                    !saved.Contains("do-not-export-me") && !saved.Contains("secret") && !saved.Contains("LocalFilePath"),
+                    "backup metadata only");
+                using var backup = JsonDocument.Parse(saved);
+                Must(backup.RootElement.GetProperty("SongCount").GetInt32()==25,"valid JSON");
+                Must(backup.RootElement.GetProperty("Playlists").EnumerateArray()
+                    .Single(x => x.GetProperty("PlaylistName").GetString() == "测试歌单")
+                    .GetProperty("LocalOrder").GetArrayLength() == 3, "export order");
+                await upgraded.OrderAsync(localKey,desired,[]);
+                var reset = await new CrossPlaylistStore(folder).LoadSnapshotAsync(localKey);
+                Must(reset.NativeOrder.Length == 0 && reset.Rows.Single().Song.Id == 888, "reset keeps imports");
+                var broken = Path.Combine(folder,new string('A',64)+".json");
+                await File.WriteAllTextAsync(broken,"broken");
+                try { await store.ExportAsync(file,names); throw new Exception("damaged source allowed"); }
+                catch(JsonException) { }
+                Must(saved==File.ReadAllText(file),"backup preserved");
+                File.Delete(broken);
+            }
+            finally { File.Delete(file); }
+            Console.WriteLine("PASS chorus, local backup, mixed anchors, stale session, native-only sync and readback");
+            var account = new PlaylistOwner(MusicSource.Netease, "foo", 98);
+            var rows = await store.ChangeAsync(account, Enumerable.Range(1, 500).Select(i=>Track(-i)), false);
+            List<TrackItem> normal = Enumerable.Range(1,5000).Select(i=>Track(i)).ToList();
+            var large = ImportedTrack.Merge(normal, rows);
+            Must(large.Count == 5500 && large.Skip(500).SequenceEqual(normal), "large mix");
+            var timer = Stopwatch.StartNew();
+            for (int i = 0; i < 50; i++) ImportedTrack.Merge(normal, rows);
+            Console.WriteLine($"PASS overlays x2, owner, reorder, dedup, concurrency, merge 5000+500 avg {timer.Elapsed.TotalMilliseconds/50:F2}ms");
+            var match = Track(-1);
+            Must(RecordingMatcher.Rank(Track(1), [Track(-4,"测试曲目 (live)"),Track(-2,artist:"另一个人"),
+                Track(-3,duration:220000), Track(-5,duration:0), Track(2),match]).Single()==match, "strict match");
+            Must(RecordingMatcher.Rank(match,[Track(1)]).Count()==1,"reverse match");
+            var rev = new PlaybackRevisions();
+            var key2 = new PlaybackCacheKey(MusicSource.Netease, 5, AudioQuality.Standard, 0, 4, QqFallbackRevision:0);
+            Must(rev.IsCurrent(key2,4) && key2.AudioSource == MusicSource.QQ, "fallback key");
+            rev.Advance(MusicSource.QQ);
+            Must(!rev.IsCurrent(key2,4),"fallback revision");
+            await File.WriteAllTextAsync(Path.Combine(folder, account.Filename), "broken");
+            try { await new CrossPlaylistStore(folder).ChangeAsync(account,[match],false); throw new Exception("corruption"); }
+            catch (System.Text.Json.JsonException) { }
+            Must(File.ReadAllText(Path.Combine(folder,account.Filename))=="broken", "retain damaged record");
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder,true); }
+
+        var url = new Uri("http://m801.music.126.net/a.mp3?q=test");
+        foreach(var (dns, endpoint, ok) in new (string,string?,bool)[]{
+            ("198.18.2.4","http://127.0.0.1:12345",true),("198.18.0.1",null,false),
+            ("127.0.0.1","http://127.0.0.1:3128",false),("192.168.1.1","http://127.0.0.1:8080",false),
+            ("198.19.4.9","http://192.168.1.1",false),("8.8.8.8",null,true)})
+        {
+            using var policy = new NeteaseAudioUrlPolicy((_,_)=>ValueTask.FromResult<IPAddress[]>([IPAddress.Parse(dns)]),
+                (_,_,_)=>throw new Exception("no network"), _=>endpoint==null ? null : new Uri(endpoint));
+            try
+            {
+                var route = await policy.PlaybackRouteAsync(url, default);
+                Must(ok && (endpoint == null ? route.Proxy==null : route.Uri.Scheme=="https" && route.Proxy!.IsLoopback), "proxy");
+            }
+            catch(HttpRequestException){Must(!ok,"unexpected rejection");}
+            try { await policy.ValidateAsync(url, default); Must(dns=="8.8.8.8","direct private rejected"); }
+            catch(HttpRequestException){Must(dns!="8.8.8.8","public rejected");}
+        }
+        foreach(int status in new[]{0,1000,500})
+        {
+            var transport = new AuthReply(status);
+            using var qq = new QQMusicApiClient(transport);
+            typeof(QQMusicApiClient).GetMethod("ApplyCookieString",System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance)!.Invoke(qq,["uin=123; qqmusic_key=test"]);
+            for(int i=0;i<2;i++)
+            {
+                var result = await qq.GetSongUrlAsync("song",AudioQuality.Standard);
+                Must(result.Url == null && qq.NeedsLogin == (status == 1000) && result.Error!.Contains(status==1000?"重新扫码":"104003"),"login classification");
+            }
+            Must(transport.LoginChecks == 1, "login throttle");
+        }
+        Console.WriteLine("PASS strict matching, fallback revisions, corrupted data, proxy routing, QQ login vs rights");
+    }
+}

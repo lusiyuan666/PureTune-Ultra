@@ -6,7 +6,7 @@ using System.Net.Sockets;
 namespace CloudLitePlayer.Services;
 
 /// <summary>Validates NetEase audio destinations and pins each connection to the validated DNS answer.</summary>
-public sealed class NeteaseAudioUrlPolicy
+public sealed class NeteaseAudioUrlPolicy : IDisposable
 {
     // The dedicated CDN has rotating m<number>[c] audio nodes (including m701c/m801c).
     // Accept exactly one constrained audio-node label; image nodes, the root, API domains and
@@ -29,13 +29,24 @@ public sealed class NeteaseAudioUrlPolicy
     private readonly Func<IPAddress, int, CancellationToken, ValueTask<Stream>> _connect;
     public const int MaximumRedirects = 5;
 
+    // Only the production resolver consults system proxy settings. Injected resolvers
+    // keep the strict, public-address-only contract unless explicitly configured.
+    private readonly Func<Uri, Uri?>? _proxyFor;
+    private readonly object _proxyLock = new();
+    private (Uri? Endpoint, HttpClient? Client) _relay;
+
     public NeteaseAudioUrlPolicy() : this(
-        async (host, ct) => await Dns.GetHostAddressesAsync(host, ct), ConnectSocketAsync) { }
+        async (host, ct) => await Dns.GetHostAddressesAsync(host, ct), ConnectSocketAsync, uri => HttpClient.DefaultProxy.GetProxy(uri)) { }
 
     /// <summary>Inject DNS and a connection factory for deterministic, network-free checks.</summary>
     public NeteaseAudioUrlPolicy(Func<string, CancellationToken, ValueTask<IPAddress[]>> resolve,
         Func<IPAddress, int, CancellationToken, ValueTask<Stream>> connect)
+        : this(resolve, connect, null) { }
+
+    internal NeteaseAudioUrlPolicy(Func<string, CancellationToken, ValueTask<IPAddress[]>> resolve,
+        Func<IPAddress, int, CancellationToken, ValueTask<Stream>> connect, Func<Uri, Uri?>? proxyFor)
     {
+        _proxyFor = proxyFor;
         _resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
         _connect = connect ?? throw new ArgumentNullException(nameof(connect));
     }
@@ -65,6 +76,54 @@ public sealed class NeteaseAudioUrlPolicy
         if (addresses.Length == 0 || addresses.Any(address => !IsPublicAddress(address)))
             throw new HttpRequestException("Audio DNS must resolve exclusively to public addresses.");
         return addresses;
+    }
+
+    private static bool IsSynthetic(IPAddress address)
+    {
+        var b = address.GetAddressBytes();
+        return b.Length == 4 && b[0] == 198 && b[1] is 18 or 19;
+    }
+
+    // A local proxy may publish synthetic answers for every CDN. Never add them to
+    // IsPublicAddress or pass one to the direct connector. Use the official host over
+    // TLS via the already configured loopback proxy, even for an HTTP player URL.
+    internal async ValueTask<(Uri Uri, Uri? Proxy)> PlaybackRouteAsync(Uri uri, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!TryGetTrustedUri(uri.AbsoluteUri, out _)) throw new HttpRequestException("Untrusted audio destination.");
+        var addresses = await _resolve(uri.IdnHost, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (addresses.Length > 0 && addresses.All(IsPublicAddress)) return (uri, null);
+        if (_proxyFor != null && addresses.Length > 0 && addresses.All(IsSynthetic))
+        {
+            var secure = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = -1 }.Uri;
+            var proxy = _proxyFor(secure);
+            if (proxy is { IsAbsoluteUri: true, Scheme: "http" or "https", UserInfo.Length: 0 }
+                && IPAddress.TryParse(proxy.IdnHost, out var ip) && IPAddress.IsLoopback(ip))
+                return (secure, proxy);
+        }
+        throw new HttpRequestException("Audio DNS returned a non-public destination.");
+    }
+
+    private HttpClient Relay(Uri endpoint)
+    {
+        lock (_proxyLock)
+        {
+            if (_relay.Endpoint == endpoint && _relay.Client != null) return _relay.Client;
+            _relay.Client?.Dispose();
+            var client = new HttpClient(new SocketsHttpHandler
+            {
+                UseCookies = false, AllowAutoRedirect = false, UseProxy = true,
+                Proxy = new WebProxy(endpoint), PooledConnectionLifetime = TimeSpan.FromMinutes(1)
+            }) { Timeout = TimeSpan.FromSeconds(30) };
+            _relay = (endpoint, client);
+            return client;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_proxyLock) _relay.Client?.Dispose();
     }
 
     internal static bool IsPublicAddress(IPAddress address)
@@ -135,12 +194,14 @@ public sealed class NeteaseAudioUrlPolicy
     {
         for (var redirects = 0; ; redirects++)
         {
-            await ValidateAsync(uri, ct);
+            var route = await PlaybackRouteAsync(uri, ct);
+            uri = route.Uri;
+            var transport = route.Proxy == null ? client : Relay(route.Proxy);
             // This client has no session defaults, cookie jar or authorization. Each hop gets a fresh request.
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 NeteaseMusicDesktop/3.1.29.205117");
             request.Headers.Referrer = new Uri("https://music.163.com/");
-            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var response = await transport.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect or
                 HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect))
             {

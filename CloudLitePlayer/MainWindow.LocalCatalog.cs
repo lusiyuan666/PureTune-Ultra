@@ -159,7 +159,8 @@ public partial class MainWindow
         LocalArtistsTab.IsChecked = _localPage.Section == LocalSection.Artists;
         LocalReturn.Visibility = detail ? Visibility.Visible : Visibility.Collapsed;
         LocalTabs.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
-        ViewCategoryBadge.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
+        ViewCategoryBadge.Visibility = local || _activeViewKey.StartsWith("search_", StringComparison.Ordinal)
+            ? Visibility.Collapsed : Visibility.Visible;
         LocalMusicToolbar.Visibility = local && !detail ? Visibility.Visible : Visibility.Collapsed;
         ClearLocalMusicBtn.IsEnabled = !_importingLocalMusic && _localMusicTracks.Count > 0;
         LocalCount.Visibility = LocalCards.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;

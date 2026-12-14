@@ -78,6 +78,7 @@ public static class LocalCacheService
         {
             Directory.CreateDirectory(PlaylistsDir);
             var path = Path.Combine(PlaylistsDir, $"{cacheKey}.json");
+            if (tracks.Any(t => t.IsImported)) throw new InvalidDataException("只允许缓存原平台歌单");
             File.WriteAllText(path, JsonSerializer.Serialize(tracks));
         }
         catch { }

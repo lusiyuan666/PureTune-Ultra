@@ -32,6 +32,33 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <Style x:Key="ImportedLogo" TargetType="Image">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="Width" Value="14"/>
+            <Setter Property="Height" Value="14"/>
+            <Setter Property="Margin" Value="6,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsImported}" Value="True"/>
+                        <Condition Binding="{Binding Source}" Value="Netease"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Source" Value="pack://application:,,,/Assets/netease_icon.png"/>
+                    <Setter Property="ToolTip" Value="来自网易云音乐 · 仅添加到本机歌单"/>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsImported}" Value="True"/>
+                        <Condition Binding="{Binding Source}" Value="QQ"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Source" Value="pack://application:,,,/Assets/qq_icon.png"/>
+                    <Setter Property="ToolTip" Value="来自 QQ 音乐 · 仅添加到本机歌单"/>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
         <Geometry x:Key="CollectFolderGeometry">M2,6 Q2,4 4,4 H8 L10.5,6.5 H18 Q20,6.5 20,8.5 V17 Q20,19 18,19 H4 Q2,19 2,17 Z M11,9.5 V16 M7.75,12.75 H14.25</Geometry>
         <helpers:LyricWordClock x:Key="WordClock"/>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
@@ -440,6 +467,42 @@
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
 
+                                        <Border Padding="3" x:Name="SearchPlatforms" Grid.Row="0" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,0,0,4" CornerRadius="18" Background="{DynamicResource ThemeSurfaceBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
+                                            <Grid>
+                                                <Border Width="104" Height="28" HorizontalAlignment="Left" CornerRadius="14" IsHitTestVisible="False"
+                                                        Background="#36FFFFFF" BorderBrush="{StaticResource GlassRim}" BorderThickness="1">
+                                                    <Border.RenderTransform><TranslateTransform x:Name="SearchLens"/></Border.RenderTransform>
+                                                </Border>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <StackPanel.Resources>
+                                                        <Style TargetType="RadioButton">
+                                                            <Setter Property="Cursor" Value="Hand"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}"/>
+                                                            <Setter Property="Template">
+                                                                <Setter.Value>
+                                                                    <ControlTemplate TargetType="RadioButton">
+                                                                        <Border x:Name="Lens" Background="Transparent" BorderThickness="1" CornerRadius="14" Width="104" Height="28">
+                                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                        </Border>
+                                                                        <ControlTemplate.Triggers>
+                                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                                <Setter TargetName="Lens" Property="Background" Value="{DynamicResource ThemeHoverBrush}"/>
+                                                                            </Trigger>
+                                                                            <Trigger Property="IsChecked" Value="True">
+                                                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                                <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+                                                                            </Trigger>
+                                                                        </ControlTemplate.Triggers>
+                                                                    </ControlTemplate>
+                                                                </Setter.Value>
+                                                            </Setter>
+                                                        </Style>
+                                                    </StackPanel.Resources>
+                                                    <RadioButton x:Name="SearchQQTab" Click="SearchPlatform_Click"><StackPanel Orientation="Horizontal"><Image Width="15" Height="15" Source="Assets/qq_icon.png" Margin="0,0,5,0"/><TextBlock Text="QQ 音乐"/></StackPanel></RadioButton>
+                                                    <RadioButton x:Name="SearchNETab" Click="SearchPlatform_Click"><StackPanel Orientation="Horizontal"><Image Width="15" Height="15" Source="Assets/netease_icon.png" Margin="0,0,5,0"/><TextBlock Text="网易云音乐"/></StackPanel></RadioButton>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
                                     <!-- Top Category Tag -->
                                     <WrapPanel x:Name="LocalTabs" Grid.Row="0" Visibility="Collapsed" Margin="0,0,0,6">
                                         <Border Padding="3" Margin="0,0,16,0" CornerRadius="18" Background="{DynamicResource ThemeSurfaceBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
@@ -541,6 +604,7 @@
                                                 </StackPanel>
                                             </Button>
                                             <Button x:Name="MultiTracks" Margin="8,0,0,0" Tag="Tracks" Content="多选" Padding="11,8" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="MultiSelect_Click"/>
+                                            <Button x:Name="ImportsFilter" Margin="8,0,0,0" Visibility="Collapsed" Content="仅看跨平台" Padding="11,8" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="ImportsFilter_Click"/>
                                             <Button x:Name="CollectAlbumBtn" Margin="8,0,0,0" Padding="10,8" Visibility="Collapsed"
                                                     Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                     Style="{StaticResource IconButtonStyle}" Click="CollectAlbumBtn_Click">
@@ -1626,9 +1690,10 @@
                                             <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="14"
+                                                <Image Grid.Column="2" Style="{StaticResource ImportedLogo}"/>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="14"
                                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
@@ -2363,16 +2428,20 @@
                             </Grid>
                         </Button>
 
-                            <Button x:Name="NavLikedBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
-                                ToolTip="我喜欢的音乐" Style="{StaticResource SidebarGlassButton}" Click="NavLiked_Click">
+                            <Button x:Name="NavLocalMusicBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
+                                ToolTip="本地音乐" Style="{StaticResource SidebarGlassButton}" Click="NavLocalMusic_Click">
                             <Grid Width="230" HorizontalAlignment="Left">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="3"/>
                                     <ColumnDefinition Width="40"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <Path Grid.Column="1" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{DynamicResource ThemeTextPrimary}" Data="{StaticResource IconHeartOutlineGeometry}"/>
-                                <TextBlock x:Name="NavLikedText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="我喜欢的音乐" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                <Border x:Name="NavLocalMusicIndicator" Grid.Column="0" Width="3" Height="18" CornerRadius="1.5"
+                                        Background="{DynamicResource ThemeAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0"/>
+                                <Viewbox Grid.Column="1" Width="19" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.5" StrokeLineJoin="Round" Data="M3,5 L9,5 L11,7 L21,7 L21,19 L3,19 Z M14,10 L14,15 M14,10 L18,9 L18,14 M14,15 C14,17 10,17 10,15 C10,13 14,13 14,15 M18,14 C18,16 14,16 14,14 C14,12 18,12 18,14"/>
+                                </Viewbox>
+                                <TextBlock x:Name="NavLocalMusicText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="本地音乐" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                             </Grid>
                         </Button>
 
@@ -2394,20 +2463,16 @@
                             </Grid>
                         </Button>
 
-                        <Button x:Name="NavLocalMusicBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
-                                ToolTip="本地音乐" Style="{StaticResource SidebarGlassButton}" Click="NavLocalMusic_Click">
+                        <Button x:Name="NavLikedBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
+                                ToolTip="我喜欢的音乐" Style="{StaticResource SidebarGlassButton}" Click="NavLiked_Click">
                             <Grid Width="230" HorizontalAlignment="Left">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="3"/>
                                     <ColumnDefinition Width="40"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <Border x:Name="NavLocalMusicIndicator" Grid.Column="0" Width="3" Height="18" CornerRadius="1.5"
-                                        Background="{DynamicResource ThemeAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0"/>
-                                <Viewbox Grid.Column="1" Width="19" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <Path Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.5" StrokeLineJoin="Round" Data="M3,5 L9,5 L11,7 L21,7 L21,19 L3,19 Z M14,10 L14,15 M14,10 L18,9 L18,14 M14,15 C14,17 10,17 10,15 C10,13 14,13 14,15 M18,14 C18,16 14,16 14,14 C14,12 18,12 18,14"/>
-                                </Viewbox>
-                                <TextBlock x:Name="NavLocalMusicText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="本地音乐" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                <Path Grid.Column="1" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{DynamicResource ThemeTextPrimary}" Data="{StaticResource IconHeartOutlineGeometry}"/>
+                                <TextBlock x:Name="NavLikedText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="我喜欢的音乐" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                             </Grid>
                         </Button>
 
@@ -2550,7 +2615,7 @@
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource SidebarDetail}">
                                                 <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}"
                                                            TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="{Binding TrackCount, StringFormat={}{0} 首}" FontSize="10.5"
+                                                <TextBlock Text="{Binding TotalTrackCount, StringFormat={}{0} 首}" FontSize="10.5"
                                                            Foreground="{DynamicResource GlassDetailText}" Margin="0,1,0,0"/>
                                             </StackPanel>
                                         </Grid>
@@ -2610,7 +2675,7 @@
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource SidebarDetail}">
                                                     <TextBlock Text="{Binding Name}" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}"
                                                                TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding TrackCount, StringFormat={}{0} 首}" FontSize="10.5"
+                                                    <TextBlock Text="{Binding TotalTrackCount, StringFormat={}{0} 首}" FontSize="10.5"
                                                                Foreground="{DynamicResource GlassDetailText}" Margin="0,1,0,0"/>
                                                 </StackPanel>
                                             </Grid>
@@ -2963,8 +3028,8 @@
                                     <TextBlock x:Name="CurrentTimeText" Grid.Column="0" Text="00:00" FontSize="9.5"
                                                Foreground="{DynamicResource GlassDetailText}" VerticalAlignment="Bottom" Margin="0,0,6,1"/>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                        <TextBlock x:Name="MiniTitleText" Text="PureTune" FontSize="12.5" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource ThemeTextPrimary}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <DockPanel HorizontalAlignment="Center"><Image x:Name="MiniImported" DockPanel.Dock="Right" Style="{StaticResource ImportedLogo}"/><TextBlock x:Name="MiniTitleText" Text="PureTune" FontSize="12.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
                                         <ItemsControl x:Name="MiniArtistsControl" HorizontalAlignment="Center">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
@@ -3013,7 +3078,7 @@
                                       SizeChanged="ProgressTrack_SizeChanged">
                                     <Border Height="3" CornerRadius="1.5" Background="{DynamicResource ThemeSurfaceBrush}" VerticalAlignment="Bottom"/>
                                     <helpers:TransportFill x:Name="MiniProgressFill" Height="3" VerticalAlignment="Bottom" Fill="{DynamicResource ThemeTrackFillBrush}"/>
-                                    <!-- NetEase Official Chorus Start Marker Dot (Subtle at rest, emphasizes on proximity hover) -->
+                                    <!-- Chorus Start Marker Dot (Subtle at rest, emphasizes on proximity hover) -->
                                     <Border x:Name="MiniChorusMarker" Width="6" Height="6" CornerRadius="3"
                                             Background="{DynamicResource ThemeAccentBrush}"
                                             Opacity="0.34" RenderTransformOrigin="0.5,0.5"
@@ -3399,7 +3464,7 @@
                                                             <Border helpers:AsyncImage.DecodeSize="64" helpers:AsyncImage.Url="{Binding CoverUrl}"/>
                                                         </Border>
                                                         <StackPanel x:Name="QueueCaption" Grid.Column="1" VerticalAlignment="Center" Margin="5,0,4,0">
-                                                            <TextBlock Text="{Binding Name}" Foreground="White" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                            <DockPanel HorizontalAlignment="Left"><Image DockPanel.Dock="Right" Style="{StaticResource ImportedLogo}"/><TextBlock Text="{Binding Name}" Foreground="White" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/></DockPanel>
                                                             <TextBlock Text="{Binding Artists}" Foreground="#C5FFFFFF" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
                                                         </StackPanel>
                                                     </Grid>
@@ -3540,7 +3605,7 @@
                             <StackPanel.RenderTransform>
                                 <TranslateTransform x:Name="ImmersiveTrackInfoTranslate" Y="0"/>
                             </StackPanel.RenderTransform>
-                            <TextBlock x:Name="BigTitleText" Text="未播放音乐" FontSize="22" FontWeight="Bold"
+                            <TextBlock HorizontalAlignment="Center" x:Name="BigTitleText" Text="未播放音乐" FontSize="22" FontWeight="Bold"
                                        Foreground="White" TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                        LineStackingStrategy="BlockLineHeight" LineHeight="29" MaxHeight="58"
                                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
@@ -3590,7 +3655,7 @@
                                     <Border CornerRadius="3" Background="#30FFFFFF"/>
                                     <helpers:TransportFill x:Name="BigProgressFill" Fill="#D9FFFFFF"/>
                                 </Grid>
-                                <!-- NetEase Official Chorus Start Marker Dot (Subtle at rest, emphasizes on proximity hover) -->
+                                <!-- Chorus Start Marker Dot (Subtle at rest, emphasizes on proximity hover) -->
                                 <Border x:Name="BigChorusMarker" Width="9" Height="9" CornerRadius="4.5"
                                         Background="#FFFFFFFF" Opacity="0.34" RenderTransformOrigin="0.5,0.5"
                                         HorizontalAlignment="Left" VerticalAlignment="Center"
@@ -4414,21 +4479,26 @@
                                                 </ControlTemplate>
                                             </Button.Template>
                                         </Button>
-                                        <!-- 3. WarmSand (Gallery warm paper) -->
-                                        <Button x:Name="ThemeCardWarmSand" Tag="WarmSand" Margin="6,0,0,8" Padding="10,9" Cursor="Hand"
+                                        <!-- 3. DynamicLight (cover colors on white) -->
+                                        <Button x:Name="ThemeCardDynamicLight" Tag="DynamicLight" Margin="6,0,0,8" Padding="10,9" Cursor="Hand"
                                                 Background="{DynamicResource GlassSettingsTile}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1.2"
                                                 Click="ThemePreset_Click">
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
                                                     <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" Padding="{TemplateBinding Padding}">
                                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <Grid Width="22" Height="22" Margin="0,0,8,0">
-                                                                <Ellipse Width="22" Height="22" Fill="#FAF9F6" Stroke="#2A241E18" StrokeThickness="1"/>
-                                                                <Ellipse Width="10" Height="10" Fill="#B86B35" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
-                                                            </Grid>
+                                                            <Ellipse Width="22" Height="22" Margin="0,0,8,0" Stroke="#18000000">
+                                                                <Ellipse.Fill>
+                                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                        <GradientStop Color="#AEC7FF" Offset="0"/>
+                                                                        <GradientStop Color="#FFECFA" Offset="0.5"/>
+                                                                        <GradientStop Color="#FFC088" Offset="1"/>
+                                                                    </LinearGradientBrush>
+                                                                </Ellipse.Fill>
+                                                            </Ellipse>
                                                             <StackPanel>
-                                                                <TextBlock Text="暖纸素白" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                                                <TextBlock Text="素白 · 琥珀" FontSize="10" Foreground="{DynamicResource GlassDetailText}"/>
+                                                                <TextBlock Text="流光沉浸" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                                <TextBlock Text="白底 · 随封面取色" FontSize="10" Foreground="{DynamicResource GlassDetailText}"/>
                                                             </StackPanel>
                                                         </StackPanel>
                                                     </Border>
@@ -4496,7 +4566,7 @@
                                                             </Ellipse>
                                                             <StackPanel>
                                                                 <TextBlock Text="流光沉浸" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                                                <TextBlock Text="随封面取色" FontSize="10" Foreground="{DynamicResource GlassDetailText}"/>
+                                                                <TextBlock Text="黑底 · 随封面取色" FontSize="10" Foreground="{DynamicResource GlassDetailText}"/>
                                                             </StackPanel>
                                                         </StackPanel>
                                                     </Border>
@@ -4729,6 +4799,32 @@
                                         <Button x:Name="SettingsQQQualityBtn" Content="HQ 高品质 ›" Tag="QQ" HorizontalAlignment="Right"
                                                 Padding="12,6" FontSize="12" Background="{DynamicResource ThemeSurfaceBrush}"
                                                 Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}" Click="SettingsQuality_Click"/>
+                                    </Grid>
+                                    <Grid Margin="0,4,0,9">
+                                        <StackPanel Margin="0,0,54,0">
+                                            <TextBlock Text="智能音源补全" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="原曲无法播放时，在另一平台查找同一录音。不会更改歌单。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="SmartSourceBox" HorizontalAlignment="Right" Style="{StaticResource MinimalToggleSwitchStyle}" Click="SmartSource_Click"/>
+                                    </Grid>
+                                    <Grid Margin="0,4,0,9">
+                                        <StackPanel Margin="0,0,132,0">
+                                            <TextBlock Text="歌单顺序" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock x:Name="OrderSyncHint" Text="从平台读取当前歌单顺序，保留跨平台歌曲。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                        </StackPanel>
+                                        <Button x:Name="OrderSyncButton" Content="同步平台顺序" Padding="12,6" HorizontalAlignment="Right"
+                                                Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                Style="{StaticResource IconButtonStyle}" Click="OrderSync_Click"/>
+                                    </Grid>
+                                    <Grid Margin="0,4,0,9">
+                                        <StackPanel Margin="0,0,112,0">
+                                            <TextBlock Text="跨平台歌单备份" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="导出本机各账号的跨平台曲目信息和排列位置，不含音频及登录凭据。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                            <TextBlock x:Name="BackupStatus" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource GlassDetailText}" Visibility="Collapsed"/>
+                                        </StackPanel>
+                                        <Button x:Name="ExportCrossButton" Content="导出备份…" Padding="12,6" HorizontalAlignment="Right"
+                                                Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                Style="{StaticResource IconButtonStyle}" Click="ExportCross_Click"/>
                                     </Grid>
                                     <TextBlock x:Name="SettingsQualityStatusText" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                     <TextBlock Text="保留所选目标；账号权益或曲目缺档时自动使用可播音质。" TextWrapping="Wrap" Margin="0,5,0,0"
@@ -5150,6 +5246,7 @@
                         </StackPanel.RenderTransform>
                         <TextBlock x:Name="PlaylistActionHeading" Text="添加到歌单" FontSize="11.5" FontWeight="SemiBold"
                                    Foreground="{DynamicResource ThemeTextPrimary}" Opacity="0.72" Margin="8,5,8,5"/>
+                        <Button x:Name="SongCross" FocusVisualStyle="{x:Null}" Height="30" Margin="0,1,0,5" Style="{StaticResource SongMenuButton}" Background="{DynamicResource ThemeHoverBrush}" Click="CrossDestination_Click"/>
                         <StackPanel x:Name="PlaylistConfirmation" Margin="6,0,6,4" Visibility="Collapsed">
                             <TextBlock x:Name="PlaylistConfirmationText" TextWrapping="Wrap" FontSize="13" LineHeight="20"
                                        Foreground="{DynamicResource ThemeTextPrimary}" Margin="2,0,2,13"/>
@@ -5160,7 +5257,8 @@
                                         Background="{DynamicResource ThemeAccentBrush}" Foreground="White" Click="ConfirmSongAction"/>
                             </UniformGrid>
                         </StackPanel>
-                        <ScrollViewer x:Name="PlaylistDestinations" MaxHeight="258" VerticalScrollBarVisibility="Auto"
+                        <Grid x:Name="SongDestinationSlot" MaxHeight="258">
+                        <ScrollViewer x:Name="PlaylistDestinations" VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled">
                             <ItemsControl x:Name="AddToPlaylistList">
                                 <ItemsControl.ItemTemplate>
@@ -5182,7 +5280,7 @@
                                                 </Border>
                                                 <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13" VerticalAlignment="Center"
                                                            Foreground="{DynamicResource ThemeTextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding TrackCount, StringFormat={}{0} 首}" FontSize="11"
+                                                <TextBlock Grid.Column="2" Text="{Binding TotalTrackCount, StringFormat={}{0} 首}" FontSize="11"
                                                            Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource ThemeTextPrimary}" Opacity="0.68"/>
                                                 <Path Grid.Column="3" Data="M1,1 L4.5,4.5 1,8" Width="6" Height="9" HorizontalAlignment="Right"
                                                       Stroke="{DynamicResource GlassDetailText}" StrokeThickness="1.25" StrokeLineJoin="Round"/>
@@ -5193,7 +5291,8 @@
                             </ItemsControl>
                         </ScrollViewer>
                         <TextBlock x:Name="AddToPlaylistEmptyText" Text="暂无其他可用的自建歌单" FontSize="11.5"
-                                   Foreground="{DynamicResource GlassDetailText}" HorizontalAlignment="Center" Margin="0,12" Visibility="Collapsed"/>
+                                   Foreground="{DynamicResource GlassDetailText}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,12" Visibility="Collapsed"/>
+                                    </Grid>
                     </StackPanel>
                 </StackPanel>
             </Grid>
@@ -5616,7 +5715,8 @@
                                                 </Border.Style>
                                                 <TextBlock Text="VIP" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
                                             </Border>
-                                            <TextBlock Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis">
+                                            <Image DockPanel.Dock="Right" Style="{StaticResource ImportedLogo}"/>
+                                                    <TextBlock Text="{Binding Name}" FontSize="12.5" TextTrimming="CharacterEllipsis">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
@@ -5751,13 +5851,15 @@
                 </WrapPanel>
             </Grid>
         </Border>
-        <Popup x:Name="BatchDest" StaysOpen="False" Placement="Top" PlacementTarget="{Binding ElementName=BatchAdd}"
+        <Popup x:Name="BatchDest" Closed="BatchDest_Closed" StaysOpen="False" Placement="Top" PlacementTarget="{Binding ElementName=BatchAdd}"
                AllowsTransparency="True" PopupAnimation="Fade" VerticalOffset="-8">
             <Border Width="255" MaxHeight="323" Padding="10" Background="{DynamicResource ThemeSettingsBgBrush}"
                     BorderBrush="{DynamicResource GlassLensEdge}" BorderThickness="1" CornerRadius="17">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="添加到我的歌单" FontSize="14" FontWeight="SemiBold" Margin="10,5,0,9" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <Button x:Name="BatchCross" FocusVisualStyle="{x:Null}" DockPanel.Dock="Top" Height="32" Margin="0,1,0,5" Style="{StaticResource BatchAction}" Background="{DynamicResource ThemeSurfaceBrush}" Click="CrossDestination_Click"/>
+                    <TextBlock x:Name="BatchHeading" DockPanel.Dock="Top" Text="添加到我的歌单" FontSize="14" FontWeight="SemiBold" Margin="10,5,0,9" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                    <Grid Height="204">
+                    <ScrollViewer x:Name="BatchDestinations" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                         <ItemsControl x:Name="BatchLists">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -5768,6 +5870,8 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
+                    <TextBlock x:Name="BatchHint" TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" Margin="8,5" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                    </Grid>
                 </DockPanel>
             </Border>
         </Popup>
@@ -5790,13 +5894,14 @@
                         <Border Background="{DynamicResource RoamTint}"/>
                     </Grid>
                     <StackPanel Margin="24,22,24,20">
-                        <Viewbox Width="38" Height="26" HorizontalAlignment="Center">
+                        <Viewbox x:Name="RoamIcon" Width="38" Height="26" HorizontalAlignment="Center">
                             <Path Stroke="{DynamicResource ThemeAccentBrush}" StrokeThickness="2" StrokeLineJoin="Round"
                                   Data="M6.9,9.3 C4.1,9.3 2.4,10.6 2.4,12 C2.4,13.4 4.1,14.7 6.9,14.7 C9.7,14.7 14.3,9.3 17.1,9.3 C19.9,9.3 21.6,10.6 21.6,12 C21.6,13.4 19.9,14.7 17.1,14.7 C14.3,14.7 9.7,9.3 6.9,9.3 Z"/>
                         </Viewbox>
-                        <TextBlock Text="确认开始歌曲漫游吗" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"
+                        <TextBlock x:Name="DialogHeading" Text="确认开始歌曲漫游吗" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"
                                    Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,10,0,6"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,3,0,16">
+                        <TextBlock x:Name="OrderPromptText" TextWrapping="Wrap" FontSize="13" LineHeight="21" Margin="0,6,0,18" Foreground="{DynamicResource ThemeTextPrimary}" Visibility="Collapsed"/>
+                        <StackPanel x:Name="RoamOptions" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,3,0,16">
                             <CheckBox x:Name="RoamRemember" Visibility="Visible" Style="{StaticResource BatchCheck}" AutomationProperties.Name="不再提示"/>
                             <Label Target="{Binding ElementName=RoamRemember}" Padding="5,4,2,4" Cursor="Hand" Content="不再提示"
                                    Foreground="{DynamicResource ThemeTextPrimary}" MouseLeftButtonUp="RoamRemember_Click"/>

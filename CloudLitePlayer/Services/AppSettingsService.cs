@@ -8,6 +8,8 @@ namespace CloudLitePlayer.Services;
 public class AppSettings
 {
     public static string CurrentAppVersion => BuildInfo.Version;
+    public bool LocalOrderAcknowledged { get; set; }
+    public bool SmartSourceFallback { get; set; } = true;
     public bool AutoCheckUpdates { get; set; } = true;
     public string UpdateChannel { get; set; } = UpdateConfig.Stable;
     public DateTimeOffset? LastUpdateCheck { get; set; }
@@ -16,7 +18,7 @@ public class AppSettings
     public string LastSeenVersion { get; set; } = string.Empty;
     public bool StartInBackground { get; set; }
     public MusicSource ActiveSource { get; set; } = MusicSource.Netease;
-    // RosePaper (默认绯红浅白), Porcelain, WarmSand, Carbon, PureBlack, Dynamic
+    // RosePaper (默认绯红浅白), Porcelain, DynamicLight, Carbon, PureBlack, Dynamic
     public string ThemePreset { get; set; } = "RosePaper";
     // "CinematicCover"（流光氛围）或 "DominantBlur"（主色纯晕）
     public string LyricsBackgroundStyle { get; set; } = "CinematicCover";
@@ -91,6 +93,7 @@ public class AppSettings
 /// <summary>用于持久化“上次播放曲目”的精简快照（JSON 体积 < 400B）。</summary>
 public class SavedTrackSnapshot
 {
+    public bool IsImported { get; set; }
     public long Id { get; set; }
     public MusicSource Source { get; set; } = MusicSource.Netease;
     public string ExternalId { get; set; } = string.Empty;
@@ -112,6 +115,7 @@ public class SavedTrackSnapshot
     {
         Id = t.Id,
         Source = t.Source,
+        IsImported = t.IsImported,
         ExternalId = t.ExternalId,
         MediaMid = t.MediaMid,
         LocalFilePath = t.LocalFilePath,
@@ -132,6 +136,7 @@ public class SavedTrackSnapshot
     {
         Id = Id,
         Source = Source,
+        IsImported = IsImported,
         ExternalId = ExternalId,
         MediaMid = MediaMid,
         LocalFilePath = LocalFilePath,
