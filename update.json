@@ -1,11 +1,11 @@
 {
-  "version": "1.2.10",
+  "version": "1.2.12",
   "channel": "stable",
-  "publishedAt": "2026-12-13T21:14:41Z",
-  "notes": "修复收起歌词时最后一帧闪烁的问题。此历史版本的安装包未签名，仅供查询版本。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.10/PureTune-1.2.10-Setup-x64.exe",
-  "sha256": "ab64de852eec3e5bc33c6c3f973ec76b3f94453343606196678b0d958d046e69",
-  "size": 76114612,
-  "minVersion": "1.0.0",
+  "publishedAt": "2026-12-14T12:30:22Z",
+  "notes": "新增应用内检查更新与独立更新窗口，修复通道切换时的闪白、侧边栏图标移位和暂停退出后进度偶尔丢失的问题。此版本的 Windows 安装包未签名，仅支持手动安装。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.12/PureTune-1.2.12-Setup-x64.exe",
+  "sha256": "bdf202603d7afdcd60051051cf96f1e81ad18d61762879b0a847c92c2171ccdc",
+  "size": 76146498,
+  "minVersion": "1.2.12",
   "force": false
 }
