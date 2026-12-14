@@ -6,8 +6,34 @@ namespace CloudLitePlayer.Services;
 
 // The song mixer and its decoders live on BASS's no-sound device. Only the
 // final output is replaced, so switching endpoints doesn't reopen a network stream.
+internal sealed record OutputDevice(string Id, string Name);
+
 internal sealed class BassOutput
 {
+    // Use endpoint IDs, never the transient BASS or WASAPI device number.
+    static BassOutput() => Bass.Configure(Configuration.UnicodeDeviceInformation, true);
+    internal volatile string SelectedId = "";
+    private volatile int _watchedDevice = -1;
+    internal static List<OutputDevice> ListDevices()
+    {
+        List<OutputDevice> devices = [new("", "跟随系统默认")];
+        for (int i = 1; Bass.GetDeviceInfo(i, out var info); i++)
+        {
+            if (!info.IsEnabled || info.IsLoopback || string.IsNullOrEmpty(info.Driver)) continue;
+            if (!devices.Any(x => string.Equals(x.Id, info.Driver, StringComparison.OrdinalIgnoreCase)))
+                devices.Add(new(info.Driver, info.Name));
+        }
+        return devices;
+    }
+
+    internal static int SharedIndex(string id)
+    {
+        if (id.Length == 0) return -1; // BASS follows the Windows default device.
+        for (int i = 1; Bass.GetDeviceInfo(i, out var info); i++)
+            if (info.IsEnabled && !info.IsLoopback && string.Equals(info.Driver, id, StringComparison.OrdinalIgnoreCase))
+                return i;
+        return 0; // unavailable, never open the no-sound device as a playback sink
+    }
     private int _sharedStream;
     private int _sharedDevice = -1;
     private bool _ownsSharedDevice;
@@ -22,9 +48,9 @@ internal sealed class BassOutput
     private void OnDeviceNotification(int notification, int device, nint user)
     {
         const int disabled = 1, defaultOutput = 2, failed = 0x100;
-        int current = _exclusiveDevice;
+        int current = _watchedDevice;
         if (current < 0 || !((device == current && notification is disabled or failed)
-            || (device != current && notification == defaultOutput))) return;
+            || (SelectedId.Length == 0 && device != current && notification == defaultOutput))) return;
         int generation = (int)user;
         ThreadPool.QueueUserWorkItem(_ => DeviceChanged?.Invoke(generation));
     }
@@ -34,18 +60,38 @@ internal sealed class BassOutput
     internal int SampleRate { get; private set; }
     internal int ExclusiveFormat { get; private set; } = -1;
 
-    internal static bool Accepts(int rate) => rate > 0 &&
-        BASS_WASAPI_CheckFormat(-1, rate, BassGaplessEngine.OutputChannels, 1) >= 0;
+    internal bool Accepts(int rate)
+    {
+        if (rate <= 0) return false;
+        int device = _exclusiveDevice;
+        if (device < 0 && SelectedId.Length != 0) device = WasapiIndex(SelectedId, out _);
+        return (device >= 0 || SelectedId.Length == 0) && Supports(device, rate);
+    }
 
-    internal static bool TryGetFreeEndpoint(out int device, out string error)
+    private static bool Supports(int device, int rate) => rate > 0 &&
+        BASS_WASAPI_CheckFormat(device, rate, BassGaplessEngine.OutputChannels, 1) >= 0;
+
+    internal static int WasapiIndex(string selected, out string? endpoint)
     {
         const uint enabled = 1, isDefault = 2, input = 16;
-        for (device = 0; BASS_WASAPI_GetDeviceInfo(device, out var info); device++)
+        for (int i = 0; BASS_WASAPI_GetDeviceInfo(i, out var info); i++)
         {
-            if ((info.Flags & (enabled | isDefault | input)) != (enabled | isDefault)) continue;
-            return AudioSessionGuard.CanAcquire(Marshal.PtrToStringUTF8(info.Id), out error);
+            if ((info.Flags & (enabled | input)) != enabled) continue;
+            var id = Marshal.PtrToStringUTF8(info.Id);
+            if (selected.Length == 0 ? (info.Flags & isDefault) == 0 :
+                !string.Equals(id, selected, StringComparison.OrdinalIgnoreCase)) continue;
+            endpoint = id;
+            return i;
         }
-        error = "没有可用的默认播放设备";
+        endpoint = null;
+        return -1;
+    }
+
+    internal bool TryGetFreeEndpoint(out int device, out string error)
+    {
+        device = WasapiIndex(SelectedId, out var endpoint);
+        if (device >= 0) return AudioSessionGuard.CanAcquire(endpoint, out error);
+        error = "所选播放设备已断开";
         return false;
     }
 
@@ -78,9 +124,18 @@ internal sealed class BassOutput
 
     private bool OpenShared(Func<int, int> mixerForRate)
     {
-        _ownsSharedDevice = Bass.Init(-1, BassGaplessEngine.DefaultRate);
+        int index = SharedIndex(SelectedId);
+        if (index == 0) return false;
+        _ownsSharedDevice = Bass.Init(index, BassGaplessEngine.DefaultRate);
         if (!_ownsSharedDevice && Bass.LastError != Errors.Already) return false;
+        if (!_ownsSharedDevice && index > 0) Bass.CurrentDevice = index;
         _sharedDevice = Bass.CurrentDevice;
+        if (_sharedDevice <= 0 || (index > 0 && _sharedDevice != index)) return false;
+        if (SelectedId.Length != 0)
+        {
+            _watchedDevice = WasapiIndex(SelectedId, out _);
+            if (_watchedDevice >= 0) BASS_WASAPI_SetNotify(_notify, Generation);
+        }
         // Match the Windows endpoint mix, rather than resampling both here
         // and in the system mixer. Keep the song mixer on device zero.
         int rate = Bass.Info.SampleRate;
@@ -98,8 +153,8 @@ internal sealed class BassOutput
     private bool OpenExclusive(int device, Func<int, int> mixerForRate, int sourceRate)
     {
         const uint exclusive = 1, buffered = 4, eventDriven = 16;
-        int rate = Accepts(sourceRate) ? sourceRate :
-            new[] { BassGaplessEngine.DefaultRate, 44100, 96000, 88200, 192000, 176400 }.FirstOrDefault(Accepts);
+        int rate = Supports(device, sourceRate) ? sourceRate :
+            new[] { BassGaplessEngine.DefaultRate, 44100, 96000, 88200, 192000, 176400 }.FirstOrDefault(rate => Supports(device, rate));
         if (rate == 0) return false;
 
         // WASAPIPROC_BASS takes its format from the decoding mixer (the
@@ -116,6 +171,7 @@ internal sealed class BassOutput
         ExclusiveFormat = (int)info.Format;
         float latency = (float)info.BufferBytes / (info.Rate * info.Channels * sizeof(float));
         Bass.ChannelSetAttribute(mixer, ChannelAttribute.MixerLatency, latency);
+        _watchedDevice = _exclusiveDevice;
         BASS_WASAPI_SetNotify(_notify, Generation);
         return BASS_WASAPI_Start();
     }
@@ -141,6 +197,10 @@ internal sealed class BassOutput
             }
             else if (Bass.LastError != Errors.Init && Bass.LastError != Errors.Device) return false;
             _exclusiveDevice = -1;
+        }
+        if (_watchedDevice >= 0)
+        {
+            _watchedDevice = -1;
             BASS_WASAPI_SetNotify(null, 0);
         }
         SampleRate = 0;
@@ -154,7 +214,7 @@ internal sealed class BassOutput
         if (_sharedDevice >= 0 && _ownsSharedDevice)
         {
             Bass.CurrentDevice = _sharedDevice;
-            Bass.Free();
+            if (Bass.CurrentDevice == _sharedDevice) Bass.Free();
         }
         _sharedDevice = -1;
         _ownsSharedDevice = false;

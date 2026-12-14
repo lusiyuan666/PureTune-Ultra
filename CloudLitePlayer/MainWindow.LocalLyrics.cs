@@ -12,60 +12,66 @@ public partial class MainWindow
     private LocalLyricsMatcher Matcher => _localMatcher ??=
         new(_qq, _api, Path.Combine(AppPaths.DataDirectory, "LocalLyrics"));
 
-    private CancellationTokenSource? _localLookup, _localPicker;
-    private TrackItem? _localLyricsTrack;
-    private string _localLyricsSource = "";
+    private CancellationTokenSource? _lyricsLookup, _lyricsPicker;
+    private TrackItem? _lyricsTarget;
+    private string _lyricsSource = "";
 
-    private void SetLocalLyricsTarget(TrackItem? track)
+    private void SetLyricsTarget(TrackItem? track)
     {
-        _localLookup?.Cancel();
-        _localPicker?.Cancel();
+        _lyricsLookup?.Cancel();
+        _lyricsPicker?.Cancel();
         LyricsMatchPopup.IsOpen = false;
-        _localLyricsTrack = track is { IsLocal: true } ? track : null;
-        LyricsMatchBtn.Visibility = _localLyricsTrack != null ? Visibility.Visible : Visibility.Collapsed;
-        _localLyricsSource = "";
-        LyricsMatchBtn.ToolTip = "为本地歌曲选择在线歌词";
+        _lyricsTarget = track;
+        MatchResetButton.Content = track?.IsLocal == true ? "重新自动匹配" : "恢复原版歌词";
+        MatchResetButton.ToolTip = track?.IsLocal == true ? "清除手动选择，优先使用同名 LRC 歌词" : "清除本曲手动匹配，恢复当前音源的歌词";
+        LyricsMatchBtn.Visibility = _lyricsTarget != null ? Visibility.Visible : Visibility.Collapsed;
+        _lyricsSource = "";
+        LyricsMatchBtn.ToolTip = "从 QQ 音乐或网易云音乐选择歌词，保留当前音频";
     }
 
-    private async Task MatchLocalLyricsAsync(TrackItem song, CancellationToken ct, bool reset = false)
+    private async Task ResolveLyricsAsync(TrackItem song, CancellationToken ct, bool reset = false)
     {
-        _localLookup?.Cancel();
+        _lyricsLookup?.Cancel();
         using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _localLookup = request;
+        _lyricsLookup = request;
         var token = request.Token;
         var matcher = Matcher;
         var preferred = _activeSource;
-        bool online = reset || _settings.AutoMatchLocalLyrics;
+        bool online = !song.IsLocal || reset || _settings.AutoMatchLocalLyrics;
         try
         {
             if (_lyrics.Count == 0 && _isLyricsViewOpen)
                 NoLyricsText.Text = online ? "正在匹配歌词…" : "正在读取歌词…";
             var result = await Task.Run(async () =>
             {
+                token.ThrowIfCancellationRequested();
                 if (reset) matcher.Reset(song);
                 return await matcher.ResolveAsync(song, preferred, online, token);
             }, token);
             if (token.IsCancellationRequested || LyricTimingKey(song) != _lyricTimingTrackKey) return;
-            ApplyLocalLyrics(song, result);
+            ApplyMatchedLyrics(song, result);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            DiagnosticLogger.Error("Lyrics", "Local lookup failed", ex);
+            DiagnosticLogger.Error("Lyrics", "Lyrics lookup failed", ex);
             if (!token.IsCancellationRequested && LyricTimingKey(song) == _lyricTimingTrackKey)
             {
-                if (_lyrics.Count == 0) ApplyLocalLyrics(song, LocalLyrics.Empty);
+                if (_lyrics.Count == 0) ApplyMatchedLyrics(song, LocalLyrics.Empty);
                 if (reset) ShowToast("重新匹配失败，请稍后重试");
             }
         }
-        finally { if (_localLookup == request) _localLookup = null; }
+        finally { if (_lyricsLookup == request) _lyricsLookup = null; }
     }
 
-    private void ApplyLocalLyrics(TrackItem track, LocalLyrics result)
+    private void ApplyMatchedLyrics(TrackItem track, LocalLyrics result)
     {
-        _localLyricsSource = result.Source;
+        _lyricsSource = result.Source;
         LyricsMatchBtn.ToolTip = $"当前歌词：{result.Source}，点击更换版本";
         ApplyTrackLyrics(track, result.Lines);
+        if (track.Source == MusicSource.QQ && _chorusCts is { IsCancellationRequested: false } request &&
+            _currentChorusTrack == null && result.Lines.Count is >= 6 and <= 1600)
+            _ = EstimateQqChorusAsync(track, result.Lines, request.Token);
     }
 
     private void AutoMatchLocalLyrics_Changed(object sender, RoutedEventArgs e)
@@ -73,21 +79,22 @@ public partial class MainWindow
         if (_initializingSettings) return;
         _settings.AutoMatchLocalLyrics = ChkAutoMatchLocalLyrics.IsChecked == true;
         AppSettingsService.SaveAsync(_settings);
-        if (_localLyricsTrack is { } track)
-            _ = MatchLocalLyricsAsync(track, CancellationToken.None);
+        if (_lyricsTarget is { IsLocal: true } track)
+            _ = ResolveLyricsAsync(track, CancellationToken.None);
     }
 
     private void LyricsMatch_Click(object sender, RoutedEventArgs e)
     {
-        if (_localLyricsTrack is not { } song) return;
+        if (_lyricsTarget is not { } song) return;
         MatchQuery.Text = LocalLyricsMatcher.Query(song);
-        SetMatchProvider(_activeSource);
-        MatchStatus.Text = "当前歌词 · " + (_localLyricsSource.Length == 0 ? "正在读取" : _localLyricsSource);
+        SetMatchProvider(song.IsLocal ? _activeSource : _lyrics.Count == 0 ? Other(song.Source) : song.Source);
+        MatchStatus.Text = "当前歌词 · " + (_lyricsSource.Length == 0 ? "正在读取" : _lyricsSource);
         MatchResults.ItemsSource = null;
         _idleHideTimer.Stop();
         LyricsMatchPopup.IsOpen = true;
         MatchQuery.Focus();
         MatchQuery.SelectAll();
+        if (MatchQuery.Text.Length > 0) MatchSearch_Click(sender, e);
     }
 
     private void SetMatchProvider(MusicSource source)
@@ -104,7 +111,7 @@ public partial class MainWindow
 
     private void LyricsMatch_Closed(object sender, EventArgs e)
     {
-        _localPicker?.Cancel();
+        _lyricsPicker?.Cancel();
         MatchResults.ItemsSource = null;
         if (_isLyricsViewOpen) SyncImmersiveAutoHideTimer();
     }
@@ -121,9 +128,9 @@ public partial class MainWindow
     {
         string query = MatchQuery.Text.Trim();
         if (query.Length == 0) { MatchStatus.Text = "请输入歌名和歌手"; return; }
-        _localPicker?.Cancel();
-        using var request = _localPicker = new CancellationTokenSource();
-        MatchStatus.Text = "正在搜索…";
+        _lyricsPicker?.Cancel();
+        using var request = _lyricsPicker = new CancellationTokenSource();
+        MatchStatus.Text = $"正在搜索{PlatformName((MusicSource)MatchProvider.Tag)}…";
         MatchResults.ItemsSource = null;
         try
         {
@@ -131,18 +138,18 @@ public partial class MainWindow
             var songs = await Matcher.SearchAsync(query, source, request.Token);
             if (request.IsCancellationRequested) return;
             MatchResults.ItemsSource = songs;
-            MatchStatus.Text = songs.Count > 0 ? "选择对应版本的歌词，音频仍播放本地文件" : "未取得结果，请修改关键词或更换音源";
+            MatchStatus.Text = songs.Count > 0 ? "选择歌词版本，音频和播放进度保持不变" : "未取得结果，请修改关键词或更换音源";
         }
         catch (OperationCanceledException) { }
         catch (Exception) { if (!request.IsCancellationRequested) MatchStatus.Text = "搜索失败，请重试"; }
-        finally { if (request == _localPicker) _localPicker = null; }
+        finally { if (request == _lyricsPicker) _lyricsPicker = null; }
     }
 
     private async void MatchSelect_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { Tag: TrackItem online } || _localLyricsTrack is not { } song) return;
-        _localPicker?.Cancel();
-        using var request = _localPicker = new CancellationTokenSource();
+        if (sender is not FrameworkElement { Tag: TrackItem online } || _lyricsTarget is not { } song) return;
+        _lyricsPicker?.Cancel();
+        using var request = _lyricsPicker = new CancellationTokenSource();
         var token = request.Token;
         var matcher = Matcher;
         MatchStatus.Text = "正在获取歌词…";
@@ -151,21 +158,21 @@ public partial class MainWindow
             var result = await matcher.FetchAsync(online, true, token);
             if (token.IsCancellationRequested || LyricTimingKey(song) != _lyricTimingTrackKey) return;
             if (result.Lines.Count == 0) { MatchStatus.Text = "未取得此版本的歌词，请选择其他版本"; return; }
-            _localLookup?.Cancel();
+            _lyricsLookup?.Cancel();
             bool saved = await Task.Run(() => matcher.Save(song, result, token), token);
             if (token.IsCancellationRequested || LyricTimingKey(song) != _lyricTimingTrackKey) return;
-            ApplyLocalLyrics(song, result);
+            ApplyMatchedLyrics(song, result);
             LyricsMatchPopup.IsOpen = false;
             ShowToast(saved ? "已为本曲记住歌词版本" : "已应用歌词，本次未能保存");
         }
         catch (OperationCanceledException) { }
         catch (Exception) { if (!token.IsCancellationRequested) MatchStatus.Text = "读取失败，请重试"; }
-        finally { if (request == _localPicker) _localPicker = null; }
+        finally { if (request == _lyricsPicker) _lyricsPicker = null; }
     }
 
     private void MatchReset_Click(object sender, RoutedEventArgs e)
     {
         LyricsMatchPopup.IsOpen = false;
-        if (_localLyricsTrack is { } song) _ = MatchLocalLyricsAsync(song, CancellationToken.None, reset: true);
+        if (_lyricsTarget is { } song) _ = ResolveLyricsAsync(song, CancellationToken.None, reset: true);
     }
 }

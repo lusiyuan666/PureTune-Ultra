@@ -225,11 +225,13 @@ public partial class MainWindow : Window
         _wordClock = (LyricWordClock)Resources["WordClock"];
         _lyricWakeTimer.Tick += CheckLyricCue;
         _lyricReturnTimer.Tick += (_, _) => EndLyricBrowse(recenter: true);
-        _player.RestoreOutputPreference(_settings.ExclusiveOutput);
+        _player.RestoreOutputPreference(_settings.ExclusiveOutput, _settings.OutputDeviceId);
         SyncExclusiveButtons();
         _player.OutputFallback += reason =>
         {
             _settings.ExclusiveOutput = _player.ExclusiveRequested;
+            _settings.OutputDeviceId = _player.OutputDeviceId;
+            if (_isSettingsOpen) _ = RefreshOutputDevicesAsync();
             AppSettingsService.SaveAsync(_settings);
             SyncExclusiveButtons();
             ShowToast(reason);
@@ -2313,7 +2315,7 @@ public partial class MainWindow : Window
                     _openOwner = owner;
                     _imports = snapshot.Rows;
                     _nativeOrder = snapshot.NativeOrder;
-                    if (_imports.Length > 0) _ = EnsureSecondaryLikesAsync(Other(pl.Source));
+                    if (_imports.Any(row => row.Song.Source != MusicSource.Local)) _ = EnsureSecondaryLikesAsync(Other(pl.Source));
                 }
             }
             catch (Exception) { ShowToast("跨平台记录读取失败，本次仅显示在线歌单"); }
@@ -4613,7 +4615,7 @@ public partial class MainWindow : Window
         bool liked = track != null && !track.IsLocal && (track.IsLiked || (track.Source == MusicSource.Netease && _likedSongIds.Contains(track.Id)));
         BigLikeBtn.IsEnabled = track?.IsLocal != true;
         MiniLikeBtn.IsEnabled = track?.IsLocal != true;
-        MiniCollectBtn.IsEnabled = BigCollectBtn.IsEnabled = track is { IsLocal: false };
+        MiniCollectBtn.IsEnabled = BigCollectBtn.IsEnabled = track != null;
         var key = liked ? "IconHeartFilledGeometry" : "IconHeartOutlineGeometry";
         var geom = Application.Current.Resources[key] as Geometry;
 
@@ -5500,7 +5502,6 @@ public partial class MainWindow : Window
             if (thumb != null)
             {
                 MiniCoverImage.Source = thumb;
-                _taskbarPreview.SetArtwork(track, thumb);
                 if (!_isLyricsViewOpen)
                     BigCoverImage.Source = thumb;
             }
@@ -5521,7 +5522,6 @@ public partial class MainWindow : Window
         // Start the transition with the preview; replacing its pixels later must not restart the animation.
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         MiniCoverImage.Source = bmp;
-        _taskbarPreview.SetArtwork(track, bmp);
         MiniCoverImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
 
         if (_isLyricsViewOpen && BigCoverImage.Source != null && !ReferenceEquals(BigCoverImage.Source, bmp))
@@ -5722,8 +5722,8 @@ public partial class MainWindow : Window
         if (_lyrics.Count == 0)
         {
             LyricsItemsControl.ItemsSource = null;
-            NoLyricsText.Text = _localLyricsTrack == null ? "暂无歌词" :
-                _localLookup != null && _localLyricsSource.Length == 0 ? "正在匹配歌词…" : "暂无歌词，点击上方「匹配歌词」选择版本";
+            NoLyricsText.Text = _lyricsTarget == null ? "暂无歌词" :
+                _lyricsLookup != null && _lyricsSource.Length == 0 ? "正在匹配歌词…" : "暂无歌词，点击上方「匹配歌词」选择版本";
             NoLyricsText.Visibility = Visibility.Visible;
         }
         else
@@ -5771,22 +5771,12 @@ public partial class MainWindow : Window
         if (_desktopLyricsWindow?.IsVisible == true) SyncDesktopLyricsContent(reloadList: true);
     }
 
-    private async Task LoadLyricsAsync(TrackItem track, CancellationToken ct)
+    private Task LoadLyricsAsync(TrackItem track, CancellationToken ct)
     {
-        if (track.IsLocal)
-        {
-            // Never keep the play/next command busy while searching for a lyric version.
-            _ = MatchLocalLyricsAsync(track, ct);
-            return;
-        }
-        var lines = track.Source == MusicSource.QQ
-            ? await _qq.GetLyricsAsync(track.ExternalId, track.Id < 0 ? -track.Id : 0, ct)
-            : await _api.GetLyricsAsync(track.Id, ct);
-        if (ct.IsCancellationRequested || LyricTimingKey(track) != _lyricTimingTrackKey) return;
-        ApplyTrackLyrics(track, lines);
-        if (track.Source == MusicSource.QQ && _chorusCts is { IsCancellationRequested: false } request &&
-            _currentChorusTrack == null && lines.Count is >= 6 and <= 1600)
-            _ = EstimateQqChorusAsync(track, lines, request.Token);
+        if (ct.IsCancellationRequested || LyricTimingKey(track) != _lyricTimingTrackKey) return Task.CompletedTask;
+        var request = ResolveLyricsAsync(track, ct);
+        // 本地曲目还要跨平台搜索，不阻塞播放和切歌。
+        return track.IsLocal ? Task.CompletedTask : request;
     }
 
     private void ApplyTrackLyrics(TrackItem track, List<LyricLine> lines)
@@ -5878,7 +5868,7 @@ public partial class MainWindow : Window
         if (_isDraggingSlider && Mouse.Captured is UIElement captured)
             captured.ReleaseMouseCapture();
         _lyricTimingTrackKey = timingKey;
-        SetLocalLyricsTarget(track);
+        SetLyricsTarget(track);
         LyricTimingSource.Text = "正在获取歌词…";
         CancelLyricCue();
         _wordClock.Stop();
@@ -9046,6 +9036,7 @@ public partial class MainWindow : Window
             new DoubleAnimation(18.0, 0.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = SharedEaseOutQuart });
 
         RefreshStartupRegistrationStatus();
+        _ = RefreshOutputDevicesAsync();
         RefreshOrderHint();
         RefreshSettingsDynamicInfo();
         // 延迟到首帧动画启动后再读进程内存与磁盘缓存快照，避免阻塞首帧掉帧
@@ -9809,8 +9800,8 @@ public partial class MainWindow : Window
         CancelOnExit(_suggestCts);
         CancelOnExit(_searchCts);
         CancelOnExit(_toastCts);
-        CancelOnExit(_localLookup);
-        CancelOnExit(_localPicker);
+        CancelOnExit(_lyricsLookup);
+        CancelOnExit(_lyricsPicker);
         StopCatalog();
         CancelOnExit(_localImportCts);
         CancelOnExit(_reconnectCts);

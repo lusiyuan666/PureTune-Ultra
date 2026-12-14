@@ -12,6 +12,76 @@ public partial class MainWindow
     private CancellationTokenSource? _startingTrackCts;
     private int _qualityRevision;
 
+    private sealed record DeviceRow(OutputDevice Device, string Check);
+    private int _deviceQuery;
+    private bool _switchingDevice;
+
+    private async Task RefreshOutputDevicesAsync()
+    {
+        int version = ++_deviceQuery;
+        try
+        {
+            var devices = await Task.Run(BassOutput.ListDevices);
+            if (version != _deviceQuery || _isReallyExiting || _switchingDevice) return;
+            string selected = _player.OutputDeviceId;
+            var rows = devices.Select(device => new DeviceRow(device,
+                device.Id == selected ? "✓" : "")).ToArray();
+            if (OutputDevices.ItemsSource is not DeviceRow[] current || !current.SequenceEqual(rows))
+                OutputDevices.ItemsSource = rows;
+            OutputDeviceLabel.Text = devices.Find(x => x.Id == selected)?.Name ?? "设备已断开";
+            OutputDeviceButton.ToolTip = OutputDeviceLabel.Text;
+            OutputStatus.Text = _player.OutputDescription;
+        }
+        catch (Exception ex)
+        {
+            if (version != _deviceQuery) return;
+            DiagnosticLogger.Error("Audio", "Enumerating output devices", ex);
+            OutputStatus.Text = "无法读取播放设备，请检查系统声音设置后重试";
+        }
+    }
+
+    private async void OutputDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (_switchingDevice || !MenuExclusiveButton.IsEnabled) return;
+        if (OutputDevices.HasItems) OutputDevicePopup.IsOpen = true;
+        bool waiting = !OutputDevices.HasItems;
+        await RefreshOutputDevicesAsync();
+        if (waiting && _isSettingsOpen && OutputDevices.HasItems) OutputDevicePopup.IsOpen = true;
+    }
+
+    private async void SelectOutputDevice_Click(object sender, RoutedEventArgs e)
+    {
+        OutputDevicePopup.IsOpen = false;
+        if (_switchingDevice || !MenuExclusiveButton.IsEnabled ||
+            sender is not Button { DataContext: DeviceRow row } || row.Device.Id == _player.OutputDeviceId) return;
+        _switchingDevice = true;
+        ++_deviceQuery;
+        OutputDeviceButton.IsEnabled = false;
+        OutputStatus.Text = "正在切换输出设备…";
+        string failure = "";
+        try
+        {
+            failure = await Task.Run(() => _player.SetOutputDevice(row.Device.Id, out var error) ? "" : error);
+            if (_isReallyExiting) return;
+            _settings.OutputDeviceId = _player.OutputDeviceId;
+            _settings.ExclusiveOutput = _player.ExclusiveRequested;
+            AppSettingsService.SaveAsync(_settings);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Error("Audio", "Selecting output device", ex);
+            failure = "切换设备失败，请检查设备连接";
+        }
+        finally
+        {
+            _switchingDevice = false;
+            OutputDeviceButton.IsEnabled = true;
+        }
+        SyncExclusiveButtons();
+        await RefreshOutputDevicesAsync();
+        if (failure.Length > 0) OutputStatus.Text = failure;
+    }
+
     private void SettingsQuality_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button button || button.Tag is not string tag ||

@@ -121,6 +121,7 @@ public partial class MainWindow
     private void SyncExclusiveButtons()
     {
         bool exclusive = _player.ExclusiveRequested;
+        if (_isSettingsOpen && !_switchingDevice) OutputStatus.Text = _player.OutputDescription;
         LyricsExclusiveButton.IsChecked = exclusive;
         foreach (var button in new ButtonBase[] { MiniExclusiveButton, MenuExclusiveButton, LyricsExclusiveButton })
         {
@@ -141,7 +142,7 @@ public partial class MainWindow
 
     private async void ExclusiveOutput_Click(object sender, RoutedEventArgs e)
     {
-        if (!MenuExclusiveButton.IsEnabled) return;
+        if (!MenuExclusiveButton.IsEnabled || _switchingDevice) { SyncExclusiveButtons(); return; }
         bool enable = !_player.ExclusiveRequested;
         MiniExclusiveButton.IsEnabled = MenuExclusiveButton.IsEnabled = LyricsExclusiveButton.IsEnabled = false;
         try

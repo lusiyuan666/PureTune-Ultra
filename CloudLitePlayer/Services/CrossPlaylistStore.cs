@@ -63,7 +63,7 @@ internal sealed record ImportedTrack(SavedTrackSnapshot Song, long? Previous = n
 internal sealed class CrossPlaylistStore(string directory)
 {
     private readonly SemaphoreSlim _gate = new(1);
-    internal sealed record Snapshot(ImportedTrack[] Rows, long[] NativeOrder, long PlaylistId = 0, string? Name = null);
+    internal sealed record Snapshot(ImportedTrack[] Rows, long[] NativeOrder, long PlaylistId = 0, string? Name = null, MusicSource? Platform = null);
     private readonly Dictionary<PlaylistOwner, Snapshot> _loaded = [];
 
     // Sort only surviving IDs. Newly added server songs keep their slots. Never mutate cached cloud tracks.
@@ -97,16 +97,28 @@ internal sealed class CrossPlaylistStore(string directory)
 
     private static bool Valid(PlaylistOwner key, SavedTrackSnapshot row) =>
         key.Platform is MusicSource.QQ or MusicSource.Netease && key.User.Length > 0 && key.Playlist != 0 &&
-        row.Source != key.Platform && row.Id != 0 && string.IsNullOrEmpty(row.LocalFilePath) &&
-        (row.Source == MusicSource.QQ ? !string.IsNullOrWhiteSpace(row.ExternalId) :
-            row.Source == MusicSource.Netease && row.Id > 0);
+        row.Source != key.Platform && row.Id != 0 &&
+        (row.Source == MusicSource.Local ? IsFileReference(row) :
+            string.IsNullOrEmpty(row.LocalFilePath) && (row.Source == MusicSource.QQ
+                ? !string.IsNullOrWhiteSpace(row.ExternalId) : row.Source == MusicSource.Netease && row.Id > 0));
+
+    // Keep missing files removable. Never open the media file while composing the playlist.
+    private static bool IsFileReference(SavedTrackSnapshot row)
+    {
+        var path = row.LocalFilePath;
+        return !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) &&
+            !path.StartsWith(@"\\.\", StringComparison.Ordinal) &&
+            LocalMusicLibraryService.SupportedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) &&
+            LocalMusicLibraryService.GetStableId(path) == row.Id;
+    }
 
     private Snapshot Read(PlaylistOwner key)
     {
         if (_loaded.TryGetValue(key, out var current)) return current;
         string file = Path.Combine(directory, key.Filename);
         var state = File.Exists(file) ? ReadFile(file) : new Snapshot([], []);
-        if (state.Rows.Any(x => x?.Song == null || !Valid(key, x.Song)) ||
+        if (state.Platform != null && state.Platform != key.Platform ||
+            state.Rows.Any(x => x?.Song == null || !Valid(key, x.Song)) ||
             (state.PlaylistId != 0 && state.PlaylistId != key.Playlist)) throw new InvalidDataException();
         return _loaded[key] = state;
     }
@@ -163,7 +175,8 @@ internal sealed class CrossPlaylistStore(string directory)
                 var snapshot = ReadFile(path);
                 var rows = snapshot.Rows;
                 if (rows.Length == 0) continue;
-                MusicSource target = rows[0]?.Song?.Source == MusicSource.QQ ? MusicSource.Netease : MusicSource.QQ;
+                MusicSource target = snapshot.Platform ??
+                    (rows[0]?.Song?.Source == MusicSource.QQ ? MusicSource.Netease : MusicSource.QQ);
                 if (rows.Any(r => r?.Song == null || !Valid(new PlaylistOwner(target, key, 1), r.Song)))
                     throw new InvalidDataException();
                 names.TryGetValue(Path.GetFileName(path), out var info);
@@ -223,7 +236,7 @@ internal sealed class CrossPlaylistStore(string directory)
             var rows = update(before.Rows);
             if (nativeOrder != null && (nativeOrder.Any(id => key.Platform == MusicSource.QQ ? id >= 0 : id <= 0) ||
                 nativeOrder.Distinct().Count() != nativeOrder.Length)) throw new InvalidDataException();
-            var next = new Snapshot(rows, nativeOrder ?? before.NativeOrder, key.Playlist, name ?? before.Name);
+            var next = new Snapshot(rows, nativeOrder ?? before.NativeOrder, key.Playlist, name ?? before.Name, key.Platform);
             if (rows.Any(r => !Valid(key, r.Song))) throw new InvalidDataException();
             Directory.CreateDirectory(directory);
             string file = Path.Combine(directory, key.Filename);

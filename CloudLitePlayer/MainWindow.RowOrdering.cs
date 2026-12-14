@@ -214,7 +214,7 @@ public partial class MainWindow
         var before = _allTracksInView;
         if (from == to || _openOwner is not { } owner || !Viewing(owner) ||
             playlist != SortablePlaylist(before[from]) ||
-            before.Any(t => t.IsLocal || t.IsImported != (t.Source != playlist.Source))) return;
+            before.Any(t => (t.IsLocal && !t.IsImported) || t.IsImported != (t.Source != playlist.Source))) return;
         var updated = before.ToList();
         updated.RemoveAt(from);
         updated.Insert(to, before[from]);

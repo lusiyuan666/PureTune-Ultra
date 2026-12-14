@@ -137,11 +137,24 @@ public class AudioPlayerService : IDisposable
     public bool ExclusiveActive => _engine.ExclusiveActive;
     public bool ExclusiveRequested => _engine.ExclusiveRequested;
     public string OutputDescription => _engine.OutputDescription;
-    public void RestoreOutputPreference(bool exclusive) => _engine.RestoreOutputPreference(exclusive);
+    public string OutputDeviceId => _engine.OutputDeviceId;
+    public void RestoreOutputPreference(bool exclusive, string? id = null) => _engine.RestoreOutputPreference(exclusive, id);
+    public bool SetOutputDevice(string id, out string error)
+    {
+        bool changed = _engine.SetOutputDevice(id, out error);
+        if (!changed) SyncOutputPause();
+        return changed;
+    }
     public bool SetExclusive(bool exclusive, out string error)
     {
         bool changed = _engine.SetExclusive(exclusive, out error);
-        if (!changed && !_engine.IsPlaying)
+        if (!changed) SyncOutputPause();
+        return changed;
+    }
+
+    private void SyncOutputPause()
+    {
+        if (!_engine.IsPlaying)
             _dispatcher.BeginInvoke(() =>
             {
                 if (!IsPlaying || _engine.IsPlaying || _pendingGeneration != 0) return;
@@ -149,7 +162,6 @@ public class AudioPlayerService : IDisposable
                 _timer.Stop();
                 PlayStateChanged?.Invoke(false);
             });
-        return changed;
     }
     public event Action<string>? OutputFallback;
     public event Action? QueueChanged;
@@ -168,7 +180,11 @@ public class AudioPlayerService : IDisposable
     {
         _dispatcher = Dispatcher.CurrentDispatcher;
         _engine.Volume = _targetVolume;
-        _engine.OutputFallback += reason => _dispatcher.BeginInvoke(() => OutputFallback?.Invoke(reason));
+        _engine.OutputFallback += reason =>
+        {
+            SyncOutputPause();
+            _dispatcher.BeginInvoke(() => OutputFallback?.Invoke(reason));
+        };
 
         _engine.TrackFinished += (track, secs) =>
         {

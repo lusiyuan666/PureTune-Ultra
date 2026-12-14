@@ -39,7 +39,7 @@ public partial class MainWindow
         if (sender is not FrameworkElement anchor) return;
         // Keep the original song selected even if playback advances while the menu is open.
         var song = anchor == MiniCollectBtn || anchor == BigCollectBtn ? _player.CurrentTrack : anchor.Tag as TrackItem;
-        if (song == null || song.IsLocal) return;
+        if (song == null) return;
         OpenSongActions(anchor, song, PlacementMode.Bottom, collectOnly: true);
     }
 
@@ -47,13 +47,13 @@ public partial class MainWindow
         bool fromQueue = false, bool collectOnly = false)
     {
         if (_editingPlaylist) { ShowToast("正在同步歌单，请稍候"); return; }
-        bool canEdit = !track.IsLocal;
+        bool canEdit = !track.IsLocal || !string.IsNullOrWhiteSpace(track.LocalFilePath);
         _menuFromQueue = fromQueue;
         _editSong = track;
         QueuePicker.Visibility = Visibility.Collapsed;
         QueueMenuActions.Visibility = collectOnly ? Visibility.Collapsed : Visibility.Visible;
         SongMenuTrack.Visibility = Visibility.Visible;
-        LocalRemoveAction.Visibility = !fromQueue && track.IsLocal && _activeViewKey == "local_music"
+        LocalRemoveAction.Visibility = !fromQueue && !collectOnly && !track.IsImported && track.IsLocal && _activeViewKey == "local_music"
             ? Visibility.Visible : Visibility.Collapsed;
         QueueRemoveAction.Visibility = fromQueue ? Visibility.Visible : Visibility.Collapsed;
         QueueAppendAction.Content = fromQueue ? "在此后插入" : "加入待播清单";
@@ -226,7 +226,7 @@ public partial class MainWindow
         PlaylistDestinations.Visibility = Visibility.Visible;
         PlaylistDestinations.ScrollToHome();
         AddToPlaylistEmptyText.Visibility = AddToPlaylistList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (_editSong is { IsLocal: false } song) SetupDestinations(false, [song], false);
+        if (_editSong is { } song) SetupDestinations(false, [song], false);
         if (AddToPlaylistPopup.IsOpen)
         {
             MoveSongActionLens(_movingSong ? PlaylistMove : PlaylistAdd, animate: true);
@@ -299,6 +299,7 @@ public partial class MainWindow
                 catch (Exception) { ShowToast("未能保存跨平台记录，请检查账号和数据目录"); }
                 return;
             }
+            if (song.IsLocal) return;
             var editor = CreateSongEditor(song, ApplyPlaylistEdit);
             ShowToast("正在同步歌单…");
             ShowToast(await editor.EditAsync(song, from, to));

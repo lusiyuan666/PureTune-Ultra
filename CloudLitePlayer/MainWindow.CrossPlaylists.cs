@@ -271,7 +271,7 @@ public partial class MainWindow
             current.ImportedCount = rows.Length;
         if (!Viewing(owner)) return;
         _imports = rows;
-        if (_imports.Length > 0) _ = EnsureSecondaryLikesAsync(Other(p.Source));
+        if (_imports.Any(row => row.Song.Source != MusicSource.Local)) _ = EnsureSecondaryLikesAsync(Other(p.Source));
         var native = _allTracksInView.Where(t => t.Source == p.Source).ToList();
         var combined = ComposePlaylist(p, native);
         SyncLikedFlags(combined);
@@ -306,14 +306,18 @@ public partial class MainWindow
         var switcher = batch ? BatchCross : SongCross;
         var host = batch ? BatchLists : AddToPlaylistList;
         var message = batch ? BatchHint : AddToPlaylistEmptyText;
-        var original = songs[0].Source;
-        bool mixed = songs.Any(t => t.Source != original);
+        bool filesOnly = songs.All(t => t.IsLocal);
+        var original = filesOnly ? _activeSource : songs[0].Source;
+        bool mixed = !filesOnly && songs.Any(t => t.Source != original);
         bool foreign = !mixed && original != _activeSource;
         bool allow = !mixed && (batch || !_movingSong);
         _crossDestinations = allow && (foreign || cross);
         switcher.Visibility = allow && !foreign ? Visibility.Visible : Visibility.Collapsed;
-        switcher.Content = _crossDestinations ? $"‹ 返回{PlatformName(original)}" : $"添加到{PlatformName(Other(original))} · 仅本机 ›";
-        string heading = _crossDestinations ? $"{PlatformName(Other(original))} · 仅本机" :
+        var target = _crossDestinations ? Other(original) : original;
+        switcher.Content = filesOnly ? $"切换到{PlatformName(Other(target))} ›" :
+            _crossDestinations ? $"‹ 返回{PlatformName(original)}" : $"添加到{PlatformName(Other(original))} · 仅本机 ›";
+        string heading = filesOnly ? $"{PlatformName(target)} · 只保存本机文件引用" :
+            _crossDestinations ? $"{PlatformName(target)} · 仅本机" :
             mixed ? "本平台同步，跨平台仅存本机" : !batch && _movingSong ? "移动到歌单" : "添加到我的歌单";
         if (batch) BatchHeading.Text = heading;
         else PlaylistActionHeading.Text = heading;
@@ -326,8 +330,9 @@ public partial class MainWindow
         host.IsEnabled = true;
         if (!_crossDestinations)
         {
-            host.ItemsSource = _createdPlaylists.Where(p => p.Source == _activeSource &&
-                PlaylistSongEditor.CanEdit(p) && p.Id != from?.Id).ToList();
+            host.ItemsSource = (filesOnly ? _userPlaylists.AsEnumerable() : _createdPlaylists).Where(p =>
+                p.Source == _activeSource && (filesOnly ? OwnerOf(p) != null : PlaylistSongEditor.CanEdit(p)) &&
+                p.Id != from?.Id).DistinctBy(p => p.Id).ToList();
             foreach (var item in host.Items.OfType<PlaylistItem>())
                 if (OwnerOf(item) is { } owner) _boundTargets[item] = owner;
             message.Text = "暂无其他可用的自建歌单";

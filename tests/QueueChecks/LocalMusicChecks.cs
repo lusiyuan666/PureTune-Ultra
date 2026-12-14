@@ -109,7 +109,18 @@ internal static class LocalMusicChecks
             var saved = (await Offline()).Lines.Single();
             Check(saved.Words.Single().DurationMs == 200 && saved.Translation == "译" && saved.Romanization == "音",
                 "Manual override with native word timings and additional languages");
-            matcher.Reset(song);
+            var cloud = new TrackItem { Id = song.Id, Source = MusicSource.Netease, Name = "曲名" };
+        var qq = new TrackItem { Id = -747, Source = MusicSource.QQ, ExternalId = "safe-id" };
+        Check(matcher.Save(cloud, new(lines, "QQ 歌词", true), default), "Alternate for Netease");
+        Check(matcher.Save(qq, new(lines, "网易歌词", true), default), "Alternate for QQ");
+        var reloaded = new LocalLyricsMatcher(null!, null!, Path.Combine(dir, "lyrics"));
+        Check((await reloaded.ResolveAsync(cloud, MusicSource.QQ, false, default)).Source == "QQ 歌词" &&
+              (await reloaded.ResolveAsync(qq, MusicSource.Netease, false, default)).Source == "网易歌词" &&
+              (await Offline()).Source == "choice", "Remember each audio source without collisions");
+        reloaded.Reset(qq);
+        Check((await reloaded.ResolveAsync(cloud, MusicSource.Netease, false, default)).Timed, "Reset isolated to song");
+        reloaded.Reset(cloud);
+        matcher.Reset(song);
             Check((await Offline()).Lines.Single().Text == "local", "Restore sidecar");
             Check((await library.RemoveAsync(file)).Count == 0 &&
                 (await new LocalMusicLibraryService(index).LoadAsync()).Count == 0, "Persist removal");

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -25,7 +26,7 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
         string title = t.Name.Trim();
         string artist = t.Artists.Trim();
         if (artist is "未知艺术家" or "未知歌手" or "Unknown Artist") artist = "";
-        if (title == Path.GetFileNameWithoutExtension(t.LocalFilePath))
+        if (t.IsLocal && title == Path.GetFileNameWithoutExtension(t.LocalFilePath))
         {
             title = Regex.Replace(title, @"^\d{1,3}[\s._-]+(?=\S)", "");
             var parts = title.Split(" - ", 2, StringSplitOptions.TrimEntries);
@@ -118,6 +119,15 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
         ct.ThrowIfCancellationRequested();
         var saved = ReadCache(t);
         if (saved?.Manual == true) return saved;
+        if (!t.IsLocal)
+        {
+            // 在线曲目只替换用户明确选过的歌词，默认始终读原音源。
+            var lines = t.Source == MusicSource.QQ
+                ? await qq.GetLyricsAsync(t.ExternalId, t.Id < 0 ? -t.Id : 0, ct).ConfigureAwait(false)
+                : await netease.GetLyricsAsync(t.Id, ct).ConfigureAwait(false);
+            return lines.Count == 0 ? LocalLyrics.Empty :
+                new(lines, t.Source == MusicSource.QQ ? "QQ 音乐 · 原版" : "网易云音乐 · 原版");
+        }
         var sidecar = await ReadSidecarAsync(t.LocalFilePath, ct).ConfigureAwait(false);
         if (sidecar.Count > 0) return new(sidecar, "同名 LRC");
         if (saved != null) return saved;
@@ -142,7 +152,13 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
         return best;
     }
 
-    private string CacheFile(TrackItem t) => Path.Combine(cacheDirectory, $"{t.Id:X16}.json");
+    private string CacheFile(TrackItem t)
+    {
+        if (t.IsLocal) return Path.Combine(cacheDirectory, $"{t.Id:X16}.json");
+        var identity = t.Source == MusicSource.QQ && !string.IsNullOrWhiteSpace(t.ExternalId)
+            ? $"QQ:mid:{t.ExternalId}" : FormattableString.Invariant($"{t.Source}:id:{t.Id}");
+        return Path.Combine(cacheDirectory, "online-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))) + ".json");
+    }
 
     private LocalLyrics? ReadCache(TrackItem t)
     {
@@ -150,11 +166,11 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
         {
             var file = new FileInfo(CacheFile(t));
             if (!file.Exists || file.Length > 4 * 1024 * 1024) return null;
-            var audio = new FileInfo(t.LocalFilePath);
+            var audio = t.IsLocal ? new FileInfo(t.LocalFilePath) : null;
             using var stream = file.OpenRead();
             var entry = JsonSerializer.Deserialize<Cache>(stream);
-            if (entry?.Lines is not { Length: > 0 and <= 10000 } || entry.Size != audio.Length ||
-                entry.Modified != audio.LastWriteTimeUtc.Ticks) return null;
+            if (entry?.Lines is not { Length: > 0 and <= 10000 } || entry.Size != (audio?.Length ?? 0) ||
+                entry.Modified != (audio?.LastWriteTimeUtc.Ticks ?? 0) || (!t.IsLocal && !entry.Manual)) return null;
             var lines = new List<LyricLine>(entry.Lines.Length);
             foreach (var r in entry.Lines)
             {
@@ -170,14 +186,14 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
 
     public bool Save(TrackItem t, LocalLyrics value, CancellationToken ct)
     {
-        if (value.Lines.Count == 0) return false;
+        if (value.Lines.Count == 0 || (!t.IsLocal && !value.Manual)) return false;
         var file = CacheFile(t);
         string temp = $"{file}.{Guid.NewGuid():N}.tmp";
         try
         {
             ct.ThrowIfCancellationRequested();
-            var audio = new FileInfo(t.LocalFilePath);
-            var data = new Cache(audio.Length, audio.LastWriteTimeUtc.Ticks, value.Source, value.Manual,
+            var audio = t.IsLocal ? new FileInfo(t.LocalFilePath) : null;
+            var data = new Cache(audio?.Length ?? 0, audio?.LastWriteTimeUtc.Ticks ?? 0, value.Source, value.Manual,
                 value.Lines.Select(l => new Row(l.Time, l.Text, l.Translation, l.Romanization, l.Words.ToArray())).ToArray());
             Directory.CreateDirectory(cacheDirectory);
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))

@@ -43,7 +43,70 @@ public sealed class BassGaplessEngine : IDisposable
     }
 
 
-    internal void RestoreOutputPreference(bool exclusive) => _preferExclusive = exclusive;
+    internal string OutputDeviceId => _output.SelectedId;
+
+    internal void RestoreOutputPreference(bool exclusive, string? id = null)
+    {
+        _preferExclusive = exclusive;
+        _output.SelectedId = id ?? "";
+    }
+
+    internal bool SetOutputDevice(string id, out string error)
+    {
+        lock (_outputGate)
+        {
+            error = "";
+            if (_disposed) { error = "播放器已关闭"; return false; }
+            if (id == _output.SelectedId) return true;
+            if (BassOutput.SharedIndex(id) == 0) { error = "设备已断开，请刷新设备列表"; return false; }
+            string previous = _output.SelectedId;
+            if (_isPlaying && _preferExclusive)
+            {
+                int device = BassOutput.WasapiIndex(id, out var endpoint);
+                if (device < 0) { error = "无法在所选设备开启独占"; return false; }
+                if (!AudioSessionGuard.CanAcquire(endpoint, out error)) return false;
+            }
+            // The decode cursor can lead the audible position by an entire endpoint
+            // buffer. Do not discard that part of a seekable file on a device swap.
+            int handle;
+            long position, revision;
+            lock (_lock)
+            {
+                handle = _currentHandle;
+                revision = _seekRevision;
+                position = _output.IsOpen && handle != 0 && _currentIsLocalFile
+                    ? BassMix.ChannelGetPosition(handle, PositionFlags.Bytes) : -1;
+            }
+            if (_output.IsOpen && !_output.Close()) { error = "音频设备释放失败，请重试"; return false; }
+            if (position >= 0)
+            {
+                lock (_lock)
+                {
+                    if (_currentHandle == handle && revision == _seekRevision)
+                        BassMix.ChannelSetPosition(handle, position, PositionFlags.Bytes);
+                }
+            }
+            _output.SelectedId = id;
+            if (!_isPlaying) return true;
+            if (_output.Open(MixerForRate, _preferExclusive, _sourceRate, out error))
+            {
+                if (!_isPlaying) ReleaseIdleEndpoint();
+                return true;
+            }
+
+            _output.SelectedId = previous;
+            if (!_isPlaying) return false;
+            if (EnsureInitialized(_sourceRate))
+            {
+                if (!_isPlaying) ReleaseIdleEndpoint();
+                error = $"无法切换到所选设备（{error}），已恢复原输出";
+                return false;
+            }
+            Pause();
+            error = "所选设备和原设备都无法打开，播放已暂停";
+            return false;
+        }
+    }
 
     internal bool SetExclusive(bool exclusive, out string error)
     {
@@ -68,7 +131,7 @@ public sealed class BassGaplessEngine : IDisposable
             }
             // Protect an already playing shared stream (including ours). Open checks
             // again before acquisition, also covering resume, startup and device changes.
-            if (exclusive && !BassOutput.TryGetFreeEndpoint(out _, out error)) return false;
+            if (exclusive && !_output.TryGetFreeEndpoint(out _, out error)) return false;
             if (!EnsureMixer()) { error = "无法初始化音频引擎"; return false; }
             if (!_output.Close()) { error = "未能释放独占设备，请重试"; return false; }
             if (_output.Open(MixerForRate, exclusive, _sourceRate, out error))
@@ -96,9 +159,25 @@ public sealed class BassGaplessEngine : IDisposable
     {
         lock (_outputGate)
         {
-            if (_disposed || !_isPlaying || !_output.IsExclusive || generation != _output.Generation) return;
-            _output.Close();
-            EnsureInitialized(_sourceRate);
+            if (_disposed || !_output.IsOpen || generation != _output.Generation) return;
+            // Don't play through a different speaker when the user unplugs headphones.
+            if (_output.SelectedId.Length != 0)
+            {
+                bool playing = _isPlaying;
+                if (playing) Pause();
+                if (!_output.Close()) return;
+                _output.SelectedId = "";
+                _preferExclusive = false;
+                OutputFallback?.Invoke(playing ? "输出设备已断开，已暂停。继续播放将使用系统默认设备" :
+                    "输出设备已断开，下次播放将使用系统默认设备");
+                return;
+            }
+            if (!_output.Close() || !_isPlaying) return;
+            if (!EnsureInitialized(_sourceRate))
+            {
+                Pause();
+                OutputFallback?.Invoke("默认设备不可用，已暂停播放");
+            }
         }
     }
 
@@ -109,8 +188,14 @@ public sealed class BassGaplessEngine : IDisposable
             if (_disposed || !EnsureMixer()) return false;
             if (_output.IsOpen)
             {
-                if (_output.IsExclusive == _preferExclusive && (!_output.IsExclusive || sourceRate == _mixerRate || !BassOutput.Accepts(sourceRate))) return true;
+                if (_output.IsExclusive == _preferExclusive && (!_output.IsExclusive || sourceRate == _mixerRate || !_output.Accepts(sourceRate))) return true;
                 if (!_output.Close()) return false;
+            }
+            if (_output.SelectedId.Length != 0 && BassOutput.SharedIndex(_output.SelectedId) == 0)
+            {
+                _output.SelectedId = "";
+                _preferExclusive = false;
+                OutputFallback?.Invoke("保存的设备不可用，已切换到系统默认设备");
             }
             if (_output.Open(MixerForRate, _preferExclusive, sourceRate, out string error)) return true;
             if (!_preferExclusive) return false;
@@ -141,6 +226,7 @@ public sealed class BassGaplessEngine : IDisposable
     private int _mixer;
 
     private int _currentHandle;
+    private long _seekRevision;
     private TrackItem? _currentTrack;
     private double _currentDurationSec;
     private bool _currentIsLocalFile;
@@ -438,7 +524,6 @@ public sealed class BassGaplessEngine : IDisposable
             if (_nextHandle != 0 && SameTrack(_nextTrack, track) && _nextUrl == url && _nextIsValid?.Invoke() != false)
                 return true;
         }
-        lock (_outputGate) if (!EnsureMixer()) return false;
 
         int newHandle = 0;
         double newDur = 0;
@@ -447,6 +532,7 @@ public sealed class BassGaplessEngine : IDisposable
         await Task.Run(() =>
         {
             if (ct.IsCancellationRequested || _disposed) return;
+            lock (_outputGate) if (_disposed || ct.IsCancellationRequested || !EnsureMixer()) return;
             newHandle = CreateDecodeStream(track, url, isLocalFile, out newDur, out err);
         }, ct).ConfigureAwait(false);
 
@@ -463,7 +549,7 @@ public sealed class BassGaplessEngine : IDisposable
         }
 
         int nextRate = Bass.ChannelGetInfo(newHandle).Frequency;
-        bool native = BassOutput.Accepts(nextRate);
+        bool native = _output.Accepts(nextRate);
         int oldNext = 0;
         bool committed = false;
         lock (_lock)
@@ -498,14 +584,24 @@ public sealed class BassGaplessEngine : IDisposable
     /// <summary>
     /// 播放指定曲目：命中已预热的 Next 句柄则 0ms 热切换；否则后台打开解码流并无缝接入单一常开混音器。
     /// </summary>
-    public async Task<bool> PlayAsync(TrackItem track, string url, bool isLocalFile, TimeSpan? startPosition, bool startPlaying, CancellationToken ct, Func<bool>? isValid = null, long playbackGeneration = 0)
+    public Task<bool> PlayAsync(TrackItem track, string url, bool isLocalFile, TimeSpan? startPosition, bool startPlaying, CancellationToken ct, Func<bool>? isValid = null, long playbackGeneration = 0)
     {
-        if (_disposed || ct.IsCancellationRequested) return false;
+        // Register play/pause intent synchronously. Waiting for an endpoint change,
+        // opening the mixer and attaching a preloaded track must not stall the UI.
+        lock (_lock)
+        {
+            if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) return Task.FromResult(false);
+            _playWhenReady = startPlaying;
+        }
+        return Task.Run(() => OpenTrackAsync(track, url, isLocalFile, startPosition, ct, isValid, playbackGeneration));
+    }
 
+    private async Task<bool> OpenTrackAsync(TrackItem track, string url, bool isLocalFile, TimeSpan? startPosition,
+        CancellationToken ct, Func<bool>? isValid, long playbackGeneration)
+    {
         lock (_outputGate)
         {
             if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) return false;
-            _playWhenReady = startPlaying;
             if (!EnsureMixer())
             {
                 ReportPlaybackFailure(track, url, "音频引擎初始化失败", playbackGeneration);
@@ -543,11 +639,8 @@ public sealed class BassGaplessEngine : IDisposable
         {
             try
             {
-                await Task.Run(() =>
-                {
-                    if (ct.IsCancellationRequested || _disposed) return;
-                    newHandle = CreateDecodeStream(track, url, isLocalFile, out newDur, out err);
-                }, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || _disposed) return false;
+                newHandle = CreateDecodeStream(track, url, isLocalFile, out newDur, out err);
             }
             catch (OperationCanceledException)
             {
@@ -857,7 +950,7 @@ public sealed class BassGaplessEngine : IDisposable
                 return false;
             }
         }
-        return _output.IsOpen && !_preferExclusive ? Start() : await Task.Run(Start);
+        return await Task.Run(Start);
     }
 
     public void SilenceAndDetachCurrent()
@@ -936,6 +1029,7 @@ public sealed class BassGaplessEngine : IDisposable
             long bytePos = Bass.ChannelSeconds2Bytes(_currentHandle, targetSec);
             if (bytePos >= 0)
             {
+                ++_seekRevision;
                 BassMix.ChannelSetPosition(_currentHandle, bytePos, PositionFlags.Bytes);
                 if (_mixer != 0)
                     _output.FlushSharedBuffer();

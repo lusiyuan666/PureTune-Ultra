@@ -182,7 +182,7 @@ public partial class MainWindow
         ClearChorusMarker();
         MiniImported.DataContext = null;
         _lyricTimingTrackKey = null;
-        SetLocalLyricsTarget(null);
+        SetLyricsTarget(null);
         _usingEstimatedSweep = false;
         LyricTimingSource.Text = "暂无歌词";
         CancelLyricCue();

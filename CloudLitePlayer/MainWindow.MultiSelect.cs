@@ -178,7 +178,7 @@ public partial class MainWindow
         UpdateBatchSelection();
     }
 
-    private bool CanBatchSync(TrackItem t) => !t.IsLocal;
+    private bool CanBatchSync(TrackItem t) => !t.IsLocal || !string.IsNullOrWhiteSpace(t.LocalFilePath);
 
     private TrackItem? BatchRow(MouseButtonEventArgs e)
     {
@@ -229,7 +229,7 @@ public partial class MainWindow
         BatchAll.IsEnabled = BatchHeader.IsEnabled = _batchItems.Count > 0;
         BatchPlay.IsEnabled = BatchAppend.IsEnabled = count > 0;
         BatchAdd.IsEnabled = count > 0 && sync;
-        BatchAdd.ToolTip = sync ? "添加到自建歌单" : "请选择当前登录音源的在线歌曲";
+        BatchAdd.ToolTip = sync ? "添加到自建歌单" : "请选择有效的歌曲";
         BatchRemove.IsEnabled = count > 0 && (_batchFrom == null || sync &&
             (PlaylistSongEditor.CanEdit(_batchFrom) || _batchItems.All(t => !t.IsBatchChecked || t.IsImported)));
     }
@@ -385,7 +385,7 @@ public partial class MainWindow
             native.Count > 0 && (list.Source != _activeSource || !PlaylistSongEditor.CanEdit(list))) return;
         string action = from != null ? "移除" : "添加";
         string question = $"「{list.Name}」{action} {unique.Count} 首歌？";
-        if (local.Count > 0) question += $"\n跨平台 {local.Count} 首仅更改本机记录。";
+        if (local.Count > 0) question += $"\n来自其他平台或本地的 {local.Count} 首仅更改本机记录。";
         if (native.Count > 0) question += $"\n本平台 {native.Count} 首会逐首同步到云端。";
         if (!ConfirmBatch(question)) return;
         _editingPlaylist = _batchBusy = true;

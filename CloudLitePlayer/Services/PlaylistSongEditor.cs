@@ -23,7 +23,7 @@ internal sealed class PlaylistSongEditor(
     {
         Confirmed = Skipped = false;
         bool Valid(PlaylistItem p) => p.Source == song.Source && CanEdit(p);
-        if (song.Id == 0 || (from == null && to == null) || (from != null && !Valid(from)) || (to != null && !Valid(to)) ||
+        if (song.IsLocal || song.Id == 0 || (from == null && to == null) || (from != null && !Valid(from)) || (to != null && !Valid(to)) ||
             from != null && to != null && from.Id == to.Id)
             return "请选择同一音源下不同的自建歌单";
 

@@ -188,6 +188,39 @@ internal static class CrossChecks
             }
             finally { File.Delete(file); }
             Console.WriteLine("PASS chorus, local backup, mixed anchors, stale session, native-only sync and readback");
+            var fileStore = new CrossPlaylistStore(Path.Combine(folder, "references"));
+            var path = Path.Combine(folder, "private-folder", "private-file.flac");
+            var local = new TrackItem { Source = MusicSource.Local, Name = "Local song", LocalFilePath = path,
+                Id = LocalMusicLibraryService.GetStableId(path) };
+            foreach (var platform in new[] { MusicSource.QQ, MusicSource.Netease })
+            {
+                var dest = new PlaylistOwner(platform, "no-user-export", platform == MusicSource.QQ ? -75 : 75);
+                var host = Track(platform == MusicSource.QQ ? -7 : 7);
+                var batch = await fileStore.ChangeAsync(dest, [local, local], false, "Test");
+                Must(batch.Length == 1, "local dedup");
+                var merged = ImportedTrack.Merge([host], batch);
+                Must(merged[0].IsLocal && merged[0].IsImported && merged[0].LocalFilePath == path, "file reference");
+                await fileStore.OrderAsync(dest, ImportedTrack.Capture([host, merged[0]], platform));
+                var restored = await new CrossPlaylistStore(Path.Combine(folder,"references")).LoadAsync(dest);
+                Must(ImportedTrack.Merge([host],restored).Last().IsLocal, "restore local placement after restart");
+                Must((await fileStore.LoadAsync(dest with { User = "other" })).Length == 0, "isolate local by account");
+                var wrote = false;
+                var editor = new PlaylistSongEditor(_ => Task.FromResult(new List<TrackItem>()),
+                    (_,_,_) => { wrote = true; return Task.FromResult(true); }, (_,_) => {});
+                await editor.EditAsync(local, null, new PlaylistItem { Source = platform, IsMine = true,
+                    Id = dest.Playlist, ExternalId = "75", ExternalKind = platform == MusicSource.QQ ? 111 : 0 });
+                Must(!wrote, "local file must never go to platform");
+            }
+            var exported = Path.Combine(folder, "export-local.json");
+            var statsLocal = await fileStore.ExportAsync(exported, new Dictionary<string,(string,long)>());
+            string text = await File.ReadAllTextAsync(exported);
+            Must(statsLocal == (2,2) && text.Contains("Local song") && text.Contains("Netease") && text.Contains("QQ") &&
+                !text.Contains("private-") && !text.Contains("LocalFilePath") && !text.Contains("no-user-export"), "private export");
+            var qqList = new PlaylistOwner(MusicSource.QQ, "no-user-export", -75);
+            var combined = await fileStore.ChangeAsync(qqList,[Track(820)],false);
+            Must(combined.Length == 2 && (await fileStore.ChangeAsync(qqList, [local], true)).Single().Song.Id == 820,
+                "removing local reference leaves imported songs");
+            Console.WriteLine("PASS local file references in both platforms, privacy, restart, isolation and no uploads");
             var account = new PlaylistOwner(MusicSource.Netease, "foo", 98);
             var rows = await store.ChangeAsync(account, Enumerable.Range(1, 500).Select(i=>Track(-i)), false);
             List<TrackItem> normal = Enumerable.Range(1,5000).Select(i=>Track(i)).ToList();

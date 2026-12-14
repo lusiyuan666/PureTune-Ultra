@@ -32,6 +32,17 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <DrawingImage x:Key="LocalSourceIcon">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#4975D3">
+                        <GeometryDrawing.Geometry><RectangleGeometry Rect="0,0,16,16" RadiusX="4" RadiusY="4"/></GeometryDrawing.Geometry>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="White" Geometry="M3,4.5 L6.8,4.5 8,6 13,6 13,12 3,12 Z"/>
+                    <GeometryDrawing Brush="#4975D3" Geometry="M7,7 L10.5,6.7 10.5,8 8,8.3 8,10 C8,12 4.8,11.6 5.6,10 Q6,9.3 7,9.4 Z"/>
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
         <Style x:Key="ImportedLogo" TargetType="Image">
             <Setter Property="Visibility" Value="Collapsed"/>
             <Setter Property="Width" Value="14"/>
@@ -55,6 +66,15 @@
                     </MultiDataTrigger.Conditions>
                     <Setter Property="Source" Value="pack://application:,,,/Assets/qq_icon.png"/>
                     <Setter Property="ToolTip" Value="来自 QQ 音乐 · 仅添加到本机歌单"/>
+                    <Setter Property="Visibility" Value="Visible"/>
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsImported}" Value="True"/>
+                        <Condition Binding="{Binding Source}" Value="Local"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Source" Value="{StaticResource LocalSourceIcon}"/>
+                    <Setter Property="ToolTip" Value="本地音乐 · 仅在本机可用"/>
                     <Setter Property="Visibility" Value="Visible"/>
                 </MultiDataTrigger>
             </Style.Triggers>
@@ -1796,7 +1816,7 @@
                                                     </Canvas>
                                                 </Button>
                                                 <!-- Add to Playlist (Delicate 1.35px thin-stroke plus) -->
-                                                <Button Width="24" Height="24" Margin="3,0,4,0" Tag="{Binding}" ToolTip="从本地曲库移除，保留原文件"
+                                                <Button x:Name="RowLocalRemoveBtn" Width="24" Height="24" Margin="3,0,4,0" Tag="{Binding}" ToolTip="从本地曲库移除，保留原文件"
                                                         Visibility="{Binding IsLocal, Converter={StaticResource BoolToVis}}" AutomationProperties.Name="从本地曲库移除"
                                                         Style="{StaticResource IconButtonStyle}" Click="RemoveLocalMusic_Click">
                                                     <Path Data="M1,1 L10,10 M1,10 L10,1" Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="1.4"
@@ -1854,8 +1874,8 @@
                                                    HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                     </Grid>
                                 <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding IsLocal}" Value="True">
-                                        <Setter TargetName="RowEditPlaylistBtn" Property="Visibility" Value="Collapsed"/>
+                                    <DataTrigger Binding="{Binding IsImported}" Value="True">
+                                        <Setter TargetName="RowLocalRemoveBtn" Property="Visibility" Value="Collapsed"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding IsLikedSongsView, RelativeSource={RelativeSource AncestorType=helpers:SongListBox}}" Value="True">
                                         <Setter TargetName="RowEditPlaylistBtn" Property="Visibility" Value="Collapsed"/>
@@ -4785,8 +4805,51 @@
                                             </StackPanel>
                                         </Border>
                                     </Grid>
-                                    <TextBlock Text="BASS 48kHz Float32 · 0ms 无缝连播" HorizontalAlignment="Right" FontSize="11"
-                                               Foreground="{DynamicResource ThemeAccentBrush}" FontWeight="Medium"/>
+                                    <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,10,0,10"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="音频输出设备" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                        <Button x:Name="OutputDeviceButton" Grid.Column="1" Padding="12,6" MaxWidth="314"
+                                                Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}"
+                                                Foreground="{DynamicResource ThemeTextPrimary}" Click="OutputDevice_Click" AutomationProperties.Name="切换音频输出设备">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock x:Name="OutputDeviceLabel" MaxWidth="258" FontSize="12" Text="跟随系统默认" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="  ⌄" FontSize="12"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Popup x:Name="OutputDevicePopup" StaysOpen="False" PlacementTarget="{Binding ElementName=OutputDeviceButton}"
+                                               Placement="Bottom" AllowsTransparency="True" PopupAnimation="Fade" VerticalOffset="5">
+                                            <Border Width="324" Padding="10" Background="{DynamicResource ThemeSettingsBgBrush}"
+                                                    BorderBrush="{DynamicResource GlassLensEdge}" BorderThickness="1" CornerRadius="16">
+                                                <StackPanel>
+                                                    <TextBlock Text="选择输出设备" Foreground="{DynamicResource ThemeTextPrimary}" Margin="10,3,0,7" FontSize="14" FontWeight="SemiBold"/>
+                                                    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="246" HorizontalScrollBarVisibility="Disabled">
+                                                        <ItemsControl x:Name="OutputDevices">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Button Click="SelectOutputDevice_Click" Height="35" Margin="0,2" Padding="10,4"
+                                                                            HorizontalContentAlignment="Left" Style="{StaticResource IconButtonStyle}"
+                                                                            Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                                            ToolTip="{Binding Device.Name}" AutomationProperties.Name="{Binding Device.Name}">
+                                                                        <StackPanel Orientation="Horizontal">
+                                                                            <TextBlock Text="{Binding Check}" Foreground="{DynamicResource ThemeAccentBrush}" Width="21"/>
+                                                                            <TextBlock Text="{Binding Device.Name}" MaxWidth="234" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                                        </StackPanel>
+                                                                    </Button>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </ScrollViewer>
+                                                    <TextBlock Text="仅更改 PureTune 的播放设备" FontSize="11" Margin="10,6,0,2" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Popup>
+                                    </Grid>
+                                    <TextBlock x:Name="OutputStatus" FontSize="11" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource GlassDetailText}"/>
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,12,0,10"/>
                                     <Grid Margin="0,0,0,10">
                                         <TextBlock Text="网易云音乐播放音质" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
@@ -4819,7 +4882,7 @@
                                     <Grid Margin="0,4,0,9">
                                         <StackPanel Margin="0,0,112,0">
                                             <TextBlock Text="跨平台歌单备份" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="导出本机各账号的跨平台曲目信息和排列位置，不含音频及登录凭据。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                            <TextBlock Text="导出跨平台及本地引用的歌曲信息和位置，不含音频、文件路径及登录凭据。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                             <TextBlock x:Name="BackupStatus" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource GlassDetailText}" Visibility="Collapsed"/>
                                         </StackPanel>
                                         <Button x:Name="ExportCrossButton" Content="导出备份…" Padding="12,6" HorizontalAlignment="Right"
@@ -5312,7 +5375,7 @@
                 <StackPanel TextElement.Foreground="White">
                     <DockPanel Margin="0,0,0,9">
                         <Button DockPanel.Dock="Right" Style="{StaticResource IconButtonStyle}" Padding="9,5" Foreground="#E8FFFFFF"
-                                Background="#18FFFFFF" Content="重新自动匹配" ToolTip="清除手动选择，优先使用同名 LRC 歌词" Click="MatchReset_Click"/>
+                                x:Name="MatchResetButton" Background="#18FFFFFF" Content="重新自动匹配" ToolTip="清除手动选择，优先使用同名 LRC 歌词" Click="MatchReset_Click"/>
                         <TextBlock Text="匹配歌词" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </DockPanel>
                     <DockPanel>
