@@ -246,8 +246,6 @@ public partial class MainWindow : Window
             () => NextBtn_Click(this, new RoutedEventArgs()));
 
         UserPlaylistsList.ItemsSource = _createdPlaylists;
-        if (CompactPlaylistsList != null)
-            CompactPlaylistsList.ItemsSource = _createdPlaylists;
         FavPlaylistsList.ItemsSource = _favPlaylists;
         FavAlbumsList.ItemsSource = _collectedAlbums;
         InitializeSidebarLens();
@@ -1290,9 +1288,9 @@ public partial class MainWindow : Window
 
     private async void UserCard_Click(object sender, MouseButtonEventArgs e)
     {
-        if (!_isSidebarDrawerOpen)
+        if (_isSidebarCollapsed)
         {
-            SetSidebarDrawerOpen(true);
+            SetSidebarCollapsed(false, animate: true);
             e.Handled = true;
             return;
         }
@@ -1302,11 +1300,9 @@ public partial class MainWindow : Window
 
     private async void AvatarButton_Click(object sender, RoutedEventArgs e)
     {
-        // 收起成 52px 轨道时，卡片只露出头像：点头像 = 把侧栏拉出来，
-        // 展开后才能看到音源切换图标和退出登录。
-        if (!_isSidebarDrawerOpen)
+        if (_isSidebarCollapsed)
         {
-            SetSidebarDrawerOpen(true);
+            SetSidebarCollapsed(false, animate: true);
             return;
         }
 
@@ -1390,8 +1386,6 @@ public partial class MainWindow : Window
         bool canBack = _navHistory.Count > 0;
         BackNavBtn.IsEnabled = canBack;
         BackNavBtn.Opacity = canBack ? 1.0 : 0.35;
-        CompactBackBtn.IsEnabled = canBack;
-        CompactBackBtn.Opacity = canBack ? 1.0 : 0.35;
     }
 
     private async void BackNavBtn_Click(object sender, RoutedEventArgs e)
@@ -1419,16 +1413,6 @@ public partial class MainWindow : Window
         NavDiscover_Click(this, new RoutedEventArgs());
     }
 
-    private void RailSearchBtn_Click(object sender, RoutedEventArgs e)
-    {
-        SetSidebarDrawerOpen(true);
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-        {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
-        });
-    }
-
     private bool _isSidebarCollapsed;
     private int _sidebarAnimGen;
     private bool _isSidebarAnimating;
@@ -1448,22 +1432,6 @@ public partial class MainWindow : Window
         BrandHome_Click(sender, e);
     }
 
-    private void CompactSearchRailBtn_Click(object sender, RoutedEventArgs e)
-    {
-        SetSidebarCollapsed(false, animate: true);
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-        {
-            SearchBox.Focus();
-            Keyboard.Focus(SearchBox);
-        });
-    }
-
-    private async void CompactPlaylistItem_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement fe && fe.Tag is PlaylistItem pl)
-            await OpenPlaylistAsync(pl);
-    }
-
     private static readonly IEasingFunction SharedEaseOutQuint = CreateFrozenEase(new QuinticEase { EasingMode = EasingMode.EaseOut });
     private static readonly IEasingFunction SharedDrawerEase = CreateFrozenEase(new PowerEase { Power = 3.6, EasingMode = EasingMode.EaseOut });
     private static readonly IEasingFunction SharedAppleSpringRail = CreateFrozenEase(new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.30 });
@@ -1477,6 +1445,17 @@ public partial class MainWindow : Window
         return ease;
     }
 
+    private bool _focusSidebarSearch;
+
+    public static readonly DependencyProperty SidebarDetailOpacityProperty = DependencyProperty.Register(
+        nameof(SidebarDetailOpacity), typeof(double), typeof(MainWindow), new PropertyMetadata(1.0));
+
+    public double SidebarDetailOpacity
+    {
+        get => (double)GetValue(SidebarDetailOpacityProperty);
+        set => SetValue(SidebarDetailOpacityProperty, value);
+    }
+
     private void SetSidebarCollapsed(bool collapsed, bool animate)
     {
         _isSidebarCollapsed = collapsed;
@@ -1488,146 +1467,93 @@ public partial class MainWindow : Window
                 AppSettingsService.SaveAsync(_settings);
         }
 
-        if (collapsed) SearchSuggestPopup.IsOpen = false;
+        if (collapsed)
+        {
+            _focusSidebarSearch = false;
+            SearchSuggestPopup.IsOpen = false;
+        }
+        SidebarLogoBtn.ToolTip = collapsed ? "展开侧边栏" : "返回主页";
 
         const double WCollapsed = 64.0;
         const double WExpanded = 248.0;
         const double Delta = WExpanded - WCollapsed; // 184px
 
-        // Off 极速模式下侧边栏 0ms 瞬间切换
         if (!SystemParameters.ClientAreaAnimation) animate = false;
 
-        // 彻底移除 TranslateTransform 假位移，使用真实两列 Grid 宽度联动（右边缘全程贴死窗口右侧，绝不外溢弹回）
         if (SidebarDrawerBackdrop != null) SidebarDrawerBackdrop.Visibility = Visibility.Collapsed;
         if (ContentSwitchTranslate != null) { ContentSwitchTranslate.BeginAnimation(TranslateTransform.XProperty, null); ContentSwitchTranslate.X = 0; }
         if (TopPlayerBarTranslate != null) { TopPlayerBarTranslate.BeginAnimation(TranslateTransform.XProperty, null); TopPlayerBarTranslate.X = 0; }
         if (SidebarSlideTranslate != null) { SidebarSlideTranslate.BeginAnimation(TranslateTransform.XProperty, null); SidebarSlideTranslate.X = 0; }
         if (MainContentContainer != null) { MainContentContainer.CacheMode = null; MainContentContainer.Margin = new Thickness(-Delta, 0, 0, 0); }
 
-        if (!animate || SidebarContainer == null || CollapsedRailContainer == null || SidebarLayoutSpacer == null)
-        {
-            _isSidebarAnimating = false;
-            if (SidebarContainer != null)
-            {
-                SidebarContainer.BeginAnimation(OpacityProperty, null);
-                SidebarContainer.BeginAnimation(WidthProperty, null);
-                SidebarContainer.CacheMode = null;
-                SidebarContainer.Width = collapsed ? WCollapsed : WExpanded;
-                SidebarContainer.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
-                SidebarContainer.Opacity = 1;
-            }
-            if (SidebarLayoutSpacer != null)
-            {
-                SidebarLayoutSpacer.BeginAnimation(WidthProperty, null);
-                SidebarLayoutSpacer.Width = collapsed ? 0.0 : Delta;
-            }
-            if (SidebarContent != null)
-            {
-                SidebarContent.BeginAnimation(OpacityProperty, null);
-                SidebarContent.Opacity = 1;
-                SidebarContent.IsHitTestVisible = !collapsed;
-            }
-            if (CollapsedRailContainer != null)
-            {
-                CollapsedRailContainer.BeginAnimation(OpacityProperty, null);
-                CollapsedRailContainer.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
-                CollapsedRailContainer.IsHitTestVisible = collapsed;
-                CollapsedRailContainer.Opacity = 1;
-            }
-            SetSidebarLiveGlassActive(NormalizedGlassIntensity == "High");
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-            {
-                UpdateGlassBackdropRects();
-            });
-            return;
-        }
+        // Reversals start at the currently displayed width, including fractional DIPs.
+        double from = SidebarContainer.Width;
+        double to = collapsed ? WCollapsed : WExpanded;
+        double opacity = SidebarDetailOpacity;
+        double targetOpacity = collapsed ? 0 : 1;
+        _isSidebarAnimating = animate && Math.Abs(from - to) > 0.01;
+        SetSidebarLiveGlassActive(NormalizedGlassIntensity == "High");
 
-        int fps = EffectiveAnimationFps;
-        var dur = TimeSpan.FromMilliseconds(collapsed ? 440 : 390);
-        var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-        bool reversing = _isSidebarAnimating;
-        _isSidebarAnimating = true;
-
-        // Preserve the current mix when a second click reverses the transition.
-        double railFrom = CollapsedRailContainer.IsVisible ? CollapsedRailContainer.Opacity : 0;
-        double fullFrom = SidebarContainer.IsVisible ? SidebarContainer.Opacity : 0;
-        SetSidebarLiveGlassActive(false);
-        SidebarContainer.BeginAnimation(WidthProperty, null);
-        SidebarLayoutSpacer.BeginAnimation(WidthProperty, null);
-        SidebarContainer.Visibility = CollapsedRailContainer.Visibility = Visibility.Visible;
-        SidebarContainer.CacheMode = null;
-        SidebarContent.IsHitTestVisible = !collapsed;
-        CollapsedRailContainer.IsHitTestVisible = collapsed;
-        // Only the width changes continuously. Both sets of icons stay at their native
-        // coordinates and cross-fade before the outgoing layout is removed.
-        void Blend(UIElement layer, double from, double to)
-        {
-            layer.BeginAnimation(OpacityProperty, null);
-            layer.Opacity = from;
-            var mix = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(dur.TotalMilliseconds * 0.43))
-            {
-                EasingFunction = ease,
-                BeginTime = TimeSpan.FromMilliseconds(dur.TotalMilliseconds * (collapsed ? 0.50 : 0.05))
-            };
-            layer.BeginAnimation(OpacityProperty, mix);
-        }
-        Blend(CollapsedRailContainer, railFrom, collapsed ? 1 : 0);
-        Blend(SidebarContainer, fullFrom, collapsed ? 0 : 1);
-
-        double startSidebarW = collapsed || reversing
-            ? (SidebarContainer.ActualWidth > 1 ? SidebarContainer.ActualWidth : WExpanded)
-            : WCollapsed;
-        double targetSidebarW = collapsed ? WCollapsed : WExpanded;
-        double startSpacerW = reversing
-            ? Math.Clamp(SidebarLayoutSpacer.ActualWidth, 0, Delta)
-            : collapsed ? Delta : 0.0;
-        double targetSpacerW = collapsed ? 0.0 : Delta;
-
-        SidebarContainer.Width = startSidebarW;
-        SidebarLayoutSpacer.Width = startSpacerW;
-
-        var sidebarWidthAnim = new DoubleAnimation(startSidebarW, targetSidebarW, dur) { EasingFunction = ease };
-        var spacerWidthAnim = new DoubleAnimation(startSpacerW, targetSpacerW, dur) { EasingFunction = ease };
-        if (_settings.TargetFps > 0)
-        {
-            Timeline.SetDesiredFrameRate(sidebarWidthAnim, fps);
-            Timeline.SetDesiredFrameRate(spacerWidthAnim, fps);
-        }
-
-        sidebarWidthAnim.Completed += (_, _) =>
+        void Finish()
         {
             if (animGen != _sidebarAnimGen) return;
             _isSidebarAnimating = false;
+            SidebarContainer.Width = to;
+            SidebarLayoutSpacer.Width = to - WCollapsed;
+            SidebarDetailOpacity = targetOpacity;
             SidebarContainer.BeginAnimation(WidthProperty, null);
-            SidebarContainer.Width = targetSidebarW;
             SidebarLayoutSpacer.BeginAnimation(WidthProperty, null);
-            SidebarLayoutSpacer.Width = targetSpacerW;
-            SidebarContainer.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
-            CollapsedRailContainer.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
-            SidebarContainer.BeginAnimation(OpacityProperty, null);
-            CollapsedRailContainer.BeginAnimation(OpacityProperty, null);
-            SidebarContainer.Opacity = CollapsedRailContainer.Opacity = 1;
-            if (BrowsingLocalCards)
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-                {
-                    if (!_isSidebarAnimating && BrowsingLocalCards)
-                        LayOutLocalCards(PlaylistFilterBox.Text, resizing: true);
-                });
+            BeginAnimation(SidebarDetailOpacityProperty, null);
             QueueSidebarLens();
-            SetSidebarLiveGlassActive(NormalizedGlassIntensity == "High");
-            UpdateGlassBackdropRects();
-        };
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (animGen != _sidebarAnimGen) return;
+                if (animate && BrowsingLocalCards)
+                    LayOutLocalCards(PlaylistFilterBox.Text, resizing: true);
+                UpdateGlassBackdropRects();
+                if (_focusSidebarSearch && !collapsed)
+                {
+                    _focusSidebarSearch = false;
+                    SearchBox.Focus();
+                    SearchBox.SelectAll();
+                }
+            });
+        }
 
-        SidebarContainer.BeginAnimation(WidthProperty, sidebarWidthAnim);
-        SidebarLayoutSpacer.BeginAnimation(WidthProperty, spacerWidthAnim);
+        if (!_isSidebarAnimating)
+        {
+            Finish();
+            return;
+        }
+
+        double ms = (collapsed ? 440 : 390) * Math.Sqrt(Math.Abs(from - to) / Delta);
+        int fps = EffectiveAnimationFps;
+        DoubleAnimation Transition(double start, double end, double duration)
+        {
+            var animation = new DoubleAnimation(start, end, TimeSpan.FromMilliseconds(duration))
+                { EasingFunction = SharedEaseInOutSine };
+            if (_settings.TargetFps > 0) Timeline.SetDesiredFrameRate(animation, fps);
+            return animation;
+        }
+
+        // The icons never fade or change parents. Leave enough room for text before revealing it.
+        var width = Transition(from, to, ms);
+        var spacer = Transition(from - WCollapsed, to - WCollapsed, ms);
+        var detail = Transition(opacity, targetOpacity, ms * (collapsed ? 0.40 : 0.55));
+        detail.BeginTime = TimeSpan.FromMilliseconds(collapsed || opacity > 0 ? 0 : ms * 0.42);
+        width.Completed += (_, _) => Finish();
+        SidebarDetailOpacity = opacity;
+        BeginAnimation(SidebarDetailOpacityProperty, detail);
+        SidebarContainer.BeginAnimation(WidthProperty, width);
+        SidebarLayoutSpacer.BeginAnimation(WidthProperty, spacer);
     }
 
     private void SidebarGlassClipHost_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        // Keep the tint and rim clipped to the arranged size on every animation
-        // frame, even while the more expensive glass viewbox work is deferred.
         if (sender is UIElement { Clip: RectangleGeometry clip })
             clip.Rect = new Rect(e.NewSize);
+        if (_isSidebarAnimating)
+            SyncLiveViewportGlassBrush(UnifiedSidebar, SidebarLiveBackdrop, SidebarLiveBrush);
     }
 
     private void SidebarToggleBtn_Click(object sender, RoutedEventArgs e)
@@ -1658,7 +1584,7 @@ public partial class MainWindow : Window
             FavAlbumsList.SelectedItem = null;
 
         var cloudVisibility = _activeSource == MusicSource.Netease ? Visibility.Visible : Visibility.Collapsed;
-        NavCloudDiskBtn.Visibility = CompactCloudDiskBtn.Visibility = cloudVisibility;
+        NavCloudDiskBtn.Visibility = cloudVisibility;
         UpdateLocalMusicVisibility();
         QueueSidebarLens();
     }
@@ -1919,7 +1845,7 @@ public partial class MainWindow : Window
     private async Task BeginSidebarRoamAsync()
     {
         _startingRoam = true;
-        MoveSidebarLens(_isSidebarCollapsed ? CompactRoamBtn : NavRoamBtn);
+        MoveSidebarLens(NavRoamBtn);
         try { await StartSidebarRoamAsync(); }
         finally { _startingRoam = false; QueueSidebarLens(); }
     }
@@ -3261,6 +3187,12 @@ public partial class MainWindow : Window
 
     private async void SearchBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_isSidebarCollapsed)
+        {
+            _focusSidebarSearch = true;
+            SetSidebarCollapsed(false, animate: true);
+            return;
+        }
         await ExecuteSearchAsync();
     }
 
@@ -8413,7 +8345,6 @@ public partial class MainWindow : Window
 
     private System.Windows.Media.Effects.BlurEffect? _pillLiveBlurEffect;
     private System.Windows.Media.Effects.BlurEffect? _sidebarLiveBlurEffect;
-    private System.Windows.Media.Effects.BlurEffect? _railLiveBlurEffect;
 
     // Playback glass follows the user's material setting for the entire sidebar transition.
     private void SetPlayerLiveGlassActive(bool active)
@@ -8459,19 +8390,11 @@ public partial class MainWindow : Window
         if (active)
         {
             _sidebarLiveBlurEffect ??= new System.Windows.Media.Effects.BlurEffect { Radius = 7.0, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
-            _railLiveBlurEffect ??= new System.Windows.Media.Effects.BlurEffect { Radius = 7.0, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
             if (SidebarLiveBrush != null) SidebarLiveBrush.Visual = MainViewportLayer;
             if (SidebarLiveBackdrop != null)
             {
                 SidebarLiveBackdrop.Effect = _sidebarLiveBlurEffect;
                 SidebarLiveBackdrop.Visibility = Visibility.Visible;
-            }
-
-            if (CollapsedRailLiveBrush != null) CollapsedRailLiveBrush.Visual = MainViewportLayer;
-            if (CollapsedRailLiveBackdrop != null)
-            {
-                CollapsedRailLiveBackdrop.Effect = _railLiveBlurEffect;
-                CollapsedRailLiveBackdrop.Visibility = Visibility.Visible;
             }
         }
         else
@@ -8481,13 +8404,6 @@ public partial class MainWindow : Window
             {
                 SidebarLiveBackdrop.Effect = null;
                 SidebarLiveBackdrop.Visibility = Visibility.Collapsed;
-            }
-
-            if (CollapsedRailLiveBrush != null) CollapsedRailLiveBrush.Visual = null;
-            if (CollapsedRailLiveBackdrop != null)
-            {
-                CollapsedRailLiveBackdrop.Effect = null;
-                CollapsedRailLiveBackdrop.Visibility = Visibility.Collapsed;
             }
         }
     }
@@ -8507,7 +8423,6 @@ public partial class MainWindow : Window
                 return;
 
             SyncPanelGlass(SidebarGlassClipHost, SidebarGlassClip);
-            SyncPanelGlass(CollapsedRailGlassClipHost, CollapsedRailGlassClip);
             SyncPlayerGlass();
             SyncPanelGlass(SettingsGlassClipHost, SettingsGlassClip, SettingsAmbient, SettingsBackdrop);
             SyncPanelGlass(QueueGlassClipHost, QueueGlassClip, QueueAmbient, QueueBackdrop);
@@ -8516,9 +8431,7 @@ public partial class MainWindow : Window
             if (TopRightControlsBorder.IsVisible)
                 SetAmbientRegion(WindowButtonsAmbient, new Rect(TopRightControlsBorder.TranslatePoint(new Point(), RootGrid), TopRightControlsBorder.RenderSize));
 
-            // Both sidebar layouts sample the main viewport.
             SyncLiveViewportGlassBrush(UnifiedSidebar, SidebarLiveBackdrop, SidebarLiveBrush, pad: 24.0);
-            SyncLiveViewportGlassBrush(CollapsedRailBorder, CollapsedRailLiveBackdrop, CollapsedRailLiveBrush, pad: 24.0);
         }
         catch { }
     }
@@ -8632,9 +8545,9 @@ public partial class MainWindow : Window
 
         SetSidebarLensMaterial(off, clear);
         SetPlayerLiveGlassActive(clear);
-        SetSidebarLiveGlassActive(clear && !_isSidebarAnimating);
+        SetSidebarLiveGlassActive(clear);
         SetGlassLayersVisible(!off);
-        UnifiedSidebar.BorderBrush = CollapsedRailBorder.BorderBrush = off ? outline : (Brush)FindResource("GlassPanelRim");
+        UnifiedSidebar.BorderBrush = off ? outline : (Brush)FindResource("GlassPanelRim");
         SettingsCardBorder.BorderBrush = off ? outline : (Brush)FindResource("GlassPanelRim");
         TopPlayerBarBorder.BorderBrush = SearchBarBorder.BorderBrush = TopRightControlsBorder.BorderBrush = rim;
         WindowButtonsAmbient.Visual = off ? null : ShellAmbientHost;
@@ -8731,7 +8644,6 @@ public partial class MainWindow : Window
     {
         var vis = visible ? Visibility.Visible : Visibility.Collapsed;
         SidebarTopHighlight.Visibility = vis;
-        CollapsedRailTopHighlight.Visibility = vis;
         if (ShellAmbientSurfaceHost != null) ShellAmbientSurfaceHost.Visibility = vis;
         if (ShellAmbientGlassPrev != null) ShellAmbientGlassPrev.Visibility = vis;
         if (ShellAmbientGlassCurr != null) ShellAmbientGlassCurr.Visibility = vis;

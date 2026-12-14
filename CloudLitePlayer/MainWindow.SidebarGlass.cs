@@ -14,12 +14,10 @@ public partial class MainWindow
 
     private void InitializeSidebarLens()
     {
-        foreach (var list in new ItemsControl[] { UserPlaylistsList, FavPlaylistsList, FavAlbumsList, CompactPlaylistsList })
+        foreach (var list in new ItemsControl[] { UserPlaylistsList, FavPlaylistsList, FavAlbumsList })
             list.ItemContainerGenerator.StatusChanged += (_, _) => QueueSidebarLens();
         SidebarContainer.IsVisibleChanged += (_, _) => QueueSidebarLens();
-        CollapsedRailContainer.IsVisibleChanged += (_, _) => QueueSidebarLens();
         SidebarContent.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(SidebarLensScrolled));
-        CollapsedRailContainer.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(SidebarLensScrolled));
     }
 
     private void SetSidebarLensMaterial(bool off, bool strong)
@@ -43,33 +41,25 @@ public partial class MainWindow
 
     private Control? FindSidebarSelection()
     {
-        bool rail = _isSidebarCollapsed;
-        if (_isLyricsViewOpen) return rail ? CompactRoamBtn : NavRoamBtn;
+        if (_isLyricsViewOpen) return NavRoamBtn;
         switch (_activeViewKey)
         {
-            case "discover": return rail ? CompactDiscoverBtn : NavDiscoverBtn;
+            case "discover": return NavDiscoverBtn;
             case "daily_recommend":
-            case "qq_daily_recommend": return rail ? CompactDailyBtn : NavDailyBtn;
-            case "local_music": return rail ? CompactLocalMusicBtn : NavLocalMusicBtn;
-            case "cloud_disk": return rail ? CompactCloudDiskBtn : NavCloudDiskBtn;
-            case "listening_stats": return rail ? null : NavStatsBtn;
+            case "qq_daily_recommend": return NavDailyBtn;
+            case "local_music": return NavLocalMusicBtn;
+            case "cloud_disk": return NavCloudDiskBtn;
+            case "listening_stats": return NavStatsBtn;
         }
         if (_activeViewKey.StartsWith("pl_", StringComparison.Ordinal))
         {
-            if (_likedPlaylist?.Id == _currentSourcePlaylistId) return rail ? CompactLikedBtn : NavLikedBtn;
+            if (_likedPlaylist?.Id == _currentSourcePlaylistId) return NavLikedBtn;
             var created = _createdPlaylists.FirstOrDefault(p => p.Id == _currentSourcePlaylistId);
-            if (rail)
-            {
-                if (created == null || CompactPlaylistsList.ItemContainerGenerator.ContainerFromItem(created) is not ContentPresenter host)
-                    return null;
-                host.ApplyTemplate();
-                return FindDescendant<Button>(host);
-            }
             var list = created != null ? UserPlaylistsList : FavPlaylistsList;
             var item = created ?? _favPlaylists.FirstOrDefault(p => p.Id == _currentSourcePlaylistId);
             return item == null ? null : list.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem;
         }
-        if (!rail && (_activeViewKey.StartsWith("album_", StringComparison.Ordinal) || _activeViewKey.StartsWith("qq_album_", StringComparison.Ordinal)))
+        if (_activeViewKey.StartsWith("album_", StringComparison.Ordinal) || _activeViewKey.StartsWith("qq_album_", StringComparison.Ordinal))
         {
             var album = _collectedAlbums.FirstOrDefault(a => _activeViewKey ==
                 (a.Source == MusicSource.QQ || !string.IsNullOrEmpty(a.ExternalId) ? $"qq_album_{a.ExternalId}" : $"album_{a.Id}"));
@@ -108,7 +98,7 @@ public partial class MainWindow
             return;
         }
 
-        var plane = _isSidebarCollapsed ? CompactLensFlight : SidebarLensFlight;
+        var plane = SidebarLensFlight;
         if (_isSidebarAnimating || !SidebarLens.IsVisible || !seat.IsVisible || seat.ActualWidth < 1 || seat.ActualHeight < 1 ||
             !plane.IsVisible || NormalizedGlassIntensity == "Off" || !SystemParameters.ClientAreaAnimation ||
             !FullyVisibleInScroll(seat) || !FullyVisibleInScroll(SidebarLens))

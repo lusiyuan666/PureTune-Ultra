@@ -1,5 +1,11 @@
 # PureTune Ultra 更新日志
 
+## 1.2.11 · 2026 年 12 月 14 日
+
+- Windows 版左上角新增小号 ULTRA 字样，与 Mac 版的品牌标识一致。
+- 修复收起侧边栏时菜单图标和歌单封面移位的问题。现在文字平滑淡出，图标、头像和歌单的滚动位置保持不变。
+- 收起时，点击左上角图标或底部头像可展开侧栏，点击放大镜可直接搜索。
+
 ## 1.2.10 · 2026 年 12 月 14 日
 
 [下载安装包与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v1.2.10) · [对比 1.2.9](https://github.com/lusiyuan666/PureTune-Ultra/compare/v1.2.9...v1.2.10)

@@ -1,6 +1,6 @@
 # PureTune Ultra
 
-> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.10**
+> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **源码 v1.2.11**
 >
 > 原作 [i-han9 / PureTune](https://github.com/i-han9/PureTune)　·　Ultra 维护 [@lusiyuan666](https://github.com/lusiyuan666)
 
@@ -14,11 +14,11 @@ PureTune Ultra 支持 **QQ 音乐、网易云音乐和本地音乐**。在歌词
 
 ### 主页 · 每日推荐与悬浮播放栏
 
-![PureTune Ultra 主页，左侧是我喜欢的音乐和本地音乐，下方是悬浮播放栏](docs/screenshots/ultra-home.png)
+![PureTune Ultra 主页，左上角为 PureTune ULTRA 标识，左侧为导航栏，底部为悬浮播放栏](docs/screenshots/ultra-home.png)
 
-### 沉浸歌词 · 原文与翻译
+### 沉浸歌词 · 逐字高亮
 
-![PureTune Ultra 播放 Westlife 的 My Blood，左侧是专辑封面，右侧是当前歌词与中文翻译](docs/screenshots/ultra-lyrics.png)
+![播放五月天《少年他的奇幻漂流》，左侧为《自传》专辑封面，右侧歌词随演唱逐字高亮](docs/screenshots/ultra-lyrics.png)
 
 ---
 
@@ -39,6 +39,7 @@ PureTune Ultra 支持 **QQ 音乐、网易云音乐和本地音乐**。在歌词
 
 | 原来的问题 | 现在的表现 |
 | :--- | :--- |
+| 收起侧栏后，菜单图标和歌单封面向上移 | 开合时图标留在原位，文字淡入淡出，歌单保留原来的滚动位置 |
 | 收起歌词时，封面和歌词在主页上闪一下 | 歌词完全淡出后再释放缓存，快速开合时从当前亮度和位置继续过渡 |
 | 侧栏开合时播放栏变成纯色，展开后偶有窄栏残影 | 高强度玻璃模式下，播放栏按当前位置实时取景，侧栏裁剪跟随宽度变化 |
 | 微信截图结束后窗口变黑，移动鼠标才恢复 | 截图遮挡期间保留界面、封面和歌词，最小化或收进托盘时才释放这些资源 |
