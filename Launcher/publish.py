@@ -53,6 +53,22 @@ def package(work, zig, normal, compat):
 
     for src in [APP / "Assets/app.ico", APP / "app.manifest", HERE / "launcher.rc", HERE / "launcher.c"]:
         shutil.copy(src, work)
+    import os
+    import xml.etree.ElementTree as ET
+    project = ET.parse(APP / "CloudLitePlayer.csproj")
+    version = project.findtext(".//Version")
+    author = project.findtext(".//UltraAuthor")
+    product = project.findtext(".//Product")
+    if project.findtext(".//Edition") != "ultra":
+        author, product = "i-han9", "PureTune"
+    fields = {"VERSION": version, "NUMERIC": version.replace(".", ",") + ",0",
+              "TITLE": product, "PUBLISHER": author,
+              "COPYRIGHT": project.findtext(".//Copyright").replace("$(Company)", author),
+              "BUILD": os.environ["BuildUTC"] + " " + os.environ["BuildCommit"]}
+    template = (HERE / "launcher.rc").read_text(encoding="utf-8")
+    for key, value in fields.items():
+        template = template.replace("@" + key + "@", value)
+    (work / "launcher.rc").write_text(template, encoding="utf-8")
     subprocess.run([zig, "rc", "/fo", "launcher.res", "launcher.rc"], cwd=work, check=True)
     subprocess.run([
         zig, "cc", "-target", "x86_64-windows-gnu", "-Os", "-s", "-municode",
@@ -63,6 +79,10 @@ def package(work, zig, normal, compat):
 
 
 def main():
+    import os
+    import datetime
+    os.environ.setdefault("BuildUTC", datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    os.environ.setdefault("BuildCommit", "local")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zig", default="zig", help="Zig on PATH or absolute path to zig.exe")
     parser.add_argument("--output", type=Path, required=True, help="Output directory")

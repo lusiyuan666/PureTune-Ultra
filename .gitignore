@@ -16,3 +16,12 @@
 *.p12
 *.key
 *.log
+*.dpapi
+*.pem
+**/Updates/
+**/版本备份/
+**/last_queue.json
+**/local_music_library.json
+**/qq_cookie.txt
+**/qq_profile.json
+**/session.json

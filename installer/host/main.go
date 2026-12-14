@@ -26,7 +26,10 @@ import (
 )
 
 const product = "PureTune"
-const publisher = "i-han9"
+
+var publisher = "i-han9"
+var edition, badge, signatureLine, homeLine, copyrightLine, badgePlacement, buildLabel string
+var appTitle = product
 
 var arpBase = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
 var runKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -47,6 +50,7 @@ var equal = strings.EqualFold
 var fail = fmt.Errorf
 
 type options struct {
+	inApp                                                                         string
 	dir, data, log                                                                string
 	silent, clean, keep, upgrade, allow, noLaunch, uninstall, desktop, menu, auto bool
 }
@@ -124,6 +128,11 @@ func parse(args []string) (options, error) {
 			case "LOG":
 				o.log = clean(v)
 			}
+		case "INAPP":
+			if !has || v == "" || v != version {
+				return o, fail("安装包与目标版本不符")
+			}
+			o.inApp = v
 		case "UPGRADE":
 			o.upgrade = true
 		case "CLEAN":
@@ -145,6 +154,9 @@ func parse(args []string) (options, error) {
 		default:
 			return o, fail("无法识别参数 %s", arg)
 		}
+	}
+	if o.inApp != "" && (!o.upgrade || !o.keep || !o.noLaunch || !o.silent || o.dir == "" || o.data != "" || o.uninstall) {
+		return o, fail("应用内更新只允许原路径保留数据升级")
 	}
 	if o.upgrade && o.clean {
 		return o, fail("/UPGRADE 和 /CLEAN 不可同时使用")

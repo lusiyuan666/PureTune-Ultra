@@ -7,7 +7,11 @@ namespace CloudLitePlayer.Services;
 
 public class AppSettings
 {
-    public const string CurrentAppVersion = "1.2.11";
+    public static string CurrentAppVersion => BuildInfo.Version;
+    public bool AutoCheckUpdates { get; set; } = true;
+    public string UpdateChannel { get; set; } = UpdateConfig.Stable;
+    public DateTimeOffset? LastUpdateCheck { get; set; }
+    public string? LastCheckedChannel { get; set; }
 
     public string LastSeenVersion { get; set; } = string.Empty;
     public bool StartInBackground { get; set; }
@@ -51,6 +55,16 @@ public class AppSettings
     public bool IsMuted { get; set; } = false;
     public SavedTrackSnapshot? LastTrack { get; set; }
     public double LastPositionSeconds { get; set; } = 0;
+    // A paused device can return zero after the output has been released. Retain
+    // the last saved timestamp only for the same song and a nonzero displayed position.
+    internal void RememberTrack(TrackItem current, double seconds, bool playing, bool showingProgress)
+    {
+        if (seconds > 0 || playing || !showingProgress || LastTrack == null ||
+            LastTrack.Id != current.Id || LastTrack.Source != current.Source)
+            LastPositionSeconds = Math.Max(0, seconds);
+        LastTrack = SavedTrackSnapshot.FromTrack(current);
+    }
+
     public int LastPlayMode { get; set; } = 0;
     public AudioQuality Quality { get; set; } = AudioQuality.ExHigh;
     public AudioQuality QQQuality { get; set; } = AudioQuality.ExHigh;

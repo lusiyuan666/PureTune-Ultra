@@ -1,0 +1,5 @@
+# The updater authenticates the exact manifest bytes, including line endings.
+/update.json -text
+/update.json.sig -text
+/update-beta.json -text
+/update-beta.json.sig -text

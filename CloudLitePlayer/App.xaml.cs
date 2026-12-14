@@ -23,6 +23,12 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         InstallGlobalExceptionHandlers();
+        if (e.Args.FirstOrDefault() == "--update-window")
+        {
+            base.OnStartup(e);
+            UpdateSession.StartWindow(this, e.Args);
+            return;
+        }
 
         bool isBackgroundStartup = StartupRegistrationService.IsBackgroundLaunch(e.Args);
         // A logon command must never enter the embedded installer, even when

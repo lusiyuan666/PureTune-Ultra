@@ -355,6 +355,7 @@ public partial class MainWindow : Window
         _player.PlaybackOrderChanged += OnPlaybackOrderChanged;
         _player.StreamReconnectRequested += (track, resumePos) => Dispatcher.Invoke(async () => await ReconnectCurrentTrackAsync(track, resumePos));
 
+        InitializeUpdates();
         Loaded += MainWindow_Loaded;
         LocationChanged += (_, _) => { if (!_inSizeMove) RefreshCurrentMonitorHz(); };
         DpiChanged += (_, _) => RefreshCurrentMonitorHz(force: true);
@@ -628,6 +629,7 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        StartUpdateTimer();
         RefreshCurrentMonitorHz(force: true);
         RestoreLastPlaybackState();
         UpdateTopBarCompactLayout();
@@ -4786,8 +4788,8 @@ public partial class MainWindow : Window
         {
             if (_player.CurrentTrack is TrackItem cur && _pendingResumeTrack == null)
             {
-                _settings.LastTrack = SavedTrackSnapshot.FromTrack(cur);
-                _settings.LastPositionSeconds = Math.Max(0.0, _player.Position.TotalSeconds);
+                _settings.RememberTrack(cur, _player.ReadProgressPosition().TotalSeconds, _player.IsPlaying,
+                    _currentProgressRatio > 0 && _lastProgressSecond != 0);
             }
             else if (_pendingResumeTrack != null)
             {
@@ -5812,8 +5814,8 @@ public partial class MainWindow : Window
         LyricsTranslationBtn.Visibility = Visibility.Collapsed;
         LyricsRomanizationBtn.Visibility = Visibility.Collapsed;
 
-        Title = $"{track.Name} - {track.Artists} | PureTune";
-        _trayIcon?.UpdateTooltip($"{track.Name} - {track.Artists} | PureTune");
+        Title = $"{track.Name} - {track.Artists} | {BuildInfo.Product}";
+        _trayIcon?.UpdateTooltip($"{track.Name} - {track.Artists} | {BuildInfo.Product}");
         _smtc?.UpdateMetadata(track.Name, track.Artists, track.Album);
         if (track.DurationMs > 0)
             _smtc?.UpdateTimeline(TimeSpan.Zero, TimeSpan.FromMilliseconds(track.DurationMs));
@@ -9184,7 +9186,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            Process.Start(new ProcessStartInfo("https://github.com/i-han9/PureTune") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(UpdateConfig.Homepage) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -9605,6 +9607,8 @@ public partial class MainWindow : Window
             _isReallyExiting = true;
         }
 
+        if (_updateLifetime.IsCancellationRequested) return;
+        _updateLifetime.Cancel();
         _trayIcon?.Dispose();
         _trayIcon = null;
         _globalHotkeys?.Dispose();

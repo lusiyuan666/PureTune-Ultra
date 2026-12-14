@@ -23,12 +23,12 @@ var names = []string{"DisplayName", "DisplayVersion", "Publisher", "DisplayIcon"
 var nums = []string{"NoModify", "NoRepair", "EstimatedSize"}
 
 type journal struct {
-	Stamp                     string
-	Prev                      map[string]bool
-	Strings                   map[string]string
-	Numbers                   map[string]uint32
-	SrcData, DestData         string
-	Data, Config, Fresh, Keep bool
+	Stamp                              string
+	Prev                               map[string]bool
+	Strings                            map[string]string
+	Numbers                            map[string]uint32
+	SrcData, DestData                  string
+	Data, Config, Fresh, Keep, InPlace bool
 }
 
 func desktop() string { return join(known(windows.FOLDERID_Desktop), "PureTune 音乐.lnk") }
@@ -222,7 +222,7 @@ func setRegistration(values map[string]string, numbers map[string]uint32) error 
 func register(o options) error {
 	exe := join(o.dir, appExe)
 	un := "\"" + join(o.dir, uninstallExe) + "\""
-	s := map[string]string{"DisplayName": product, "DisplayVersion": version, "Publisher": publisher, "DisplayIcon": "\"" + exe + "\",0", "InstallLocation": o.dir, "UninstallString": un, "QuietUninstallString": un + " /S", "InstallDate": time.Now().Format("20060102")}
+	s := map[string]string{"DisplayName": appTitle, "DisplayVersion": version, "Publisher": publisher, "DisplayIcon": "\"" + exe + "\",0", "InstallLocation": o.dir, "UninstallString": un, "QuietUninstallString": un + " /S", "InstallDate": time.Now().Format("20060102")}
 	info, _ := os.Stat(join(source, appExe))
 	if e := setRegistration(s, map[string]uint32{"NoModify": 1, "NoRepair": 1, "EstimatedSize": uint32(info.Size()/1024 + 4096)}); e != nil {
 		return e
@@ -395,10 +395,12 @@ func recoverInstall(d string) error {
 		return e
 	}
 	if exists(join(w, "done")) {
-		remove(join(j.DestData, ".PureTune-copy-"+j.Stamp))
+		if !j.InPlace {
+			remove(join(j.DestData, ".PureTune-copy-"+j.Stamp))
+		}
 		return os.RemoveAll(w)
 	}
-	if exists(join(w, "started")) {
+	if exists(join(w, "started")) && !j.InPlace {
 		if !equal(j.DestData, join(d, "Data")) || !equal(j.SrcData, join(d, "Data")) {
 			if !exists(join(w, "custom")) {
 				return fail("自定义数据路径需要人工核对")
@@ -492,7 +494,18 @@ func doInstall(o options, report func(int, string)) (err error) {
 	}
 	var prior metadata
 	registered := readMeta(o.dir, &prior) == nil && prior.Product == product
+	if o.inApp != "" {
+		if !registered || !equal(prev.Data, o.actualData()) || !exists(prev.Data) || prev.Version == "" {
+			return fail("应用内更新找不到原始安装目录或数据")
+		}
+		// Leave the user's current shortcuts and logon preference untouched.
+		o.desktop, o.menu = prior.Desktop, prior.Menu
+		o.auto = equal(getRun(), "\""+join(o.dir, appExe)+"\" --background")
+	}
 	for path, enabled := range map[string]bool{desktop(): o.desktop, menu(): o.menu} {
+		if o.inApp != "" {
+			break
+		}
 		if enabled && exists(path) && (!registered || equal(path, desktop()) && !prior.Desktop || equal(path, menu()) && !prior.Menu) {
 			return fail("已存在同名快捷方式，请取消该快捷方式选项或先移走它：%s", path)
 		}
@@ -513,7 +526,7 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return fail("旧版数据路径异常")
 	}
 	work := join(o.dir, journalName)
-	j := journal{Stamp: stamp, SrcData: prev.Data, DestData: o.actualData(), Data: exists(prev.Data), Config: exists(join(o.dir, "Config")), Fresh: o.clean, Keep: !o.clean || o.keep}
+	j := journal{InPlace: o.inApp != "", Stamp: stamp, SrcData: prev.Data, DestData: o.actualData(), Data: exists(prev.Data), Config: exists(join(o.dir, "Config")), Fresh: o.clean, Keep: !o.clean || o.keep}
 	if !equal(j.SrcData, j.DestData) && (child(j.SrcData, j.DestData) || child(j.DestData, j.SrcData)) {
 		return fail("新旧数据目录不能相互包含")
 	}
@@ -533,7 +546,7 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return fail("主程序 SHA-256 校验失败")
 	}
 	var total, done uint64
-	if j.Keep {
+	if j.Keep && !j.InPlace {
 		if j.Data {
 			total, err = tree(j.SrcData, "", nil)
 			if err != nil {
@@ -589,13 +602,13 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if err = step(7, "正在保护数据与配置"); err != nil {
 		return err
 	}
-	if j.Data {
+	if j.Data && !j.InPlace {
 		if err = os.Rename(j.SrcData, backupName(j.SrcData, stamp)); err != nil {
 			return err
 		}
 	}
 	cfg := join(o.dir, "Config")
-	if j.Config {
+	if j.Config && !j.InPlace {
 		if err = os.Rename(cfg, backupName(cfg, stamp)); err != nil {
 			return err
 		}
@@ -612,13 +625,15 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return err
 	}
 	marker := join(j.DestData, ".PureTune-copy-"+stamp)
-	if err = atomicFile(marker, nil); err != nil {
-		return err
+	if !j.InPlace {
+		if err = atomicFile(marker, nil); err != nil {
+			return err
+		}
 	}
 	progress := func(text string) func(int) {
 		return func(n int) { done += uint64(n); report(12+int(74*done/total), text) }
 	}
-	if j.Keep {
+	if j.Keep && !j.InPlace {
 		if j.Data {
 			if _, err = tree(backupName(j.SrcData, stamp), j.DestData, progress("正在恢复用户数据")); err != nil {
 				return err
@@ -655,7 +670,7 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if err != nil {
 		return err
 	}
-	if !j.Data || exists(join(j.DestData, ".puretune-owned")) || !j.Keep || !equal(j.SrcData, j.DestData) {
+	if !j.InPlace && (!j.Data || exists(join(j.DestData, ".puretune-owned")) || !j.Keep || !equal(j.SrcData, j.DestData)) {
 		if err = atomicFile(join(j.DestData, ".puretune-owned"), []byte(stamp)); err != nil {
 			return err
 		}
@@ -667,6 +682,9 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return err
 	}
 	for path, enabled := range map[string]bool{desktop(): o.desktop, menu(): o.menu} {
+		if j.InPlace {
+			break
+		}
 		if enabled {
 			err = shortcut(path, join(o.dir, appExe))
 		} else if registered && (equal(path, desktop()) && prior.Desktop || equal(path, menu()) && prior.Menu) {
@@ -685,10 +703,20 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if err = checkCancel(); err != nil {
 		return err
 	}
+	if j.InPlace {
+		var after metadata
+		if readMeta(o.dir, &after) != nil || after.Version != o.inApp || !equal(after.SHA256, digest) ||
+			!equal(o.actualData(), j.SrcData) || compare(fileVersion(join(o.dir, appExe)), o.inApp) != 0 ||
+			regstr(registry.CURRENT_USER, arp, "DisplayVersion", 0) != o.inApp {
+			return fail("更新后版本或目录校验失败")
+		}
+	}
 	if err = atomicFile(join(work, "done"), nil); err != nil {
 		return err
 	}
-	remove(marker)
+	if !j.InPlace {
+		remove(marker)
+	}
 	os.RemoveAll(work)
 	if o.clean {
 		for _, path := range []string{j.SrcData, cfg} {

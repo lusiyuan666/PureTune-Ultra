@@ -39,6 +39,29 @@ New-Item -ItemType Directory -Force -Path $stage,$out | Out-Null
 $project=[xml][IO.File]::ReadAllText((Join-Path $root 'CloudLitePlayer\CloudLitePlayer.csproj'))
 $version=[string]($project.SelectSingleNode('//PropertyGroup/Version').InnerText)
 if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Need x.y.z in csproj'}
+$props=$project.Project.PropertyGroup | Select-Object -First 1
+$env:BuildUTC=[DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+$env:BuildCommit='local'
+if((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $root '.git'))){
+    $revision=(& git -C $root rev-parse --short=12 HEAD)
+    if($LASTEXITCODE -eq 0 -and $revision -match '^[a-f0-9]+$') {
+        $env:BuildCommit=$revision
+        if(& git -C $root status --porcelain --untracked-files=normal){ $env:BuildCommit+='-dirty' }
+    }
+}
+$edition=[string]$props.Edition
+$author=if($edition -eq 'ultra'){[string]$props.UltraAuthor}else{'i-han9'}
+$product=if($edition -eq 'ultra'){[string]$project.SelectSingleNode('//PropertyGroup/Product').InnerText}else{'PureTune'}
+$copyright=([string]$props.Copyright).Replace('$(Company)',$author)
+$badge=([string]$props.UltraBadge).Replace('$(UltraAuthor)',$author)
+$placement=[string]$props.UltraBadgePlacement
+$signLine=if($props.UltraEmail){"$author  ·  $($props.UltraEmail)"}else{$author}
+$homeLine="https://github.com/$($props.UpdateRepository)"
+$rightsLine="$copyright  ·  $($props.LicenseName)"
+$buildLabel="v$version  ·  $env:BuildUTC  ·  $env:BuildCommit"
+$buildInfo=[ordered]@{version=$version;product=$product;company=$author;copyright=$copyright;edition=$edition;commit=$env:BuildCommit;builtAt=$env:BuildUTC}
+[IO.File]::WriteAllText("$stage\buildinfo.json",($buildInfo | ConvertTo-Json),$utf)
+$brandFlags="-X 'main.publisher=$author' -X 'main.appTitle=$product' -X main.edition=$edition -X main.badgePlacement=$placement -X 'main.badge=$badge' -X 'main.signatureLine=$signLine' -X 'main.homeLine=$homeLine' -X 'main.copyrightLine=$rightsLine' -X 'main.buildLabel=$buildLabel'"
 $name="PureTune-$version-Setup-x64.exe"
 $setup=Join-Path $out $name
 $env:CGO_ENABLED='0'
@@ -70,7 +93,11 @@ try {
     } else {Write-Warning 'Unsigned build. No code signing certificate was supplied.'}
     Set-ReleaseSignature $player
     $hash=(Get-FileHash -LiteralPath $player -Algorithm SHA256).Hash
-    [IO.File]::WriteAllText("$stage\version.nsh",('!define VERSION "'+$version+'"'),$utf)
+    $defs=@("VERSION=$version","PRODUCT=$product","PUBLISHER=$author","COPYRIGHT=$copyright","BUILD=$buildLabel") | ForEach-Object {
+        $k,$v=$_ -split '=',2
+        '!define '+$k+' "'+$v+'"'
+    }
+    [IO.File]::WriteAllText("$stage\version.nsh",($defs -join "`r`n"),$utf)
     $license=[IO.File]::ReadAllText("$root\LICENSE")+"`n`nQRC`n"+[IO.File]::ReadAllText("$root\LICENSE.qrc")
     Push-Location "$installer\host"
     try {
@@ -95,7 +122,7 @@ try {
             if($component -eq 'Provision'){$template=$template.Replace('asInvoker','requireAdministrator')}
             [IO.File]::WriteAllText("$stage\app.manifest",$template,$utf)
             Invoke-CheckedCommand 'rsrc' @('-arch','amd64','-ico',"$root\CloudLitePlayer\Assets\app.ico",'-manifest',"$stage\app.manifest",'-o','resources.syso')
-            Invoke-CheckedCommand 'go' @('build','-trimpath','-ldflags',"-s -w -H=windowsgui -X main.version=$version -X main.digest=$hash",'-o',"$stage\$component.exe",'.')
+            Invoke-CheckedCommand 'go' @('build','-trimpath','-ldflags',"-s -w -H=windowsgui -X main.version=$version -X main.digest=$hash $brandFlags",'-o',"$stage\$component.exe",'.')
             Set-ReleaseSignature "$stage\$component.exe"
         }
     } finally {Pop-Location}

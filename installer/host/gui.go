@@ -294,10 +294,21 @@ func paint() {
 		pill("cancel", "取消安装", ww-160, b, 117, false, !stopping.Load())
 	case 5:
 		title("安装完成")
-		text(x, 102, w, 32, 15, secondary, "PureTune "+version+" 已经可以使用了。")
-		tick("launch", "启动 PureTune", x, 172, w, !opt.noLaunch)
-		tick("folder", "打开安装目录", x, 216, w, doneOpen)
-		tick("data", "打开数据目录", x, 260, w, doneData)
+		text(x, 97, w, 25, 15, secondary, appTitle+" "+version+" 已经可以使用了。")
+		if edition == "ultra" {
+			y := int32(251)
+			if badgePlacement == "Header" {
+				y = 126
+			}
+			label(x, y, w, 23, 13, 600, accent, badge, 0)
+			text(x, 279, w, 20, 12, ink, signatureLine)
+			text(x, 301, w, 20, 12, secondary, homeLine)
+			text(x, 323, w, 20, 12, secondary, copyrightLine)
+		}
+		text(x, 349, w, 20, 11, secondary, buildLabel)
+		tick("launch", "启动 "+appTitle, x, 153, w, !opt.noLaunch)
+		tick("folder", "打开安装目录", x, 187, w, doneOpen)
+		tick("data", "打开数据目录", x, 221, w, doneData)
 		pill("finish", "完成", ww-160, b, 117, true, true)
 	}
 	if page >= 1 && page <= 3 {
@@ -663,7 +674,7 @@ func wizard(o options) int {
 	if win.RegisterClassEx(&wc) == 0 {
 		return code(opt, fail("无法创建安装界面"))
 	}
-	window = win.CreateWindowEx(0, name, ptr("PureTune 安装程序"), win.WS_POPUP|win.WS_MINIMIZEBOX|win.WS_SYSMENU|win.WS_THICKFRAME|win.WS_CLIPCHILDREN,
+	window = win.CreateWindowEx(0, name, ptr(appTitle+" 安装程序"), win.WS_POPUP|win.WS_MINIMIZEBOX|win.WS_SYSMENU|win.WS_THICKFRAME|win.WS_CLIPCHILDREN,
 		(win.GetSystemMetrics(0)-px(760))/2, (win.GetSystemMetrics(1)-px(480))/2, px(760), px(480), 0, 0, instance, nil)
 	if window == 0 {
 		return code(opt, fail("无法打开安装窗口"))

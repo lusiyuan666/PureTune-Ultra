@@ -194,3 +194,30 @@ func TestLongAndSeparateData(t *testing.T) {
 		t.Fatal("long path uninstall", e)
 	}
 }
+
+func TestInAppRollbackWithOpenData(t *testing.T) {
+	o := fixture(t)
+	runInstall(t, o)
+	cfg := join(o.actualData(), "settings.json")
+	put(t, cfg, "preserve")
+	open, err := os.Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	old, oldVersion := digest, version
+	oldMeta := read(t, join(o.dir, "version.json"))
+	version = "1.2.13"
+	o.upgrade, o.keep, o.inApp = true, true, version
+	put(t, join(source, appExe), strings.Repeat("B", 1100000))
+	digest = checksum(join(source, appExe))
+	last := 0
+	// The fixture executable has no version resource. Final validation must undo
+	// the program replacement and registration without renaming the live Data.
+	err = doInstall(o, func(n int, _ string) { last = max(last, n) })
+	if err == nil || last != 97 || checksum(join(o.dir, appExe)) != old ||
+		read(t, cfg) != "preserve" || read(t, join(o.dir, "version.json")) != oldMeta ||
+		exists(join(o.dir, journalName)) || regstr(registry.CURRENT_USER, arp, "DisplayVersion", 0) != oldVersion {
+		t.Fatal(last, err)
+	}
+}

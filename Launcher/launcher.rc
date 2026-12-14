@@ -1,3 +1,4 @@
+#pragma code_page(65001)
 1 ICON "app.ico"
 1 24 "app.manifest"
 101 RCDATA "head.bin"
@@ -6,21 +7,22 @@
 104 RCDATA "tail.bin"
 
 1 VERSIONINFO
-FILEVERSION 1,2,11,0
-PRODUCTVERSION 1,2,11,0
+FILEVERSION @NUMERIC@
+PRODUCTVERSION @NUMERIC@
 FILETYPE 1
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "PureTune\0"
-            VALUE "FileVersion", "1.2.11\0"
-            VALUE "CompanyName", "i-han9\0"
-            VALUE "LegalCopyright", "Copyright (c) 2026 i-han9\0"
+            VALUE "FileDescription", "@TITLE@\0"
+            VALUE "FileVersion", "@VERSION@\0"
+            VALUE "CompanyName", "@PUBLISHER@\0"
+            VALUE "LegalCopyright", "@COPYRIGHT@\0"
+            VALUE "Comments", "@BUILD@\0"
             VALUE "OriginalFilename", "PureTune.exe\0"
-            VALUE "ProductName", "PureTune\0"
-            VALUE "ProductVersion", "1.2.11\0"
+            VALUE "ProductName", "@TITLE@\0"
+            VALUE "ProductVersion", "@VERSION@\0"
         END
     END
     BLOCK "VarFileInfo"

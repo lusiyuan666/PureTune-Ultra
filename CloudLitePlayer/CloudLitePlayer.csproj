@@ -9,13 +9,28 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>PureTune</AssemblyName>
     <RootNamespace>CloudLitePlayer</RootNamespace>
-    <ApplicationTitle>PureTune</ApplicationTitle>
-    <Product>PureTune</Product>
-    <Authors>i-han9</Authors>
-    <Company>i-han9</Company>
-    <Copyright>Copyright © 2026 i-han9</Copyright>
-    <Version>1.2.11</Version>
-    <Description>PureTune — Lightweight native Windows desktop music player built with .NET 10 WPF and BASS gapless audio engine.</Description>
+    <!-- Product and build identity used by the Windows launcher, player and Setup. -->
+    <Version>1.2.12</Version>
+    <Edition>ultra</Edition>
+    <UltraLabel>ULTRA</UltraLabel>
+    <UltraAuthor>lusiyuan666</UltraAuthor>
+    <UpdateRepository>lusiyuan666/PureTune-Ultra</UpdateRepository>
+    <UpdateBranch>PureTune-Ultra</UpdateBranch>
+    <UltraBadge>Ultra Edition · by $(UltraAuthor)</UltraBadge>
+    <UltraBadgePlacement>Header</UltraBadgePlacement>
+    <LicenseName>MIT</LicenseName>
+    <Product>PureTune Ultra</Product>
+    <Company>$(UltraAuthor)</Company>
+    <Product Condition="'$(Edition)' != 'ultra'">PureTune</Product>
+    <Company Condition="'$(Edition)' != 'ultra'">i-han9</Company>
+    <Authors>$(Company)</Authors>
+    <ApplicationTitle>$(Product)</ApplicationTitle>
+    <Description>$(Product) 音乐播放器</Description>
+    <Copyright>© 2026 $(Company). All rights reserved.</Copyright>
+    <BuildUTC Condition="'$(BuildUTC)' == ''">$([System.DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"))</BuildUTC>
+    <BuildCommit Condition="'$(BuildCommit)' == ''">local</BuildCommit>
+    <InformationalVersion>$(Version)+$(BuildCommit)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PublishSingleFile>false</PublishSingleFile>
@@ -27,6 +42,17 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AssemblyMetadata Include="Edition" Value="$(Edition)" />
+    <AssemblyMetadata Include="UltraLabel" Value="$(UltraLabel)" />
+    <AssemblyMetadata Include="UltraEmail" Value="$(UltraEmail)" Condition="'$(UltraEmail)' != ''" />
+    <AssemblyMetadata Include="UltraBadge" Value="$(UltraBadge)" />
+    <AssemblyMetadata Include="UltraBadgePlacement" Value="$(UltraBadgePlacement)" />
+    <AssemblyMetadata Include="LicenseName" Value="$(LicenseName)" />
+    <AssemblyMetadata Include="SingleFile" Value="$(PublishSingleFile)" />
+    <AssemblyMetadata Include="UpdateRepository" Value="$(UpdateRepository)" />
+    <AssemblyMetadata Include="UpdateBranch" Value="$(UpdateBranch)" />
+    <AssemblyMetadata Include="BuildUTC" Value="$(BuildUTC)" />
+    <AssemblyMetadata Include="BuildCommit" Value="$(BuildCommit)" />
     <InternalsVisibleTo Include="QueueChecks" />
     <EmbeddedResource Include="..\LICENSE" LogicalName="PureTune.LICENSE.txt" />
     <EmbeddedResource Include="..\LICENSE.qrc" LogicalName="PureTune.Qrc.LICENSE.txt" />

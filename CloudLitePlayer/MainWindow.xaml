@@ -4,7 +4,8 @@
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:helpers="clr-namespace:CloudLitePlayer.Helpers"
         xmlns:services="clr-namespace:CloudLitePlayer.Services"
-        Title="PureTune"
+        xmlns:views="clr-namespace:CloudLitePlayer.Views"
+        Title="{x:Static services:BuildInfo.Product}"
         Icon="Assets/app.ico"
         Width="1160" Height="740"
         MinWidth="920" MinHeight="600"
@@ -2178,11 +2179,11 @@
                         </Border>
                         <Viewbox Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="9,0,5,0"
                                  StretchDirection="DownOnly" Style="{StaticResource SidebarDetail}">
-                            <StackPanel Orientation="Horizontal" AutomationProperties.Name="PureTune Ultra">
+                            <StackPanel Orientation="Horizontal" AutomationProperties.Name="{x:Static services:BuildInfo.Product}">
                                 <TextBlock x:Name="SidebarBrandText" Text="PureTune" FontSize="15" FontWeight="Bold"
                                            Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="SidebarUltraText" Text="U&#x2009;L&#x2009;T&#x2009;R&#x2009;A"
-                                           AutomationProperties.Name="ULTRA" FontFamily="Segoe UI" FontSize="9.5" FontWeight="SemiBold"
+                                <TextBlock x:Name="SidebarUltraText" Text="{x:Static services:BuildInfo.SidebarLabel}"
+                                           AutomationProperties.Name="{x:Static services:BuildInfo.UltraLabel}" FontFamily="Segoe UI" FontSize="9.5" FontWeight="SemiBold"
                                            Foreground="{DynamicResource ThemeTextPrimary}" Opacity="0.83" VerticalAlignment="Center" Margin="8,2,0,0"/>
                             </StackPanel>
                         </Viewbox>
@@ -4162,7 +4163,7 @@
                                     </Border>
                                     <TextBlock Text="PureTune 更新说明" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock Text="PureTune Ultra · 侧边栏" FontSize="11.5"
+                                <TextBlock Text="{Binding Source={x:Static services:BuildInfo.Product}, StringFormat='{}{0} · 版本与更新'}" FontSize="11.5"
                                            Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,4,0,0"/>
                             </StackPanel>
                             <Button x:Name="WhatsNewCloseBtn" Content="✕" HorizontalAlignment="Right" VerticalAlignment="Top" Width="32" Height="32" FontSize="13"
@@ -4176,14 +4177,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="统一品牌标识" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="左上角使用与 Mac 版一致的 PureTune ULTRA 标识。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="在设置里检查更新" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="点击右上角的齿轮，就能看到当前版本、最近检查时间和更新通道。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="收起时图标留在原位" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="菜单图标和歌单封面保持原来的位置，展开后还能接着浏览刚才的歌单。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="每天自动检查一次" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="有新版时可以查看更新说明、稍后再看或跳过这个版本。自动检查可随时关闭。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="快速展开" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="点击左上角图标或底部头像展开侧边栏。点击放大镜可以直接展开并输入搜索内容。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="安装前验证签名" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="更新窗口会校验清单和安装包。验证通过后才会保存播放进度，保留数据并原地升级。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="数据随程序保存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="默认将设置、播放记录和缓存放在安装目录的 Data 文件夹。升级前会保留数据备份。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,12"/>
@@ -4196,7 +4197,7 @@
                                             <TextBlock Text="QQ 交流群：760634229（点击复制）" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                         </Button>
                                         <Button HorizontalAlignment="Right" Padding="10,5" Background="{DynamicResource ThemeSurfaceBrush}"
-                                                ToolTip="打开项目主页：https://github.com/i-han9/PureTune" Style="{StaticResource IconButtonStyle}" Click="OpenGitHubRepo_Click">
+                                                ToolTip="{x:Static services:UpdateConfig.Homepage}" Style="{StaticResource IconButtonStyle}" Click="OpenGitHubRepo_Click">
                                             <TextBlock Text="项目主页 ↗" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource ThemeAccentBrush}"/>
                                         </Button>
                                     </Grid>
@@ -4270,7 +4271,80 @@
                     <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" CanContentScroll="True" Padding="0,0,6,0">
                       <helpers:PanningScrollPresenter ClipToBounds="True">
                         <StackPanel>
-                            <TextBlock Text="启动与托盘" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextSecondary}" Margin="4,0,0,8"/>
+                            <TextBlock Text="版本与更新" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextSecondary}" Margin="4,0,0,8"/>
+                    <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" CornerRadius="16" Padding="14" Margin="0,0,0,16">
+                        <StackPanel>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" x:Name="CheckUpdateButton" Content="检查更新" MinWidth="96" Height="33"
+                                        Foreground="White" Background="{DynamicResource ThemeAccentBrush}" FontSize="12" FontWeight="SemiBold"
+                                        Style="{StaticResource AccentButtonStyle}" Click="CheckUpdates_Click"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="VersionLabel" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock x:Name="UpdateCheckedLabel" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="11" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <DockPanel Margin="0,12,0,0">
+                                <Border DockPanel.Dock="Right" Background="{DynamicResource ThemeTrackBgBrush}" CornerRadius="15" Padding="3">
+                                    <ListBox x:Name="UpdateChannelPicker" FontSize="12" Background="Transparent" BorderThickness="0" Padding="0"
+                                             AutomationProperties.Name="更新通道" ToolTip="stable 为稳定版，beta 也会收到测试版"
+                                             SelectionChanged="UpdateChannel_Changed">
+                                        <!-- The outer pill paints the track. A disabled system ListBox paints a square window brush over it. -->
+                                        <ListBox.Template>
+                                            <ControlTemplate TargetType="ListBox">
+                                                <ItemsPresenter/>
+                                            </ControlTemplate>
+                                        </ListBox.Template>
+                                        <ListBox.ItemsPanel>
+                                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                        </ListBox.ItemsPanel>
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="Cursor" Value="Hand"/>
+                                                <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ListBoxItem">
+                                                            <Border x:Name="Choice" Width="55" Height="24" Background="Transparent" CornerRadius="12">
+                                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ThemeHoverBrush}"/>
+                                                                </Trigger>
+                                                                <Trigger Property="IsSelected" Value="True">
+                                                                    <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ThemeAccentBrush}"/>
+                                                                    <Setter Property="Foreground" Value="White"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                    </ListBox>
+                                </Border>
+                                <TextBlock DockPanel.Dock="Right" Text="更新通道" FontSize="12" Foreground="{DynamicResource ThemeTextSecondary}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <CheckBox x:Name="AutoUpdateBox" Style="{StaticResource MinimalToggleSwitchStyle}" Click="AutoUpdate_Click"
+                                              AutomationProperties.Name="启动时自动检查更新" ToolTip="启动后在后台检查，24 小时内不重复检查"/>
+                                    <TextBlock Text="启动时自动检查更新" Margin="9,0,0,0" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" FontSize="12"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <!-- Overlay progress and the result in one slot so checking never pushes the switches or cards below it. -->
+                            <Grid Margin="0,9,0,0" MinHeight="18">
+                                <ProgressBar x:Name="UpdateBusy" Visibility="Collapsed" Height="2" VerticalAlignment="Center"
+                                             IsIndeterminate="True" Foreground="{DynamicResource ThemeAccentBrush}"
+                                             Background="{DynamicResource ThemeTrackBgBrush}" BorderThickness="0"/>
+                                <DockPanel x:Name="UpdateOutcome">
+                                    <Button x:Name="ViewUpdateButton" DockPanel.Dock="Right" Content="立即查看" Margin="8,0,0,0" Padding="9,0"
+                                            Visibility="Collapsed" Foreground="{DynamicResource ThemeAccentBrush}" Style="{StaticResource IconButtonStyle}" Click="ViewUpdate_Click"/>
+                                    <TextBlock x:Name="UpdateStateLabel" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource ThemeTextPrimary}" AutomationProperties.LiveSetting="Polite"/>
+                                </DockPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="启动与托盘" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextSecondary}" Margin="4,0,0,8"/>
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" CornerRadius="16" Padding="14" Margin="0,0,0,16">
                                 <StackPanel>
                                     <Grid>
@@ -4796,29 +4870,17 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Section 5: About -->
-                            <TextBlock Text="关于 PureTune" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource GlassDetailText}" Margin="4,0,0,8"/>
-                            <Border Background="{DynamicResource GlassSettingsGroup}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" CornerRadius="16" Padding="14" Margin="0,0,0,4">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Source={x:Static services:AppSettings.CurrentAppVersion}, StringFormat='PureTune v{0} · .NET 10 Native WPF · BASS Gapless Engine'}" FontSize="11.5"
-                                               Foreground="{DynamicResource GlassDetailText}" Opacity="0.82" Margin="0,0,0,10"/>
-                                    <Grid>
-                                        <Button HorizontalAlignment="Left" Padding="8,4" ToolTip="点击复制 QQ 交流群号：760634229"
-                                                Background="{DynamicResource ThemeSurfaceBrush}"
-                                                Style="{StaticResource IconButtonStyle}" Click="CopyQQGroup_Click">
-                                            <TextBlock Text="QQ 交流群：760634229（点击复制）" FontSize="11" FontWeight="Medium"
-                                                       Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                        </Button>
-                                        <Button HorizontalAlignment="Right" Padding="8,4"
-                                                Background="{DynamicResource ThemeSurfaceBrush}"
-                                                ToolTip="打开 GitHub 仓库：https://github.com/i-han9/PureTune"
-                                                Style="{StaticResource IconButtonStyle}" Click="OpenGitHubRepo_Click">
-                                            <TextBlock Text="by i-han9 · GitHub ↗" FontSize="11" FontWeight="Medium"
-                                                       Foreground="{DynamicResource ThemeAccentBrush}"/>
-                                        </Button>
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
+                    <TextBlock Text="{Binding Source={x:Static services:BuildInfo.Product}, StringFormat='关于 {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource GlassDetailText}" Margin="4,0,0,8"/>
+                    <Border Background="{DynamicResource GlassSettingsGroup}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" CornerRadius="16" Padding="14" Margin="0,0,0,4">
+                        <StackPanel>
+                            <views:DeveloperCard Foreground="{DynamicResource ThemeTextPrimary}"/>
+                            <TextBlock Text="原作 i-han9 · .NET 10 WPF · BASS" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="11" Margin="0,10,0,0"/>
+                            <Button HorizontalAlignment="Left" Margin="0,6,0,0" Padding="8,4" Background="{DynamicResource ThemeSurfaceBrush}"
+                                    Style="{StaticResource IconButtonStyle}" Click="CopyQQGroup_Click">
+                                <TextBlock Text="QQ 交流群：760634229（点击复制）" FontSize="11" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                            </Button>
+                        </StackPanel>
+                    </Border>
                         </StackPanel>
                       </helpers:PanningScrollPresenter>
                     </ScrollViewer>

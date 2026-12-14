@@ -6,7 +6,7 @@ Unicode true                              ; 支持中文和 Unicode 文件名
 !include "WinVer.nsh"                     ; Windows 版本检测
 !include "x64.nsh"                        ; CPU 架构检测
 !include "build\version.nsh"              ; 读取主项目统一版本
-Name "PureTune"                           ; 窗口名称
+Name "${PRODUCT}"                           ; 窗口名称
 OutFile "..\dist\PureTune-${VERSION}-Setup-x64.exe" ; 唯一发布程序
 RequestExecutionLevel user                ; 默认 asInvoker，受限目录由独立助手提权
 ManifestLongPathAware true                ; 支持长路径
@@ -16,12 +16,13 @@ ManifestSupportedOS Win10                 ; 正确报告 Windows 10 和 11
 Icon "..\CloudLitePlayer\Assets\app.ico"   ; 安装图标
 UninstallIcon "..\CloudLitePlayer\Assets\app.ico" ; 卸载图标
 VIProductVersion "${VERSION}.0"            ; PE 四段数字版本
-VIAddVersionKey "ProductName" "PureTune"  ; 产品
-VIAddVersionKey "CompanyName" "i-han9"    ; 发布者
-VIAddVersionKey "FileDescription" "PureTune 音乐播放器安装程序" ; 描述
+VIAddVersionKey "ProductName" "${PRODUCT}"  ; 产品
+VIAddVersionKey "CompanyName" "${PUBLISHER}"    ; 发布者
+VIAddVersionKey "FileDescription" "${PRODUCT} 音乐播放器安装程序" ; 描述
 VIAddVersionKey "FileVersion" "${VERSION}.0" ; 资源管理器版本
 VIAddVersionKey "ProductVersion" "${VERSION}" ; 产品版本
-VIAddVersionKey "LegalCopyright" "Copyright © 2026 i-han9" ; 版权
+VIAddVersionKey "LegalCopyright" "${COPYRIGHT}" ; 版权
+VIAddVersionKey "Comments" "${BUILD}"
 SetCompressor lzma                        ; 标准 LZMA，不加壳
 CRCCheck force                            ; 归档损坏即中止
 SilentInstall silent                      ; 显示内置原生向导，隐藏默认向导
