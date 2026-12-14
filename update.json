@@ -1,11 +1,11 @@
 {
-  "version": "1.2.15",
+  "version": "1.2.16",
   "channel": "stable",
-  "publishedAt": "2026-12-14T14:31:20.6167845+00:00",
-  "notes": "QQ 音乐和网易云音乐支持跨平台歌单、分平台搜索和可选的智能音源补全。跨平台记录只存本机，可筛选、排序和导出。新增 QQ 音乐副歌定位与白底流光沉浸，减少切换目标歌单时的闪烁，改进登录提示和播放兼容性。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.15/PureTune-1.2.15-Setup-x64.exe",
-  "sha256": "0dc20ec5a80f19fe3057db22c8f012eec07f367568e5dec825a8f824f0a95a42",
-  "size": 76179288,
+  "publishedAt": "2026-12-14T15:42:50.5640572+00:00",
+  "notes": "恢复 Alt + Tab 窗口预览。歌词页可跨平台搜索、记住或重置歌词版本。在偏好设置中切换输出设备或跟随系统默认。本地歌曲可单首或批量加入 QQ 音乐和网易云歌单，文件引用只存本机。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.16/PureTune-1.2.16-Setup-x64.exe",
+  "sha256": "00cf630a5f79b4bffdfbb2263c659c0b12761a4a554be6302e7f867cbd6511ec",
+  "size": 76184092,
   "minVersion": "1.2.13",
   "force": false
 }
