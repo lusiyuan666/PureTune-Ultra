@@ -1,11 +1,11 @@
 {
-  "version": "1.2.24",
+  "version": "1.2.25",
   "channel": "stable",
-  "publishedAt": "2026-12-15T16:01:38.5538184+00:00",
-  "notes": "最近播放可在本机、QQ 音乐与网易云音乐之间切换。两边的收听记录开关默认开启，实际收听满 15 秒后向提供音源的平台提交。本地音乐仅记在本机。网易云已验证可回读，QQ 音乐可能不显示本机播放。\n优化播放栏、音质选择、滚动和皮肤预览。主页和歌词页可分别设置背景，支持独立字体与歌词取色。\n修复同目录升级时 Data 被占用导致备份失败的问题，改进更新检查和低缩放文字显示。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.24/PureTune-1.2.24-Setup-x64.exe",
-  "sha256": "30c24d31f065a9cef927e8c4a09379828ff16b5383e8be09cc81de7cadaf1088",
-  "size": 94298481,
+  "publishedAt": "2026-12-15T16:31:18.5327062+00:00",
+  "notes": "修复 QQ 音乐最近播放未同步的问题。使用 QQ 音源实际收听满 15 秒后同步到当前账号，暂停、续播和拖动进度条不会重复计数。原有开关偏好保留。QQ 音乐电脑版可能缓存旧列表，若未刷新可正常退出再打开。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.25/PureTune-1.2.25-Setup-x64.exe",
+  "sha256": "e31c7610639df18e2aacf7ab2ad185eacffe7e54b0d5fdd3859fc2800fe01537",
+  "size": 94295735,
   "minVersion": "1.2.13",
   "force": false
 }
