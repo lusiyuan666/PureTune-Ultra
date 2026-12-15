@@ -24,6 +24,8 @@
         PreviewMouseWheel="Window_PreviewMouseWheel">
 
     <Window.Resources>
+        <FontFamily x:Key="DesktopTranslationFace">Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI</FontFamily>
+        <FontFamily x:Key="DesktopLyricFace">Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI</FontFamily>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
         <Style x:Key="DeskIconBtnStyle" TargetType="Button">
@@ -245,7 +247,7 @@
                                     <DataTemplate>
                                         <StackPanel Margin="4,8,4,8" Opacity="{Binding LineOpacity}">
                                             <TextBlock Text="{Binding Text}"
-                                                       FontFamily="Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI"
+                                                       FontFamily="{DynamicResource DesktopLyricFace}"
                                                        FontSize="{Binding MainFontSize}"
                                                        FontWeight="Bold"
                                                        Foreground="#FFFFFFFF"
@@ -256,7 +258,7 @@
                                                 </TextBlock.Effect>
                                             </TextBlock>
                                             <TextBlock Text="{Binding Translation}"
-                                                       FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
+                                                       FontFamily="{DynamicResource DesktopTranslationFace}"
                                                        FontSize="{Binding TransFontSize}"
                                                        FontWeight="Medium"
                                                        Foreground="#E4FFFFFF"
@@ -278,7 +280,7 @@
                     <StackPanel x:Name="ImmersiveFallbackPanel" VerticalAlignment="Center" HorizontalAlignment="Center"
                                 Visibility="Collapsed" IsHitTestVisible="False">
                         <TextBlock x:Name="ImmersiveFallbackTitle" Text="PureTune"
-                                   FontFamily="Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI"
+                                   FontFamily="{DynamicResource DesktopLyricFace}"
                                    FontSize="22" FontWeight="Bold" Foreground="#FFFFFFFF"
                                    TextAlignment="Center" TextWrapping="Wrap">
                             <TextBlock.Effect>
@@ -286,7 +288,7 @@
                             </TextBlock.Effect>
                         </TextBlock>
                         <TextBlock x:Name="ImmersiveFallbackSub" Text=""
-                                   FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
+                                   FontFamily="{DynamicResource DesktopTranslationFace}"
                                    FontSize="14" FontWeight="Medium" Foreground="#D8FFFFFF"
                                    TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,0">
                             <TextBlock.Effect>
@@ -301,7 +303,7 @@
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Stretch" IsHitTestVisible="False">
                         <TextBlock x:Name="MainLyricText"
                                    Text="PureTune"
-                                   FontFamily="Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI"
+                                   FontFamily="{DynamicResource DesktopLyricFace}"
                                    FontSize="26" FontWeight="Bold"
                                    Foreground="#FFFFFFFF"
                                    TextAlignment="Center"
@@ -319,7 +321,7 @@
 
                         <TextBlock x:Name="TransLyricText"
                                    Text=""
-                                   FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
+                                   FontFamily="{DynamicResource DesktopTranslationFace}"
                                    FontSize="16" FontWeight="Medium"
                                    Foreground="#E8FFFFFF"
                                    TextAlignment="Center"

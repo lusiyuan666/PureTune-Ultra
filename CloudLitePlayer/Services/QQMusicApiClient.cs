@@ -114,6 +114,7 @@ public sealed class QQMusicApiClient : IDisposable
             AutomaticDecompression = DecompressionMethods.All
         };
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+        _reportTransport = loadSavedState ? ReportClient : _http;
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
         _http.DefaultRequestHeaders.Referrer = new Uri("https://y.qq.com/");
@@ -2607,50 +2608,110 @@ public sealed class QQMusicApiClient : IDisposable
         return result;
     }
 
-    /// <summary>
-    /// 我的听歌排行：最近播放里按累计次数排序。
-    /// QQ 没有公开的"周榜/总榜"接口，所以这里用服务端返回的 listenCnt（累计次数）近似。
-    /// </summary>
+    internal ListenTarget? CaptureListenTarget(long id, string mid)
+    {
+        var owner = AccountId;
+        return NeedsLogin || string.IsNullOrWhiteSpace(owner) || string.IsNullOrWhiteSpace(mid) ? null :
+            new ListenTarget(MusicSource.QQ, id, mid, owner, LoginGeneration);
+    }
+
+    // All reporting is isolated from the authenticated music API. Never forward login cookies.
+    private static readonly HttpClient ReportClient = new(new HttpClientHandler
+        { UseCookies = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
+    private readonly HttpClient _reportTransport;
+    private readonly string _reportGuid = Random.Shared.NextInt64(1000000000, 10000000000).ToString();
+
+    internal async Task<bool> ReportListeningAsync(ListeningReport report, CancellationToken ct)
+    {
+        var target = report.Target;
+        bool Current() => target == CaptureListenTarget(target.Id, target.Mid);
+        if (target.Source != MusicSource.QQ || report.Seconds < 15 || !Current()) return false;
+        var id = target.Id < 0 && target.Id >= -(long)uint.MaxValue ? -target.Id : 0;
+        if (id == 0 || id == Math.Abs(StableHash(target.Mid)))
+        {
+            using var doc = await PostPublicAsync("music.pf_song_detail_svr", "get_song_detail_yqq",
+                new { song_mid = target.Mid, song_id = 0 }, ct).ConfigureAwait(false);
+            if (!TryPath(doc.RootElement, out var song, "req_1", "data", "track_info") ||
+                GetString(song, "mid") != target.Mid) return false;
+            id = GetLong(song, "id");
+        }
+        if (id is <= 0 or > uint.MaxValue) return false;
+        var owner = target.Account.TrimStart('o', '0');
+        if (owner.Length == 0 || !owner.All(char.IsAsciiDigit)) return false;
+        const string endpoint = "https://stat6.y.qq.com/pc/fcgi-bin/cgi_music_webreport.fcg";
+        if (!Current()) return false;
+        if (report.IsStart)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var payload = new {
+                common = new { _appid = "qqmusic", _uid = owner, _platform = 11, _account_source = "0",
+                    _channelid = "", _os = "pc", _app = "pc", _opertime = now.ToUnixTimeSeconds(), _network_type = "" },
+                items = new[] { new { cmd = "25", int1 = 3, str1 = "", int2 = id, str2 = "PC", int3 = 0,
+                    str3 = "other", int4 = 0, str5 = "", str6 = $"{now.ToUnixTimeMilliseconds()}{Random.Shared.Next(100000000, 1000000000)}",
+                    str7 = "", str8 = "", str9 = "", str10 = "" } }
+            };
+            using var body = new StringContent(JsonSerializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json");
+            using var result = await _reportTransport.PostAsync("https://stat6.y.qq.com/sdk/fcgi-bin/sdk.fcg", body, ct)
+                .ConfigureAwait(false);
+            return result.IsSuccessStatusCode && Current();
+        }
+        if (!Current()) return false;
+        var url = $"{endpoint}?Count=1&Fqq={owner}&Fguid={_reportGuid}&Ffromtag1=10050&Ffromtag2={id}" +
+            $"&Fsong_id={id}&Fplay_time={report.Seconds}&Fstart_time={report.StartedAt}&Ftype=3&Fversion=1&Fid1=0";
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Referrer = new Uri("https://y.qq.com/");
+        request.Headers.UserAgent.ParseAdd(_http.DefaultRequestHeaders.UserAgent.ToString());
+        using var response = await _reportTransport.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            .ConfigureAwait(false);
+        // Acknowledges transport only. The history UI always reads the server separately.
+        return response.IsSuccessStatusCode && Current();
+    }
+
+    // Retain server order for the history page. Only the ranking view sorts by count.
+    internal async Task<List<TrackItem>> GetRecentSongsAsync(CancellationToken ct)
+    {
+        var rows = await ReadRecentRowsAsync(2500, ct).ConfigureAwait(false);
+        return rows.Select(r => r.Track).DistinctBy(t => t.ExternalId).ToList();
+    }
+
+    private async Task<List<(TrackItem Track, int Count)>> ReadRecentRowsAsync(int count, CancellationToken ct)
+    {
+        if (!HasCookie) throw new UnauthorizedAccessException();
+        var param = new { requestCnt = count, type = 2, updateTime = 0, lastTime = 0 };
+        using var doc = await PostPublicAsync("music.musicasset.PlayRecentlyRead", "GetPlayRecentlyInfo", param, ct)
+            .ConfigureAwait(false);
+        return ParseRecentRows(doc.RootElement, ct);
+    }
+
+    internal List<(TrackItem Track, int Count)> ParseRecentRows(JsonElement root, CancellationToken ct)
+    {
+        if (!TryPath(root, out var response, "req_1"))
+            throw new JsonException("未收到最近播放结果");
+        var status = GetInt(response, "code");
+        if (status is 1000 or 1001 || GetInt(root, "code") == 1000)
+            throw new UnauthorizedAccessException();
+        if (status != 0 || GetInt(root, "code") != 0 ||
+            !TryPath(response, out var list, "data", "data", "songList") || list.ValueKind != JsonValueKind.Array)
+            throw new JsonException("最近播放响应异常");
+        var result = new List<(TrackItem, int)>();
+        foreach (var row in list.EnumerateArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("track", out var t) &&
+                t.ValueKind == JsonValueKind.Object && MapSong(t) is { } track)
+                result.Add((track, GetInt(row, "listenCnt")));
+        }
+        return result;
+    }
+
     public async Task<List<(TrackItem Track, int ListenCount)>> GetListenRankAsync(int take = 20, CancellationToken ct = default)
     {
-        var result = new List<(TrackItem, int)>();
-        if (!HasCookie)
-            return result;
-
         try
         {
-            var param = new Dictionary<string, object?>
-            {
-                ["requestCnt"] = 200,
-                ["type"] = 2,
-                ["updateTime"] = 0,
-                ["lastTime"] = 0
-            };
-
-            using var doc = await PostPublicAsync("music.musicasset.PlayRecentlyRead", "GetPlayRecentlyInfo", param, ct);
-            if (!TryPath(doc.RootElement, out var data, "req_1", "data", "data"))
-                return result;
-
-            foreach (var row in Children(data, "songList"))
-            {
-                if (!row.TryGetProperty("track", out var t))
-                    continue;
-
-                var track = MapSong(t);
-                if (track == null)
-                    continue;
-
-                result.Add((track, GetInt(row, "listenCnt")));
-            }
+            var rows = await ReadRecentRowsAsync(200, ct);
+            return rows.OrderByDescending(r => r.Count).Take(Math.Max(1, take)).ToList();
         }
-        catch
-        {
-        }
-
-        return result
-            .OrderByDescending(x => x.Item2)
-            .Take(Math.Max(1, take))
-            .ToList();
+        catch (Exception) when (!ct.IsCancellationRequested) { return []; }
     }
 
     private static IEnumerable<JsonElement> Children(JsonElement root, params string[] path)

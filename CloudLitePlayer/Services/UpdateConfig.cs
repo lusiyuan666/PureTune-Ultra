@@ -37,6 +37,13 @@ public static class UpdateConfig
     internal static string Api => "https://api.github.com/repos/" + Repo + "/releases";
     internal static string Manifest(string channel) =>
         $"https://raw.githubusercontent.com/{Repo}/{BuildInfo.Get("UpdateBranch")}/update{(channel == Beta ? "-beta" : "")}.json";
+    internal static string ManifestUrl(string channel, bool signature, bool api)
+    {
+        var suffix = signature ? ".sig" : "";
+        if (!api) return Manifest(channel) + suffix + "?v=" + BuildInfo.Version;
+        string file = channel == Beta ? "update-beta.json" : "update.json";
+        return $"https://api.github.com/repos/{Repo}/contents/{file}{suffix}?ref={Uri.EscapeDataString(BuildInfo.Get("UpdateBranch"))}";
+    }
     internal static readonly TimeSpan Delay = TimeSpan.FromSeconds(3);
     internal const string PublicKey = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAo6ODG6tLDYQGVWxmAUthk0qAepB/1aj/oQxMmRjSeKu9d1OyYOder3JW/xVHkAbsqYtVxDndSWIh79LGvj4iy4oaRL5kCrDSTWlBojRU2C7pBgWR8ALn8HOFXO6wDpsJ3pGs/sHDBRYArQslF6HQSYa20kJjMOvem64+KpF8cHLZNFY4zUnBwxAJbJZuCghBLrv+ICrJBnXAxByn/GV7pIivadblW0bah9PB2VlBD5XTma4hLcekxkbzLdAR2UIhA+U5ITbKA92sTDEeVVCmJec3HWzGh++XVDVjQSRTLBhdOQFhUw1+6xR9Lcj6HHoxp6N3ApH4zSKTs5hV9Ii8RDdDfZHmpMJ080SYgypdQdO0ePzp3ZcBTv3MlMlVkNgIukN+QxqKdEa4NnYw2m+/aVaV7ObVykwYbjF1jrira71HWbjMVMwyguouWMsgGZ4u0yCv+3dPW6LS2j+JsWlVHpTWtsPN4gYSZ8KJfmjZGkBPkqEdsRSTAH0aPSMb4muBAgMBAAE=";
     internal static string DirectoryPath => Path.Combine(AppPaths.DataDirectory, "Updates");

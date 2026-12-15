@@ -38,7 +38,7 @@ public partial class MainWindow
         e.Handled = true;
         if (sender is not FrameworkElement anchor) return;
         // Keep the original song selected even if playback advances while the menu is open.
-        var song = anchor == MiniCollectBtn || anchor == BigCollectBtn ? _player.CurrentTrack : anchor.Tag as TrackItem;
+        var song = anchor == BigCollectBtn ? _player.CurrentTrack : anchor.Tag as TrackItem;
         if (song == null) return;
         OpenSongActions(anchor, song, PlacementMode.Bottom, collectOnly: true);
     }
@@ -103,17 +103,17 @@ public partial class MainWindow
         // Reuse the already softened album artwork. A live copy of the lyrics
         // layer would rasterize scrolling text and the cover into a second HWND.
         var palette = SongMenuHost.Resources;
-        palette["ThemeTextPrimary"] = Brushes.White;
-        palette["GlassDetailText"] = FreezeBrush(Color.FromArgb(210, 255, 255, 255));
-        palette["ThemeHoverBrush"] = FreezeBrush(Color.FromArgb(35, 255, 255, 255));
-        palette["GlassLensEdge"] = FreezeBrush(Color.FromArgb(78, 255, 255, 255));
-        palette["GlassPopupTint"] = FreezeBrush(Color.FromArgb(glass ? (byte)104 : (byte)255, 14, 16, 22));
+        palette["ThemeTextPrimary"] = FindResource("LyricInk");
+        palette["GlassDetailText"] = FindResource("LyricSecondary");
+        palette["ThemeHoverBrush"] = FindResource("LyricShade");
+        palette["GlassLensEdge"] = FindResource("GlassLensEdge");
+        palette["GlassPopupTint"] = AudioSurface(true, glass);
         if (!glass) return null;
 
         var bounds = new RectangleGeometry(new Rect(RootGrid.RenderSize));
         var backdrop = new DrawingGroup();
         backdrop.Children.Add(new GeometryDrawing(new SolidColorBrush(AmbientBaseBrush.Color), null, bounds));
-        if (LyricsMeshImage1.Source is { } image)
+        if (Look.LyricsBackdrop == "CinematicCover" && LyricsMeshImage1.Source is { } image)
             backdrop.Children.Add(new GeometryDrawing(new ImageBrush(image) { Stretch = Stretch.UniformToFill }, null, bounds));
         return backdrop;
     }
@@ -122,7 +122,7 @@ public partial class MainWindow
     {
         bool glass = NormalizedGlassIntensity != "Off";
         bool live = !_isLyricsViewOpen && NormalizedGlassIntensity == "High";
-        PlaylistRemove.Foreground = FreezeBrush(!_isLyricsViewOpen && IsCurrentThemeLight
+        PlaylistRemove.Foreground = FreezeBrush((_isLyricsViewOpen ? LyricsAreLight : IsCurrentThemeLight)
             ? Color.FromRgb(197, 25, 54) : Color.FromRgb(255, 149, 149));
         SongMenuAmbient.Drawing = _isLyricsViewOpen ? LyricsSongMenuBackdrop(glass)
             : glass ? CreatePopupBackdrop() : null;

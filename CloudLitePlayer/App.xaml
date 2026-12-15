@@ -28,6 +28,7 @@
             <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}"/>
 
             <!-- Dynamic Light / Dark Theme Tokens (Updated live across all 6 designer palettes) -->
+            <SolidColorBrush x:Key="ThemeAccentInk" Color="White"/>
             <SolidColorBrush x:Key="ThemeAccentBrush" Color="#FA2D48"/>
             <SolidColorBrush x:Key="ThemeAccentSoftBrush" Color="#1AFA2D48"/>
             <SolidColorBrush x:Key="ThemeSettingsBgBrush" Color="#FCFFFFFF"/>
@@ -97,7 +98,7 @@
             <!-- Primary Pill Accent Button -->
             <Style x:Key="AccentButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="{DynamicResource ThemeAccentBrush}"/>
-                <Setter Property="Foreground" Value="White"/>
+                <Setter Property="Foreground" Value="{DynamicResource ThemeAccentInk}"/>
                 <Setter Property="BorderThickness" Value="0"/>
                 <Setter Property="Padding" Value="14,7"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
@@ -247,8 +248,8 @@
                                     <Grid.RenderTransform>
                                         <ScaleTransform x:Name="RailScale"/>
                                     </Grid.RenderTransform>
-                                    <Border CornerRadius="3" Background="#30FFFFFF"/>
-                                    <helpers:TransportFill x:Name="VolumeFill" Fill="#CCFFFFFF"/>
+                                    <Border CornerRadius="3" Background="{DynamicResource LyricRail}"/>
+                                    <helpers:TransportFill x:Name="VolumeFill" Fill="{DynamicResource LyricInk}" Opacity="0.8"/>
                                 </Grid>
                             </Grid>
                         </ControlTemplate>

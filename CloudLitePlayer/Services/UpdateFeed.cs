@@ -38,7 +38,7 @@ internal sealed class UpdateFeed(HttpClient http)
     internal static string Explain(Exception ex) => ex switch
     {
         UpdateError or InvalidDataException => ex.Message,
-        OperationCanceledException or TimeoutException => "连接超时，请稍后重试。",
+        OperationCanceledException or TimeoutException => "连接 GitHub 超时，请检查网络或代理后重试。",
         HttpRequestException when !NetworkInterface.GetIsNetworkAvailable() => "当前处于离线状态，请连接网络后重试。",
         HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "DNS 解析失败，请检查网络或 DNS 设置。",
         HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => "无法建立安全的 HTTPS 连接，请检查系统时间和网络。",
@@ -100,11 +100,13 @@ internal sealed class UpdateFeed(HttpClient http)
     internal static bool Available(UpdateItem item, string current) =>
         Number(item.Version) > Number(current) || (item.Force && Number(item.Version) < Number(current));
 
-    private async Task<byte[]?> Read(string address, int limit, CancellationToken token)
+    private async Task<byte[]?> Read(string address, int limit, CancellationToken token, bool rawApi = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
-        using var response = await http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        if (rawApi) request.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > limit) throw new UpdateError("更新响应过大。");
@@ -139,34 +141,72 @@ internal sealed class UpdateFeed(HttpClient http)
         }
     }
 
-    private async Task<SignedFeed?> ReadFeed(string channel, CancellationToken token)
+    private static bool NetworkFailure(Exception ex) =>
+        ex is OperationCanceledException or TimeoutException or HttpRequestException;
+
+    private async Task<SignedFeed?> ReadPair(string channel, bool api, CancellationToken token)
     {
-        var url = UpdateConfig.Manifest(channel);
-        var json = await Read(url + "?v=" + BuildInfo.Version, 65536, token);
+        // The two files must come from one endpoint. Bound each attempt so the
+        // second route fits inside the 20-second manual check deadline.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(7));
+        string Url(bool signature) => UpdateConfig.ManifestUrl(channel, signature, api);
+        var json = await Read(Url(false), 65536, limit.Token, api);
         if (json == null) return null;
-        var proof = await Read(url + ".sig?v=" + BuildInfo.Version, 4096, token) ?? throw new UpdateError("缺少清单签名，无法安全更新。");
+        var proof = await Read(Url(true), 4096, limit.Token, api)
+            ?? throw new UpdateError("缺少清单签名，无法安全更新。");
         return new SignedFeed(json, proof);
+    }
+
+    private sealed record FeedRead(SignedFeed? Feed, Exception? Failure = null);
+
+    private async Task<FeedRead> ReadFeed(string channel, CancellationToken token)
+    {
+        try { return new(await ReadPair(channel, false, token)); }
+        catch (Exception ex) when (!token.IsCancellationRequested && NetworkFailure(ex))
+        {
+            UpdateConfig.Log($"{channel} 清单连接失败，尝试同仓库 API · {Explain(ex)}");
+            try { return new(await ReadPair(channel, true, token)); }
+            catch (Exception fallback) when (!token.IsCancellationRequested && NetworkFailure(fallback))
+            {
+                UpdateConfig.Log($"{channel} 备用连接失败 · {Explain(fallback)}");
+                return new(null, ex);
+            }
+        }
     }
 
     internal async Task<UpdateResult> CheckAsync(string channel, CancellationToken token)
     {
         if (!UpdateConfig.Channels.Contains(channel)) throw new UpdateError("未知的更新通道。");
+        token.ThrowIfCancellationRequested();
         var releases = Latest(channel, token);
         var request = ReadFeed(UpdateConfig.Stable, token);
-        var preview = channel == UpdateConfig.Beta ? ReadFeed(UpdateConfig.Beta, token) : Task.FromResult<SignedFeed?>(null);
-        try { await Task.WhenAll(releases, request, preview); }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException &&
-            !token.IsCancellationRequested && releases.IsCompletedSuccessfully && releases.Result is { } tag &&
-            Number(tag) <= Number(BuildInfo.Version))
-        {
-            // An API-only result can confirm the installed version. It can never authorize an update.
-            UpdateConfig.Log("清单暂不可用，已从 Releases 核对版本 · " + Explain(error));
-            return new UpdateResult(tag, null);
-        }
+        var preview = channel == UpdateConfig.Beta ? ReadFeed(UpdateConfig.Beta, token)
+            : Task.FromResult(new FeedRead(null));
+        await Task.WhenAll(releases, request, preview);
+        token.ThrowIfCancellationRequested();
         var latest = await releases;
-        var stable = await request is { } raw ? Verify(raw, UpdateConfig.Stable) : null;
-        var beta = await preview is { } pre ? Verify(pre, UpdateConfig.Beta) : null;
+        var primary = await request;
+        var secondary = await preview;
+        // Only transport errors are isolated. Invalid signatures, mismatched
+        // channels and malformed manifests must still fail the entire check.
+        var stable = primary.Feed is { } raw ? Verify(raw, UpdateConfig.Stable) : null;
+        var beta = secondary.Feed is { } pre ? Verify(pre, UpdateConfig.Beta) : null;
         var selected = beta != null && (stable == null || Number(beta.Item.Version) > Number(stable.Item.Version)) ? beta : stable;
+        var failure = primary.Failure ?? secondary.Failure;
+        if (failure != null)
+        {
+            var installed = Number(BuildInfo.Version);
+            if (latest != null && Number(latest) > installed &&
+                (selected == null || Number(latest) > Number(selected.Item.Version)))
+                throw new UpdateError($"已发布 v{latest}，但无法获取对应的签名清单。{Explain(failure)}");
+            // Do not infer "up to date" or force a downgrade on partial data.
+            if (selected == null || Number(selected.Item.Version) <= installed)
+            {
+                if (latest != null && Number(latest) <= installed) return new UpdateResult(latest, null);
+                throw failure;
+            }
+        }
         if (selected == null && latest == null && channel == UpdateConfig.Stable)
         {
             // Read only the redirect tag. Never fetch or execute release-page HTML.

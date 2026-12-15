@@ -15,7 +15,7 @@ public static class LiquidGlassService
         BitmapSource? coverSource,
         AmbientPalette palette,
         bool isLightTheme,
-        string intensity)
+        string intensity, float saturationScale = 1f, bool artworkOnly = false)
     {
         if (string.Equals(intensity, "Off", StringComparison.OrdinalIgnoreCase))
             return null;
@@ -30,7 +30,7 @@ public static class LiquidGlassService
 
         if (coverSource != null && coverSource.PixelWidth > 0 && coverSource.PixelHeight > 0)
         {
-            BuildAmbientBaseFromCoverFloat(coverSource, palette, baseFloat, w, h);
+            BuildAmbientBaseFromCoverFloat(coverSource, palette, baseFloat, w, h, artworkOnly);
         }
         else
         {
@@ -42,8 +42,8 @@ public static class LiquidGlassService
         BoxBlur3PassFloat(baseFloat, w, h, radius: 3);
         BoxBlur3PassFloat(baseFloat, w, h, radius: 5);
         BoxBlur3PassFloat(baseFloat, w, h, radius: 8);
-        float saturation = isLightTheme ? (isStrong ? 1.56f : 1.40f) : (isStrong ? 1.36f : 1.22f);
-        return UpscaleGradeAndDither(baseFloat, w, h, isLightTheme, saturation,
+        float saturation = artworkOnly ? 1f : isLightTheme ? (isStrong ? 1.56f : 1.40f) : (isStrong ? 1.36f : 1.22f);
+        return UpscaleGradeAndDither(baseFloat, w, h, isLightTheme, saturation * saturationScale,
             maxLumDark: 0.36f, brightnessBoost: isLightTheme ? 0.06f : -0.02f, isStrong, ditherSeed: 303u);
     }
 
@@ -52,7 +52,7 @@ public static class LiquidGlassService
         AmbientPalette palette,
         float[] dstRgb,
         int w,
-        int h)
+        int h, bool artworkOnly)
     {
         int sw = Math.Max(1, source.PixelWidth);
         int sh = Math.Max(1, source.PixelHeight);
@@ -81,7 +81,7 @@ public static class LiquidGlassService
             dstRgb[fi + 2] = bgra[bi] * inv255;     // B
         }
 
-        BlendAmbientOrbsFloat(dstRgb, w, h, palette, orbWeight: 0.34f);
+        if (!artworkOnly) BlendAmbientOrbsFloat(dstRgb, w, h, palette, orbWeight: 0.34f);
     }
 
     private static void BuildAmbientBaseFromPaletteFloat(

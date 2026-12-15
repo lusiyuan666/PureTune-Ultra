@@ -209,10 +209,11 @@ public class NeteaseApiClient : IDisposable
         return await SendFormAsync(url, encrypted, WeApiUserAgent, cookies, ct, allowedCodes);
     }
 
-    private async Task<JsonDocument> PostEApiAsync(string apiPath, object payload, CancellationToken ct = default)
+    private async Task<JsonDocument> PostEApiAsync(string apiPath, object payload, CancellationToken ct = default,
+        CookieContainer? listeningSession = null)
     {
         ct.ThrowIfCancellationRequested();
-        var cookies = SessionCookies();
+        var cookies = listeningSession ?? SessionCookies();
         var header = new Dictionary<string, object?>
         {
             ["os"] = "pc", ["appver"] = PcAppVersion, ["osver"] = PcOsVersion, ["channel"] = PcChannel,
@@ -225,12 +226,16 @@ public class NeteaseApiClient : IDisposable
             var value = CookieValue(cookies, name);
             if (value.Length > 0) header[name] = value;
         }
+        if (listeningSession != null)
+            foreach (var name in new[] { "os", "appver", "osver", "channel" })
+                header[name] = CookieValue(cookies, name);
         var outgoing = Payload(payload);
         outgoing["e_r"] = false;
         outgoing["header"] = header;
         RequestPayloadObserver?.Invoke(apiPath, JsonSerializer.SerializeToElement(outgoing));
         var encrypted = NeteaseCrypto.EncryptEApi(apiPath, JsonSerializer.Serialize(outgoing));
-        return await SendFormAsync(EapiBaseUrl + apiPath.Replace("/api/", "/eapi/"), encrypted,
+        var endpoint = listeningSession == null ? EapiBaseUrl : "https://clientlog.music.163.com";
+        return await SendFormAsync(endpoint + apiPath.Replace("/api/", "/eapi/"), encrypted,
             UserAgent, cookies, ct);
     }
 
@@ -851,6 +856,43 @@ public class NeteaseApiClient : IDisposable
         }
 
         return (level, listenSongs);
+    }
+
+    // /v1/play/record is a frequency chart, not chronological listening history.
+    internal async Task<List<TrackItem>> GetRecentSongsAsync(CancellationToken ct)
+    {
+        if (!CurrentUser.IsLoggedIn) throw new UnauthorizedAccessException();
+        try
+        {
+            using var doc = await PostWeApiAsync("/weapi/play-record/song/list", new { limit = 1000 }, ct)
+                .ConfigureAwait(false);
+            return ParseRecentSongs(doc.RootElement, ct);
+        }
+        catch (ServiceException ex) when (ex.Code is 301 or 401)
+        {
+            throw new UnauthorizedAccessException("请重新登录网易云音乐", ex);
+        }
+    }
+
+    internal static List<TrackItem> ParseRecentSongs(JsonElement root, CancellationToken ct)
+    {
+        if (root.TryGetProperty("code", out var code) && code.GetInt32() is 301 or 401)
+            throw new UnauthorizedAccessException();
+        if (code.ValueKind != JsonValueKind.Number || code.GetInt32() != 200 ||
+            !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object ||
+            !data.TryGetProperty("list", out var list) || list.ValueKind != JsonValueKind.Array)
+            throw new JsonException("最近播放响应异常");
+        var result = new List<TrackItem>();
+        var seen = new HashSet<long>();
+        foreach (var row in list.EnumerateArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("data", out var item) ||
+                item.ValueKind != JsonValueKind.Object) continue;
+            var song = ParseTrack(item, result.Count);
+            if (song.Id > 0 && seen.Add(song.Id)) result.Add(song);
+        }
+        return result;
     }
 
     /// <summary>听歌排行：week=false 全部时间 / true 最近一周，按播放次数降序（需登录）。</summary>
@@ -1900,34 +1942,52 @@ public class NeteaseApiClient : IDisposable
         return (null, null, 0);
     }
 
-    public async Task<bool> ScrobbleTrackAsync(long songId, long sourceId, int playedSeconds, CancellationToken ct = default)
+    internal ListenTarget? CaptureListenTarget(long id)
     {
-        if (!CurrentUser.IsLoggedIn || songId <= 0 || playedSeconds < 10)
-            return false;
+        lock (_sessionLock)
+            return CurrentUser.IsLoggedIn && id > 0
+                ? new ListenTarget(MusicSource.Netease, id, "", CurrentUser.UserId.ToString(), _identityGeneration) : null;
+    }
+
+    public Task<bool> ScrobbleTrackAsync(long songId, long sourceId, int playedSeconds, CancellationToken ct = default) =>
+        CaptureListenTarget(songId) is { } target
+            ? ReportListeningAsync(new(target, playedSeconds, 0, sourceId), ct) : Task.FromResult(false);
+
+    internal async Task<bool> ReportListeningAsync(ListeningReport report, CancellationToken ct)
+    {
+        var (target, playedSeconds, _, sourceId, _) = report;
+        var songId = target.Id;
+        CookieContainer session;
+        lock (_sessionLock)
+        {
+            if (target.Source != MusicSource.Netease || target != CaptureListenTarget(songId) || playedSeconds < 10)
+                return false;
+            // The desktop log service uses its own protocol profile. Its response
+            // cookies must never rotate the active playback or sign-in session.
+            session = new CookieContainer();
+            foreach (var name in new[] { "MUSIC_U", "MUSIC_A", "__csrf", "__csrf_token", "NMTID", "deviceId" })
+            {
+                var value = CookieValue(_cookies, name);
+                if (value.Length > 0) AddCookie(session, name, value);
+            }
+            if (CookieValue(session, "MUSIC_U").Length == 0) return false;
+            AddCookie(session, "os", "osx");
+            AddCookie(session, "appver", "3.1.10.5100");
+            AddCookie(session, "osver", "15.5");
+            AddCookie(session, "channel", "netease");
+        }
 
         try
         {
-            var logs = new[]
-            {
-                new
-                {
-                    action = "play",
-                    json = new
-                    {
-                        download = 0,
-                        end = "playend",
-                        id = songId,
-                        sourceId = sourceId > 0 ? sourceId.ToString() : "",
-                        time = playedSeconds,
-                        type = "song",
-                        wifi = 0,
-                        source = "list"
-                    }
-                }
-            };
-
-            var logsJson = JsonSerializer.Serialize(logs);
-            using var doc = await PostWeApiAsync("/weapi/feedback/weblog", new { logs = logsJson }, ct);
+            var source = sourceId > 0 ? sourceId.ToString() : "";
+            var content = source.Length > 0 ? "id=" + source : "";
+            object entry = report.IsStart
+                ? new { action = "startplay", json = new { id = songId, type = "song", mainsite = "1", mainsiteWeb = "1", content } }
+                : new { action = "play", json = new {
+                    download = 0, end = "playend", id = songId, sourceId = source, time = playedSeconds,
+                    type = "song", wifi = 0, source = "list", mainsite = "1", mainsiteWeb = "1", content } };
+            var logs = JsonSerializer.Serialize(new[] { entry });
+            using var doc = await PostEApiAsync("/api/feedback/weblog", new { logs }, ct, session);
             return doc.RootElement.TryGetProperty("code", out var c) && c.GetInt32() == 200;
         }
         catch (Exception error) when (CanIgnoreEndpointError(error, ct))

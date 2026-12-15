@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using CloudLitePlayer.Models;
 
 namespace CloudLitePlayer.Helpers;
@@ -31,18 +32,103 @@ public sealed class KaraokeText : Control
 
     public LyricWordClock Clock { get; set; } = null!;
 
+    public static readonly DependencyProperty HighlightProperty = DependencyProperty.Register(
+        nameof(Highlight), typeof(Brush), typeof(KaraokeText),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    public Brush? Highlight
+    {
+        get => (Brush?)GetValue(HighlightProperty);
+        set => SetValue(HighlightProperty, value);
+    }
+
     private FormattedText? _layout;
     private readonly List<Slice> _slices = [];
+
+    // Keep the final sung colour until the row has dimmed. Both LRC and
+    // time-aligned lines use the same handoff. Only outgoing rows animate.
+    private Color? _paintedHighlight;
+    private double _lastPosition;
+    private Brush? _exitTarget;
+    private SolidColorBrush? _exitInk, _exitUnsung;
+
+    private static SolidColorBrush FadeToNeutral(Color from, Color to)
+    {
+        var ink = new SolidColorBrush(from);
+        var fade = new ColorAnimation(to, TimeSpan.FromMilliseconds(145))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(LyricDepthPresenter.FadeMilliseconds),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        };
+        fade.Completed += (_, _) =>
+        {
+            ink.Color = to;
+            ink.BeginAnimation(SolidColorBrush.ColorProperty, null);
+        };
+        ink.BeginAnimation(SolidColorBrush.ColorProperty, fade);
+        return ink;
+    }
+
+    private void ResetExitInk()
+    {
+        _paintedHighlight = null;
+        _exitInk = _exitUnsung = null;
+        _exitTarget = null;
+    }
+
+    private void SetRestingInk(FormattedText layout)
+    {
+        if (_paintedHighlight is Color from && Foreground is SolidColorBrush neutral &&
+            from != neutral.Color && IsVisible && IsLoaded)
+        {
+            _exitTarget = Foreground;
+            _exitInk = FadeToNeutral(from, neutral.Color);
+        }
+        _paintedHighlight = null;
+        if (_exitInk?.HasAnimatedProperties != true || _exitTarget != Foreground)
+        {
+            ResetExitInk();
+            layout.SetForegroundBrush(Foreground);
+            return;
+        }
+
+        layout.SetForegroundBrush(_exitInk);
+        // Overlapping cues can switch lines before all the words were sung.
+        // Keep the unsung tail dim throughout the handoff.
+        if (DataContext is not LyricLine { Words.Count: > 0 } line ||
+            Foreground is not SolidColorBrush normal) return;
+        foreach (var word in line.Words)
+        {
+            if (word.StartMs < _lastPosition) continue;
+            var c = normal.Color;
+            _exitUnsung ??= FadeToNeutral(Color.FromArgb(119, c.R, c.G, c.B), normal.Color);
+            layout.SetForegroundBrush(_exitUnsung, word.Offset, word.Length);
+        }
+    }
 
     public KaraokeText()
     {
         Focusable = false;
-        DataContextChanged += (_, _) => { InvalidateMeasure(); InvalidateVisual(); };
+        DataContextChanged += (_, _) =>
+        {
+            ResetExitInk();
+            InvalidateMeasure();
+            InvalidateVisual();
+        };
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible && Singing && _slices.Count > 0) Clock.Attach(this);
             else Clock?.Detach(this);
         };
+    }
+
+    // FormattedText and the pre-shaped next line carry the original pixels-per-DIP.
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (Clock?.Next is { } next && next.Layout == _layout) Clock.Next = null;
+        _layout = null;
+        InvalidateMeasure();
+        InvalidateVisual();
     }
 
     private FormattedText Format(string text, double width) =>
@@ -63,11 +149,21 @@ public sealed class KaraokeText : Control
 
     protected override void OnRender(DrawingContext dc)
     {
+        if (Singing)
+        {
+            ResetExitInk();
+            _paintedHighlight = (Highlight as SolidColorBrush)?.Color;
+        }
         _slices.Clear();
         if (_layout == null || !Singing || DataContext is not LyricLine { Words.Count: > 0 } line)
         {
             Clock.Detach(this);
-            if (_layout != null) dc.DrawText(_layout, new Point());
+            if (_layout != null)
+            {
+                if (Singing) _layout.SetForegroundBrush(Highlight ?? Foreground);
+                else SetRestingInk(_layout);
+                dc.DrawText(_layout, new Point());
+            }
             return;
         }
 
@@ -77,6 +173,10 @@ public sealed class KaraokeText : Control
         foreach (var item in ready.StaticParts) dc.DrawDrawing(item);
         foreach (var (run, slice) in ready.Parts)
         {
+            var lit = (Highlight as SolidColorBrush)?.Color ?? (Foreground as SolidColorBrush)?.Color ?? Colors.White;
+            var dim = (Foreground as SolidColorBrush)?.Color ?? Colors.White;
+            slice.Ink.GradientStops[0].Color = lit;
+            slice.Ink.GradientStops[1].Color = Color.FromArgb(119, dim.R, dim.G, dim.B);
             _slices.Add(slice);
             dc.PushTransform(slice.Motion);
             dc.DrawGlyphRun(slice.Ink, run);
@@ -145,6 +245,7 @@ public sealed class KaraokeText : Control
 
     internal void ShowPosition(double milliseconds)
     {
+        _lastPosition = milliseconds;
         foreach (var slice in _slices) slice.Update(milliseconds);
     }
 

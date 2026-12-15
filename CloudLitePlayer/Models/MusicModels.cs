@@ -516,6 +516,8 @@ public class SearchSuggestResult
 
 public class AmbientPalette
 {
+    // Literal sampled colour, separate from the graded backdrop palette.
+    public Color? ArtworkColor { get; init; }
     public Color Primary { get; set; } = Color.FromRgb(48, 36, 78);
     public Color Secondary { get; set; } = Color.FromRgb(28, 52, 88);
     public Color Accent { get; set; } = Color.FromRgb(96, 42, 74);

@@ -103,7 +103,18 @@ func TestBundle(t *testing.T) {
 	if read(t, cfg) != "test" {
 		t.Fatal("in-app install changed settings")
 	}
-	run(0, "/UPGRADE")
+	// Manual installer: read sharing is allowed, renaming live Data is not.
+	reader, err := os.Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer reader.Close()
+		run(0, "/UPGRADE")
+	}()
+	if read(t, cfg) != "test" {
+		t.Fatal("manual repair lost open settings")
+	}
 	run(1603, "/CLEAN")
 	if read(t, cfg) != "test" {
 		t.Fatal("repair changed settings")

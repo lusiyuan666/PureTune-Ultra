@@ -104,6 +104,63 @@ internal static class UpdateChecks
         Require((await new UpdateFeed(api).CheckAsync("stable", default)).Version == "1.0.1");
         Require((await new UpdateFeed(api).CheckAsync("beta", default)).Version == "1.0.2");
 
+        // Checked-in, unmodified bytes of the public v1.2.17 feed and signature.
+        // No production keys or live network are needed to test both endpoints.
+        using var fixture = typeof(UpdateChecks).Assembly.GetManifestResourceStream("stable-1.2.17.json")!;
+        var real = JsonSerializer.Deserialize<SignedFeed>(fixture)!;
+        var rawBlocked = true;
+        var betaBlocked = false;
+        var corrupt = false;
+        var apiBlocked = false;
+        int alternate = 0;
+        using var backup = new HttpClient(new Stub(req =>
+        {
+            var uri = req.RequestUri!;
+            string file = uri.Segments.Last();
+            if (uri.AbsolutePath.Contains("/releases", StringComparison.Ordinal))
+            {
+                if (apiBlocked) throw new HttpRequestException("offline");
+                const string entry = """{"tag_name":"v1.2.17","draft":false,"prerelease":false}""";
+                return new(HttpStatusCode.OK) { Content = new StringContent(uri.Query == "" ? entry : $"[{entry}]") };
+            }
+            if (file.StartsWith("update-beta", StringComparison.Ordinal))
+            {
+                if (betaBlocked) throw new TaskCanceledException("beta timed out");
+                return new(HttpStatusCode.NotFound);
+            }
+            if (uri.Host == "raw.githubusercontent.com")
+            {
+                if (rawBlocked) throw new TaskCanceledException("raw timed out");
+            }
+            else
+            {
+                Require(uri.Host=="api.github.com" && uri.AbsolutePath.StartsWith($"/repos/{UpdateConfig.Repo}/contents/") &&
+                    uri.Query.StartsWith("?ref=") && req.Headers.Accept.Any(h=>h.MediaType=="application/vnd.github.raw+json"));
+                if (apiBlocked) throw new HttpRequestException("offline");
+                alternate++;
+            }
+            var data = file.EndsWith(".sig") ? real.Proof : corrupt ? bytes : real.Payload;
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(data) };
+        }));
+        var updater = new UpdateFeed(backup);
+        var fallback = await updater.CheckAsync("stable", default);
+        Require(fallback.Version == "1.2.17" && alternate == 2);
+        bool newer = UpdateFeed.Number(BuildInfo.Version) < UpdateFeed.Number("1.2.17");
+        Require((fallback.Offer != null) == newer);
+        corrupt = true;
+        await Reject<UpdateError>(()=>updater.CheckAsync("stable", default));
+        corrupt = false;
+        rawBlocked = false;
+        betaBlocked = true;
+        var partial = await updater.CheckAsync("beta", default);
+        Require(partial.Version == "1.2.17" && (partial.Offer != null) == newer);
+        apiBlocked = true;
+        Require((await updater.CheckAsync("stable", default)).Version == "1.2.17");
+        rawBlocked = true;
+        await Reject<OperationCanceledException>(()=>updater.CheckAsync("beta",default));
+        await Reject<OperationCanceledException>(()=>updater.CheckAsync("stable",new CancellationToken(true)));
+        Console.WriteLine("PASS signed second route, tampered fallback rejection, beta timeout, API unavailable, cancellation");
+
         var path = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N") + ".part");
         try
         {

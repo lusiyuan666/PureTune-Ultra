@@ -99,6 +99,7 @@ try {
     }
     [IO.File]::WriteAllText("$stage\version.nsh",($defs -join "`r`n"),$utf)
     $license=[IO.File]::ReadAllText("$root\LICENSE")+"`n`nQRC`n"+[IO.File]::ReadAllText("$root\LICENSE.qrc")
+    $license+="`n`nSource Han Sans CN`n"+[IO.File]::ReadAllText("$root\CloudLitePlayer\Assets\Fonts\LICENSE.txt")
     Push-Location "$installer\host"
     try {
         Invoke-CheckedCommand 'go' @('mod','download')

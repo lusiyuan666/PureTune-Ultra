@@ -232,7 +232,7 @@ public partial class MainWindow
             if (localOrder != null && !_settings.LocalOrderAcknowledged)
             {
                 if (!await ConfirmOrderAsync("此排序仅保存在本机",
-                    "此歌单暂不支持将顺序写回平台。确认后可在本机拖动排序，随时到设置中选择「同步平台顺序」恢复。仅提示一次。",
+                    "此歌单暂不支持将顺序写回平台。确认后可在本机拖动排序，随时到设置中选择「恢复官方歌单顺序」。仅提示一次。",
                     "继续排序")) return;
                 _settings.LocalOrderAcknowledged = true;
                 AppSettingsService.SaveAsync(_settings);

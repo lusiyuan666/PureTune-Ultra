@@ -165,6 +165,8 @@ public class AudioPlayerService : IDisposable
     }
     public event Action<string>? OutputFallback;
     public event Action? QueueChanged;
+    internal event Action<TrackItem, TimeSpan>? ListeningTick;
+    internal event Action? ListeningInterrupted;
     public event Action<TrackItem, int>? TrackFinished;
     public event Action<bool>? PlayStateChanged;
     public event Action<TimeSpan, TimeSpan>? PositionUpdated;
@@ -289,6 +291,8 @@ public class AudioPlayerService : IDisposable
                 return;
 
             var pos = ReadProgressPosition();
+            if (_pendingGeneration == 0 && _pendingSeekTarget == null && _engine.IsPlaying)
+                ListeningTick?.Invoke(CurrentTrack, pos);
             var dur = Duration;
 
             if (!_uiUpdatesSuspended)
@@ -485,6 +489,7 @@ public class AudioPlayerService : IDisposable
         DiscardResumePositionForOtherTrack(track);
         startPosition ??= GetResumePosition(track);
         if (startPosition is { } resumePosition) RememberResumePosition(track, resumePosition);
+        ListeningInterrupted?.Invoke();
         _pendingSeekTarget = startPosition;
         _seekHoldUntil = startPosition.HasValue ? DateTime.UtcNow.AddMilliseconds(12500) : DateTime.MinValue;
         _prefetchTriggeredForTrackId = 0;
@@ -520,6 +525,7 @@ public class AudioPlayerService : IDisposable
 
     private (long Generation, CancellationToken Token) BeginPlayRequest(TrackItem track, bool startPlaying, CancellationToken cancellationToken)
     {
+        ListeningInterrupted?.Invoke();
         // PrepareAsync 的修订重试使用同一外部 token；保留该逻辑请求中最新的暂停/恢复意图。
         var identity = (track.Source, track.Id);
         bool retry = cancellationToken.CanBeCanceled && cancellationToken == _logicalRequestToken && _logicalRequestTrack == identity;
@@ -867,6 +873,7 @@ public class AudioPlayerService : IDisposable
 
         if (_pendingGeneration != 0 || !_engine.HasLoadedTrack(CurrentTrack) || GetResumePosition(CurrentTrack).HasValue)
             RememberResumePosition(CurrentTrack, position);
+        ListeningInterrupted?.Invoke();
         _pendingSeekTarget = position;
         _seekHoldUntil = DateTime.UtcNow.AddMilliseconds(900);
         _engine.Seek(position);

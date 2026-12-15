@@ -87,6 +87,8 @@ public partial class MainWindow
         if (sender is not Button button || button.Tag is not string tag ||
             !Enum.TryParse<MusicSource>(tag, out var source)) return;
         _qualityPopupSource = source;
+        QualityPopup.HorizontalOffset = 0;
+        QualityPopup.VerticalOffset = 6;
         QualityPopup.PlacementTarget = button;
         QualityPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         UpdateQualityPopupForSource(source);

@@ -8,6 +8,7 @@ namespace CloudLitePlayer.Helpers;
 
 public sealed class LyricDepthPresenter : Decorator
 {
+    internal const int FadeMilliseconds = 200;
     internal const double BrowseOpacity = 0.76;
 
     public static readonly DependencyProperty TargetOpacityProperty = DependencyProperty.Register(
@@ -26,7 +27,7 @@ public sealed class LyricDepthPresenter : Decorator
         double current = Opacity;
         Opacity = target;
         var fade = IsLoaded && IsVisible && target is > 0.20 and < 1 && target != BrowseOpacity && Math.Abs(target - current) > 0.005
-            ? new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(200)) { FillBehavior = FillBehavior.Stop }
+            ? new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(FadeMilliseconds)) { FillBehavior = FillBehavior.Stop }
             : null;
         BeginAnimation(OpacityProperty, fade);
     }
@@ -58,6 +59,12 @@ public sealed class LyricDepthPresenter : Decorator
         UpdateDepth();
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        UpdateGlyphCache();
+    }
+
     private void UpdateGlyphCache()
     {
         // Cache only neighboring blurred lines. An active word changes on
@@ -65,7 +72,9 @@ public sealed class LyricDepthPresenter : Decorator
         // A blurred block can span the original, phonetics and translation.
         // Keep the active line native. Strong blur has no fine strokes to
         // preserve, so avoid rasterizing a full-size surface on each cue.
-        var cache = TargetOpacity <= 0.20 || Radius <= 0 ? null
+        // A weak blur must not resample already scaled outlines at 75% on a 96/120 dpi monitor.
+        bool native = Radius < 8 && VisualTreeHelper.GetDpi(this).DpiScaleY < 1.5;
+        var cache = TargetOpacity <= 0.20 || Radius <= 0 || native ? null
             : Radius >= 18 ? DeepRowCache
             : Radius >= 9 ? SoftRowCache
             : BlurredRowCache;

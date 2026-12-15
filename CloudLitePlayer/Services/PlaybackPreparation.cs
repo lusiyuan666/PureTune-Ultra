@@ -7,6 +7,7 @@ internal readonly record struct PlaybackCacheKey(
     MusicSource Source, long Id, AudioQuality Quality, int SourceRevision,
     long NeteaseSessionRevision = -1, int NeteaseFallbackRevision = -1, int QqFallbackRevision = -1)
 {
+    internal ListenTarget? Listener { get; init; }
     public MusicSource AudioSource => QqFallbackRevision >= 0 ? MusicSource.QQ :
         NeteaseFallbackRevision >= 0 ? MusicSource.Netease : Source;
     public bool IsTrack(TrackItem track) => Source == track.Source && Id == track.Id;

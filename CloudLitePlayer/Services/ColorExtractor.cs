@@ -6,15 +6,19 @@ namespace CloudLitePlayer.Services;
 
 /// <summary>
 /// Extracts a rich, dark-friendly Apple Music-like ambient color palette from album artwork.
-/// Operates on downsampled bitmaps so it takes less than 2ms and minimal memory.
+/// Keep ambient grading separate from the literal lyric ink sampled on the worker thread.
 /// </summary>
 public static class ColorExtractor
 {
-    public static AmbientPalette Extract(BitmapSource? source)
+    public static AmbientPalette Extract(BitmapSource? source) => Extract(source, out _);
+
+    internal static AmbientPalette Extract(BitmapSource? source, out Color? lyricInk)
     {
+        lyricInk = null;
         if (source == null)
             return new AmbientPalette();
 
+        Color? actual = SampleArtwork(source, out lyricInk);
         try
         {
             // Scale down to 24x24 for ultra-fast sampling
@@ -113,6 +117,7 @@ public static class ColorExtractor
 
             return new AmbientPalette
             {
+                ArtworkColor = actual,
                 Primary = primary,
                 Secondary = secondary,
                 Accent = accent,
@@ -121,8 +126,101 @@ public static class ColorExtractor
         }
         catch
         {
-            return new AmbientPalette();
+            return new AmbientPalette { ArtworkColor = actual };
         }
+    }
+
+    // Sample the original pixels before blurring, grading or compositing. A
+    // smooth local histogram keeps colours on opposite bin edges together.
+    internal static Color? SampleArtwork(BitmapSource source) => SampleArtwork(source, out _);
+
+    internal static Color? SampleAlbumInk(BitmapSource source)
+    {
+        SampleArtwork(source, out var ink);
+        return ink;
+    }
+
+    private static Color? SampleArtwork(BitmapSource source, out Color? lyricInk)
+    {
+        lyricInk = null;
+        try
+        {
+            int w = source.PixelWidth, h = source.PixelHeight;
+            if (w < 1 || h < 1) return null;
+            var image = source.Format == PixelFormats.Bgra32 ? source :
+                new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+            int nx = Math.Min(w, 112), ny = Math.Min(h, 112);
+            // Compact triplets avoid allocating a large array of WPF Color structs on every song.
+            var samples = new (byte R, byte G, byte B)[nx * ny];
+            var row = new byte[checked(w * 4)];
+            var bins = new int[4096];
+            int count = 0;
+            for (int y = 0; y < ny; ++y)
+            {
+                int sy = (int)((y + .5) * h / ny);
+                image.CopyPixels(new System.Windows.Int32Rect(0, sy, w, 1), row, row.Length, 0);
+                for (int x = 0; x < nx; ++x)
+                {
+                    int p = (int)((x + .5) * w / nx) * 4;
+                    if (row[p+3] < 128) continue;
+                    var c = (R: row[p+2], G: row[p+1], B: row[p]);
+                    samples[count++] = c;
+                    bins[(c.R >> 4) * 256 + (c.G >> 4) * 16 + (c.B >> 4)]++;
+                }
+            }
+            if (count == 0) return null;
+            int winner = 0, best = -1, colourWinner = -1, bestColour = 0;
+            for (int i = 0; i < bins.Length; ++i)
+            {
+                if (bins[i] == 0) continue;
+                int score = 0;
+                int r = i >> 8, g = (i >> 4) & 15, b = i & 15;
+                for (int x = -1; x <= 1; ++x)
+                for (int y = -1; y <= 1; ++y)
+                for (int z = -1; z <= 1; ++z)
+                {
+                    if ((uint)(r+x) >= 16 || (uint)(g+y) >= 16 || (uint)(b+z) >= 16) continue;
+                    score += bins[i+x*256+y*16+z] * (4 - Math.Abs(x) - Math.Abs(y) - Math.Abs(z));
+                }
+                if (score > best) { best = score; winner = i; }
+                // Ignore neutral mattes and tiny coloured lettering when a
+                // substantial chromatic region exists in the original album.
+                int max = Math.Max(r, Math.Max(g,b));
+                int chroma = max - Math.Min(r, Math.Min(g,b));
+                if (max >= 4 && chroma >= 3 && score > bestColour && score * 100 >= count * 4)
+                {
+                    bestColour = score;
+                    colourWinner = i;
+                }
+            }
+
+            Color Representative(int bin)
+            {
+                // Select a real pixel close to the cluster centre, not a synthetic
+                // mix of the two sides of a split-colour cover.
+                int cr = (bin >> 8) * 16 + 8, cg = (bin & 240) + 8, cb = (bin & 15) * 16 + 8;
+                int sr = 0, sg = 0, sb = 0, n = 0;
+                foreach (var c in samples.AsSpan(0, count))
+                {
+                    if (Math.Abs(c.R-cr) > 23 || Math.Abs(c.G-cg) > 23 || Math.Abs(c.B-cb) > 23) continue;
+                    sr += c.R; sg += c.G; sb += c.B; n++;
+                }
+                cr = sr/n; cg = sg/n; cb = sb/n;
+                int nearest = int.MaxValue;
+                var chosen = samples[0];
+                foreach (var c in samples.AsSpan(0, count))
+                {
+                    int dr = c.R-cr, dg = c.G-cg, db = c.B-cb;
+                    int d = dr*dr+dg*dg+db*db;
+                    if (d < nearest) { nearest = d; chosen = c; }
+                }
+                return Color.FromRgb(chosen.R, chosen.G, chosen.B);
+            }
+            var dominant = Representative(winner);
+            lyricInk = colourWinner < 0 || colourWinner == winner ? dominant : Representative(colourWinner);
+            return dominant;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
     }
 
     private static int HueDistance(int a, int b)

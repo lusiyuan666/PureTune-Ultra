@@ -1,0 +1,339 @@
+using CloudLitePlayer.Models;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using Shape = System.Windows.Shapes.Shape;
+
+namespace CloudLitePlayer;
+
+public partial class MainWindow
+{
+    private TrackItem? _miniAddTrack;
+    private Rect _miniAddBounds;
+
+    private void MiniAdd_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_miniAddTrack != null) { CloseMiniAdd(); return; }
+        if (_player.CurrentTrack is not { } song || BatchActive || _isLyricsViewOpen) return;
+        ClosePlayerFlyouts();
+        _miniAddTrack = song;
+        UpdateBigLikeVisual(song);
+        bool glass = NormalizedGlassIntensity != "Off";
+        MiniAddReflection.Visual = glass ? MainViewportLayer : null;
+        MiniAddBlur.Radius = glass ? GlassBlurRadius(14) : 0;
+        MiniAddTint.Background = AudioSurface(false, glass);
+        MiniAddCard.Visibility = Visibility.Visible;
+        _miniAddBounds = Rect.Empty;
+        PositionMiniAdd(null, EventArgs.Empty);
+        MiniAddCard.LayoutUpdated += PositionMiniAdd;
+        MiniAddCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(155))
+            { EasingFunction = SharedEaseOutCubic, FillBehavior = FillBehavior.Stop });
+        if (!MiniAddBtn.IsMouseOver) (MiniLikeBtn.IsEnabled ? MiniLikeBtn : MiniCollectBtn).Focus();
+    }
+
+    private void PositionMiniAdd(object? sender, EventArgs e)
+    {
+        if (!MiniAddBtn.IsVisible || BatchActive || !ReferenceEquals(_miniAddTrack, _player.CurrentTrack))
+        {
+            CloseMiniAdd();
+            return;
+        }
+        var p = MiniAddBtn.TranslatePoint(new Point(MiniAddBtn.ActualWidth / 2, 0), PlayerFlyouts);
+        double w = MiniAddCard.Width, h = MiniAddCard.Height;
+        var bounds = new Rect(Math.Round(Math.Clamp(p.X - w / 2, 6, Math.Max(6, PlayerFlyouts.ActualWidth - w - 6))),
+            Math.Round(Math.Max(6, p.Y - h - 12)), w, h);
+        if (_miniAddBounds == bounds) return;
+        _miniAddBounds = bounds;
+        Canvas.SetLeft(MiniAddCard, bounds.X);
+        Canvas.SetTop(MiniAddCard, bounds.Y);
+        if (MiniAddReflection.Visual is UIElement bg)
+        {
+            var origin = PlayerFlyouts.TranslatePoint(new Point(bounds.X - 12, bounds.Y - 12), bg);
+            MiniAddReflection.Viewbox = new Rect(origin, new Size(w + 24,h + 24));
+        }
+    }
+
+    private void CloseMiniAdd()
+    {
+        if (_miniAddTrack == null) return;
+        _miniAddTrack = null;
+        MiniAddCard.LayoutUpdated -= PositionMiniAdd;
+        if (MiniAddCard.IsKeyboardFocusWithin && MiniAddBtn.IsVisible) MiniAddBtn.Focus();
+        MiniAddCard.Visibility = Visibility.Collapsed;
+        MiniAddReflection.Visual = null;
+    }
+
+    private void MiniAddAction_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var song = _miniAddTrack;
+        CloseMiniAdd();
+        if (song == null || !ReferenceEquals(song, _player.CurrentTrack)) return;
+        if (sender == MiniLikeBtn) BigLikeBtn_Click(sender,e);
+        else OpenSongActions(MiniAddBtn, song, System.Windows.Controls.Primitives.PlacementMode.Top, collectOnly: true);
+    }
+
+    private Point? _lyricsPress;
+    private FrameworkElement? _volumeAnchor;
+    private DispatcherTimer? _audioHintTimer;
+    private bool _dismissedByPress;
+    private Rect _volumeBounds;
+
+    // Use a press/release pair. A captured seek, button drag or release over the
+    // pill after pressing elsewhere must never be treated as a lyrics shortcut.
+    private bool IsLyricsEntry(Point p)
+    {
+        if (BatchActive || !NormalPlayerControls.IsVisible || _isLyricsViewOpen ||
+            !new Rect(-14, 0, NormalPlayerControls.ActualWidth + 28, NormalPlayerControls.ActualHeight).Contains(p)) return false;
+        var rail = MiniProgressTrack.TranslatePoint(new Point(), NormalPlayerControls);
+        var left = MiniTransport.TranslatePoint(new Point(MiniTransport.ActualWidth, 0), NormalPlayerControls).X;
+        var right = MiniActions.TranslatePoint(new Point(), NormalPlayerControls).X;
+        if (p.X < left + 4) return false;
+        var actions = MiniActions.TranslatePoint(new Point(), NormalPlayerControls);
+        if (new Rect(right - 2, actions.Y - 3, MiniActions.ActualWidth + 4, MiniActions.ActualHeight + 6).Contains(p)) return false;
+        return !new Rect(rail.X - 3, rail.Y - 1, MiniProgressTrack.ActualWidth + 6, MiniProgressTrack.ActualHeight + 4).Contains(p);
+    }
+
+    private void PlayerPress(object sender, MouseButtonEventArgs e)
+    {
+        var point = e.GetPosition(NormalPlayerControls);
+        _lyricsPress = !_dismissedByPress && IsLyricsEntry(point) ? point : null;
+    }
+
+    private void PlayerRelease(object sender, MouseButtonEventArgs e)
+    {
+        var start = _lyricsPress;
+        _lyricsPress = null;
+        var end = e.GetPosition(NormalPlayerControls);
+        if (start is not Point p || _isDraggingSlider || !IsLyricsEntry(end) ||
+            Math.Abs(end.X - p.X) >= SystemParameters.MinimumHorizontalDragDistance ||
+            Math.Abs(end.Y - p.Y) >= SystemParameters.MinimumVerticalDragDistance) return;
+        e.Handled = true;
+        OpenLyricsView_Click(this, e);
+    }
+
+    private static void SetExclusiveGlyph(Shape glyph, bool lyric, bool enabled, bool active)
+    {
+        glyph.SetResourceReference(Shape.StrokeProperty, enabled
+            ? lyric ? "LyricAccent" : "ThemeAccentBrush"
+            : lyric ? "LyricInk" : "ThemeIconFill");
+        glyph.Opacity = enabled && !active ? .68 : 1;
+    }
+
+    private void VolumeMute(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        MuteBtn_Click(sender, e);
+    }
+
+    private void ToggleVolume(object sender, RoutedEventArgs e)
+    {
+        if (_isLyricsViewOpen || sender != MuteBtn) return;
+        var anchor = MuteBtn;
+        if (_volumeAnchor == anchor) { CloseVolumeCard(); return; }
+        ClosePlayerFlyouts();
+        _volumeAnchor = anchor;
+        UpdateVolumeCaption();
+        bool glass = NormalizedGlassIntensity != "Off";
+        VolumeReflection.Visual = glass ? MainViewportLayer : null;
+        VolumeBlur.Radius = glass ? GlassBlurRadius(14) : 0;
+        VolumeTint.Background = AudioSurface(false, glass);
+        VolumePercent.SetResourceReference(Control.ForegroundProperty, "ThemeTextPrimary");
+        VolumeCard.Visibility = Visibility.Visible;
+        _volumeBounds = Rect.Empty;
+        PositionVolume(null, EventArgs.Empty);
+        VolumeCard.LayoutUpdated += PositionVolume;
+        VolumeCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(175))
+            { EasingFunction = SharedEaseOutCubic, FillBehavior = FillBehavior.Stop });
+        if (Keyboard.IsKeyDown(Key.Space) || !anchor.IsMouseOver) VolumeSlider.Focus();
+    }
+
+    private SolidColorBrush AudioSurface(bool lyric, bool glass)
+    {
+        bool light = lyric ? LyricsAreLight : IsCurrentThemeLight;
+        byte a = glass ? (byte)Math.Clamp(218 - Look.Transparency, 130, 210) : (byte)255;
+        return FreezeBrush(light ? Color.FromArgb(a, 249, 249, 252) : Color.FromArgb(a, 32, 33, 40));
+    }
+
+    private void PositionVolume(object? sender, EventArgs e)
+    {
+        if (_volumeAnchor == null) return;
+        if (!_volumeAnchor.IsVisible || BatchActive) { CloseVolumeCard(); return; }
+        var pos = _volumeAnchor.TranslatePoint(new Point(_volumeAnchor.ActualWidth * .5, 0), PlayerFlyouts);
+        var r = new Rect(Math.Round(Math.Clamp(pos.X - VolumeCard.Width / 2, 6,
+                Math.Max(6, PlayerFlyouts.ActualWidth - VolumeCard.Width - 6))),
+            Math.Round(Math.Max(6, pos.Y - VolumeCard.Height - 3)), VolumeCard.Width, VolumeCard.Height);
+        if (r == _volumeBounds) return;
+        _volumeBounds = r;
+        Canvas.SetLeft(VolumeCard, r.Left);
+        Canvas.SetTop(VolumeCard, r.Top);
+        if (VolumeReflection.Visual is UIElement bg)
+        {
+            var o = PlayerFlyouts.TranslatePoint(new Point(r.Left - 12, r.Top - 12), bg);
+            VolumeReflection.Viewbox = new Rect(o.X, o.Y, r.Width + 24, r.Height + 17);
+        }
+    }
+
+    private void CloseVolumeCard()
+    {
+        if (_volumeAnchor == null) return;
+        var anchor = _volumeAnchor;
+        _volumeAnchor = null;
+        VolumeCard.LayoutUpdated -= PositionVolume;
+        if (VolumeCard.IsKeyboardFocusWithin && anchor.IsVisible) anchor.Focus();
+        if (VolumeCard.IsMouseCaptureWithin) Mouse.Capture(null);
+        VolumeCard.Visibility = Visibility.Collapsed;
+        VolumeReflection.Visual = null;
+    }
+
+    private void DismissVolumeOutside(MouseButtonEventArgs e)
+    {
+        _dismissedByPress = false;
+        _lyricsPress = null;
+        if (_miniAddTrack != null && !MiniAddCard.IsMouseOver && !MiniAddBtn.IsMouseOver)
+        {
+            _dismissedByPress = true;
+            CloseMiniAdd();
+        }
+        if (_volumeAnchor == null || VolumeCard.IsMouseOver || _volumeAnchor.IsMouseOver) return;
+        _dismissedByPress = true;
+        CloseVolumeCard();
+    }
+
+    private bool HandleVolumeKey(KeyEventArgs e)
+    {
+        if (_miniAddTrack != null)
+        {
+            if (e.Key == Key.Escape) { CloseMiniAdd(); e.Handled = true; return true; }
+            if (e.Key is Key.Down or Key.Up)
+            {
+                (MiniCollectBtn.IsKeyboardFocused && MiniLikeBtn.IsEnabled ? MiniLikeBtn : MiniCollectBtn).Focus();
+                e.Handled = true;
+                return true;
+            }
+            if (MiniAddCard.IsKeyboardFocusWithin) return true;
+        }
+        if (_volumeAnchor == null) return false;
+        if (e.Key == Key.Escape) { CloseVolumeCard(); e.Handled = true; return true; }
+        if (e.Key == Key.Tab) { CloseVolumeCard(); return false; }
+        if (e.Key is Key.Up or Key.Down)
+        {
+            AdjustVolumeByDelta(e.Key == Key.Up ? 2 : -2);
+            e.Handled = true;
+            return true;
+        }
+        return VolumeCard.IsKeyboardFocusWithin;
+    }
+
+    private void UpdateVolumeCaption()
+    {
+        if (VolumePercent == null) return;
+        VolumePercent.Content = $"{(_player.IsMuted ? 0 : Math.Round(Math.Clamp(_player.Volume, 0, 1) * 100))}%";
+    }
+
+    private DispatcherTimer? _lyricsVolumeBadgeTimer;
+    private bool _lyricsVolumeBadgeShown;
+
+    private void LyricsVolume_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateLyricsVolumeBadge();
+
+    private void UpdateLyricsVolumeBadge()
+    {
+        if (BigVolumeBadge == null || BigVolumeSlider?.Parent is not Grid host) return;
+        double ratio = BigVolumeSlider.Value;
+        BigVolumeBadge.Text = Math.Round(ratio * 100).ToString("0");
+        BigVolumeBadgeTranslate.X = ratio * host.ActualWidth - BigVolumeBadge.Width / 2;
+    }
+
+    private void SetLyricsVolumeBadge(bool show, int ms)
+    {
+        if (_lyricsVolumeBadgeShown == show) return;
+        _lyricsVolumeBadgeShown = show;
+        BigVolumeBadge.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(show ? .92 : 0, TimeSpan.FromMilliseconds(ms)) { EasingFunction = SharedEaseOutCubic });
+    }
+
+    private void VolumeArea_MouseEnter(object sender, MouseEventArgs e)
+    {
+        _lyricsVolumeBadgeTimer?.Stop();
+        UpdateLyricsVolumeBadge();
+        SetLyricsVolumeBadge(true, 110);
+    }
+
+    private void VolumeArea_MouseLeave(object sender, MouseEventArgs e)
+    {
+        _lyricsVolumeBadgeTimer?.Stop();
+        SetLyricsVolumeBadge(false, 180);
+    }
+
+    private void ShowTransientVolumeBadge()
+    {
+        UpdateVolumeCaption();
+        if (_initializingSettings || !IsLoaded || _volumeAnchor != null || _isInLowPowerBackground || _isSettingsOpen) return;
+        if (!_isLyricsViewOpen)
+        {
+            ShowAudioHint(MuteBtn, _player.IsMuted ? "已静音" : $"音量 {VolumePercent.Content}", 850);
+            return;
+        }
+        UpdateLyricsVolumeBadge();
+        SetLyricsVolumeBadge(true, 90);
+        _lyricsVolumeBadgeTimer?.Stop();
+        if (BigVolumeArea.IsMouseOver) return;
+        if (_lyricsVolumeBadgeTimer == null)
+        {
+            _lyricsVolumeBadgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+            _lyricsVolumeBadgeTimer.Tick += (_, _) =>
+            {
+                _lyricsVolumeBadgeTimer.Stop();
+                if (!BigVolumeArea.IsMouseOver) SetLyricsVolumeBadge(false, 220);
+            };
+        }
+        _lyricsVolumeBadgeTimer.Start();
+    }
+
+    private void ShowAudioHint(FrameworkElement anchor, string text, int duration = 1750)
+    {
+        if (!anchor.IsVisible || !IsVisible) return;
+        bool lyric = anchor == LyricsExclusiveButton;
+        AudioHintText.Text = text;
+        AudioHintText.SetResourceReference(TextBlock.ForegroundProperty, lyric ? "LyricInk" : "ThemeTextPrimary");
+        AudioHint.Background = AudioSurface(lyric, false);
+        AudioHint.Visibility = Visibility.Visible;
+        AudioHint.Measure(new Size(270, double.PositiveInfinity));
+        var pos = anchor.TranslatePoint(new Point(anchor.ActualWidth * .5, 0), PlayerFlyouts);
+        var size = AudioHint.DesiredSize;
+        Canvas.SetLeft(AudioHint, Math.Clamp(pos.X - size.Width * .5, 8, Math.Max(8, PlayerFlyouts.ActualWidth - size.Width - 8)));
+        Canvas.SetTop(AudioHint, pos.Y > size.Height + 12 ? pos.Y - size.Height - 7 : pos.Y + anchor.ActualHeight + 7);
+        AudioHintTravel.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(210)) { EasingFunction = SharedEaseOutCubic });
+        AudioHint.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(135)));
+        if (_audioHintTimer == null)
+        {
+            _audioHintTimer = new DispatcherTimer();
+            _audioHintTimer.Tick += (_, _) =>
+            {
+                _audioHintTimer.Stop();
+                var hide = new DoubleAnimation(0, TimeSpan.FromMilliseconds(180));
+                hide.Completed += (_, _) => { if (!_audioHintTimer.IsEnabled) AudioHint.Visibility = Visibility.Collapsed; };
+                AudioHint.BeginAnimation(OpacityProperty, hide);
+            };
+        }
+        _audioHintTimer.Stop();
+        _audioHintTimer.Interval = TimeSpan.FromMilliseconds(duration);
+        _audioHintTimer.Start();
+    }
+
+    private void ClosePlayerFlyouts()
+    {
+        _lyricsPress = null;
+        CloseMiniAdd();
+        QualityPopup.IsOpen = false;
+        CloseVolumeCard();
+        _lyricsVolumeBadgeTimer?.Stop();
+        if (BigVolumeBadge != null) SetLyricsVolumeBadge(false, 180);
+        _audioHintTimer?.Stop();
+        if (AudioHint != null) AudioHint.Visibility = Visibility.Collapsed;
+    }
+}

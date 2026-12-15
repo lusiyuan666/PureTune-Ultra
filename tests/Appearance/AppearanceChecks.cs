@@ -1,0 +1,832 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using CloudLitePlayer.Services;
+using CloudLitePlayer.Models;
+
+namespace CloudLitePlayer;
+
+internal static class AppearanceChecks
+{
+    private sealed class TestApp : App { protected override void OnStartup(StartupEventArgs e) { } }
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try
+        {
+            var dir = AppPaths.DataDirectory;
+            if (!args.Contains("--data-dir") || Directory.Exists(dir)) throw new InvalidOperationException("Use a new --data-dir");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir,"settings.json"),"""{"ThemePreset":"Carbon","GlassIntensity":"High","GlassQualityUserCustomized":true,"LyricsBackgroundStyle":"DominantBlur","AutoCheckUpdates":false}""");
+            var app = new TestApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.InitializeComponent();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+            var w = new MainWindow();
+            w.TestAppearance(dir);
+            Console.WriteLine("PASS all appearance tests");
+            return 0;
+        }
+        catch(Exception e) { Console.WriteLine(e.ToString()); return 1; }
+    }
+}
+
+public partial class MainWindow
+{
+    // Skip production tray, hotkey and SMTC registration in the isolated test host.
+    protected override void OnSourceInitialized(EventArgs e) { }
+    private static void AssertLook(bool ok, string name)
+    {
+        if (!ok) throw new InvalidOperationException(name);
+    }
+
+    private void CheckPanelScroll(ScrollViewer viewer,Action<int> pump)
+    {
+        AssertLook(viewer.Content is Helpers.PanningScrollPresenter && viewer.ScrollableHeight>30, viewer.Name+" pan");
+        var timings = new List<double>();
+        var clock=Stopwatch.StartNew();
+        double last=0;
+        TimeSpan? previous=null;
+        double y=0;
+        void Measure(object? sender, EventArgs args)
+        {
+            var frame=((RenderingEventArgs)args).RenderingTime;
+            if(previous==frame) return;
+            previous=frame;
+            var offset=((Helpers.PanningScrollPresenter)viewer.Content).VerticalOffset;
+            if(Math.Abs(y-offset)<.00001) return;
+            y=offset;
+            var now=clock.Elapsed.TotalMilliseconds;
+            if(last>0) timings.Add(now-last);
+            last=now;
+        }
+        CompositionTarget.Rendering+=Measure;
+        try
+        {
+            foreach(int delta in new[]{-60,-60,-60,60})
+            {
+                var e=new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,delta) { RoutedEvent=Mouse.PreviewMouseWheelEvent };
+                ((UIElement)viewer.Content).RaiseEvent(e);
+                AssertLook(e.Handled,viewer.Name+" wheel not routed");
+                pump(85);
+            }
+            pump(310);
+        }
+        finally { CompositionTarget.Rendering-=Measure; }
+        AssertLook(viewer.VerticalOffset>0 && !_globalSmoothScrolls.ContainsKey(viewer), "wheel "+viewer.Name);
+        timings.Sort();
+        if(timings.Count>0) Console.WriteLine($"scroll {viewer.Name} frames={timings.Count} p95={timings[(int)(.95*timings.Count)]:F1} max={timings[^1]:F1}");
+        viewer.ScrollToTop();
+        pump(50);
+    }
+
+    private void CheckTransportAndScroll(Action<string> shot, Action<int> pump, Action<Button> click, string dir)
+    {
+        var rows=Enumerable.Range(1,140).Select(i=>new TrackItem { Id=i, Source=MusicSource.QQ,
+            Name=$"测试歌曲 {i}", DurationMs=182000+i*1000, Artists="PureTune", ExternalId="test"+i }).ToList();
+        var song=rows[0];
+        _player.SetQueueAndSelect(rows,song);
+        MiniTitleText.Text=song.Name;
+        MiniArtistPlaceholder.Visibility=Visibility.Collapsed;
+        TotalTimeText.Text=song.DurationText;
+        MiniArtistsControl.ItemsSource=song.ArtistList;
+        UpdateBigLikeVisual(song);
+        UpdateQualityBadgeTexts();
+        pump(70);
+        AssertLook(!IsLyricsEntry(MiniAddBtn.TranslatePoint(new Point(12,12),NormalPlayerControls)),"+ opens lyrics");
+        click(MiniAddBtn);
+        pump(250);
+        AssertLook(MiniAddCard.IsVisible && MiniLikeBtn.IsEnabled && MiniCollectBtn.IsVisible,"add options");
+        shot("add");
+        ClosePlayerFlyouts();
+        click(MiniQualityBadge);
+        pump(160);
+        AssertLook(QualityPopup.IsOpen && _qualityPopupSource==MusicSource.QQ,"quality popup source");
+        var bmp=new RenderTargetBitmap((int)Math.Ceiling(QualityCard.ActualWidth),(int)Math.Ceiling(QualityCard.ActualHeight),96,96,PixelFormats.Pbgra32);
+        bmp.Render(QualityCard);
+        var enc=new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using(var output=File.Create(Path.Combine(dir,"quality.png"))) enc.Save(output);
+        QualityPopup.IsOpen=false;
+        AssertLook(Equals(MiniQualityMark.Content, BigQualityMark.Content),"quality mismatch");
+        click(MiniAddBtn);
+        pump(40);
+        click(MiniLikeBtn);
+        pump(60);
+        AssertLook(!MiniAddCard.IsVisible && !song.IsLiked,"signed out like should not mutate");
+        AssertLook(QqListeningBox.IsChecked == true && NeteaseListeningBox.IsChecked == true, "report settings defaults");
+        QqListeningBox.IsChecked = false;
+        ListeningSetting_Click(QqListeningBox, new RoutedEventArgs());
+        AssertLook(!ReportsEnabled(MusicSource.QQ) && ReportsEnabled(MusicSource.Netease), "QQ reports disabled independently");
+        QqListeningBox.IsChecked = true;
+        NeteaseListeningBox.IsChecked = false;
+        ListeningSetting_Click(NeteaseListeningBox, new RoutedEventArgs());
+        AssertLook(ReportsEnabled(MusicSource.QQ) && !ReportsEnabled(MusicSource.Netease) && !ReportsEnabled(MusicSource.Local),
+            "NetEase reports disabled independently");
+        NeteaseListeningBox.IsChecked = true;
+        ListeningSetting_Click(NeteaseListeningBox, new RoutedEventArgs());
+        var appFolder = AppPaths.DataDirectory;
+        AssertLook(!_deviceHistory.Result.Any(),"queue selection should not record playback");
+        using(var ne = JsonDocument.Parse("""{"code":200,"data":{"list":[{"data":{"id":42,"name":"A"}},{"data":null},{"data":{"id":3,"name":"B"}},{"data":{"id":42,"name":"A"}}]}}"""))
+            AssertLook(NeteaseApiClient.ParseRecentSongs(ne.RootElement,default).Select(x=>x.Id).SequenceEqual(new long[]{42,3}),"NetEase history order");
+        using(var qq = JsonDocument.Parse("""{"code":0,"req_1":{"code":0,"data":{"data":{"songList":[{"listenCnt":1,"track":{"mid":"A","name":"A"}},{"track":null},{"listenCnt":70,"track":{"mid":"B","name":"B"}}]}}}}"""))
+            AssertLook(_qq.ParseRecentRows(qq.RootElement,default).Select(x=>x.Track.ExternalId).SequenceEqual(new[]{"A","B"}),"QQ history order");
+        var local = new TrackItem{Id=1,Source=MusicSource.Local,LocalFilePath=Path.Combine(appFolder,"demo.flac"), Name="本地音乐"};
+        foreach(var item in rows) RecordRecentTrackAsync(item).GetAwaiter().GetResult();
+        var net=new TrackItem{Id=1,Source=MusicSource.Netease,Name="最近歌曲"};
+        RecordRecentTrackAsync(net).GetAwaiter().GetResult();
+        RecordRecentTrackAsync(local).GetAwaiter().GetResult();
+        RecordRecentTrackAsync(song).GetAwaiter().GetResult();
+        RecordRecentTrackAsync(song).GetAwaiter().GetResult();
+        AssertLook(_historyWrite.Wait(6000),"recent save");
+        var disk=ReadDeviceHistory();
+        AssertLook(disk.Count==100 && disk[0].Source==MusicSource.QQ && disk[1].IsLocal &&
+            disk[2].Source==MusicSource.Netease && disk[3].Name==rows[^1].Name,"history dedup, cap or mixed source");
+        click(NavStatsBtn);
+        pump(350);
+        AssertLook(RecentTabs.IsVisible && !ViewCategoryBadge.IsVisible && _allTracksInView.Count==100,"recent navigation");
+        shot("recent");
+        OpenHistoryAsync(MusicSource.QQ).GetAwaiter().GetResult();
+        pump(40);
+        AssertLook(HistoryProviders.IsVisible && _currentTracks.Count==0 && ViewSubtitleText.Text.Contains("登录"),"cloud must not show local history");
+        OpenHistoryAsync(null).GetAwaiter().GetResult();
+        var saveQ=_settings.QQQuality;
+        _settings.QQQuality=AudioQuality.Lossless;
+        _actualTrackQuality=AudioQuality.ExHigh;
+        _actualQualitySource=_playingSource=MusicSource.QQ;
+        _actualQualityTrackId=song.Id;
+        UpdateQualityBadgeTexts();
+        AssertLook(MiniQualityDifference.IsVisible && Equals(BigQualityMark.Content,"SQ") &&
+            BigQualityBadge.ToolTip.ToString()!.Contains("实际播放"), "quality fallback");
+        _actualTrackQuality=null;
+        foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master})
+        {
+            _settings.QQQuality=q;
+            UpdateQualityBadgeTexts();
+            AssertLook(Equals(MiniQualityMark.Content,QualitySymbol(q,MusicSource.QQ)) &&
+                Equals(MiniQualityMark.Content,BigQualityMark.Content),"selected quality "+q);
+        }
+        _settings.QQQuality=saveQ;
+        click(MiniAddBtn);
+        pump(60);
+        click(MiniCollectBtn);
+        pump(80);
+        AssertLook(AddToPlaylistPopup.IsOpen && !MiniAddCard.IsVisible && ReferenceEquals(song,_editSong),"playlist submenu");
+        AddToPlaylistPopup.IsOpen=false;
+        _player.SetQueueAndSelect([local],local);
+        UpdateQualityBadgeTexts();
+        click(MiniAddBtn);
+        pump(50);
+        AssertLook(!MiniLikeBtn.IsEnabled && MiniCollectBtn.IsEnabled && Equals(MiniQualityMark.Content,"原音"),"local player controls");
+        ClosePlayerFlyouts();
+        Console.WriteLine("PASS recent local and cloud fixtures, quality marks, plus menu");
+        _activeViewKey="daily_recommend";
+        UpdateNavIndicators();
+        _player.ClearQueue();
+        ShowTrackView("滚动检查","");
+        ReplaceCurrentTracks(rows);
+        pump(160);
+        void CheckScroll(ListBox list)
+        {
+            var panel=FindDescendant<Helpers.TrackScrollPanel>(list)!;
+            var sv=panel.ScrollOwner!;
+            double max=0;
+            foreach(double step in new[]{110.4,220.8,110.4,-110.4,33.12,-55.2})
+            {
+                AddWheelScroll(sv,step,false);
+                var motion=_globalSmoothScrolls[sv];
+                var now=Stopwatch.GetTimestamp()/(double)Stopwatch.Frequency;
+                for(int i=1;i<100 && !motion.Finished;i++)
+                {
+                    double expected=motion.OffsetAt(now+i*.00625);
+                    double original=panel.DisplayedOffset;
+                    var item=(ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(6);
+                    double y=item.TranslatePoint(new Point(),list).Y;
+                    AdvanceWheelScroll(now+i*.00625);
+                    UpdateLayout();
+                    double drift=item.TranslatePoint(new Point(),list).Y-y+expected-original;
+                    max=Math.Max(max,Math.Abs(drift));
+                }
+                var row=(ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(6);
+                var final=row.TranslatePoint(new Point(),list).Y;
+                pump(95);
+                max=Math.Max(max,Math.Abs(final-row.TranslatePoint(new Point(),list).Y));
+            }
+            Console.WriteLine($"scroll {list.Name} drift={max:F5} dpi={VisualTreeHelper.GetDpi(panel).DpiScaleY}");
+            AssertLook(max<.01,"list moved at rest");
+        }
+        CheckScroll(TracksListBox);
+        _player.SetQueueAndSelect(rows,song);
+        click(QueueBtn);
+        pump(730);
+        CheckScroll(QueueListBox);
+        click(QueueBtn);
+        pump(575);
+        _player.ClearQueue();
+        ReplaceCurrentTracks([]);
+        var prior=GetPreferredQuality(_activeSource);
+        _qualityPopupSource=_activeSource;
+        click(QualOptLossless);
+        AssertLook(Equals(MiniQualityMark.Content,"SQ") && Equals(BigQualityMark.Content,"SQ"),"quality click");
+        if(_activeSource==MusicSource.QQ) _settings.QQQuality=prior;
+        else _settings.Quality=prior;
+        _player.Quality=GetPreferredQuality(_activeSource);
+        UpdateQualityBadgeTexts();
+        click(SettingsBtn);
+        pump(330);
+        CheckPanelScroll(SettingsScroll,pump);
+        var oldFade=_settings.PauseFadeMs;
+        foreach (var opt in new[]{FadeOpt400,FadeOpt0,FadeOpt650,FadeOpt1000})
+        {
+            click(opt);
+            pump(60);
+            AssertLook(_player.PauseFadeMs==int.Parse((string)opt.Tag),"fade selection");
+        }
+        _settings.PauseFadeMs=_player.PauseFadeMs=oldFade;
+        shot("preferences");
+        CloseSettingsPanel();
+        pump(300);
+    }
+
+    private void CheckSkins(Action<string> shot, Action<int> pump, Action<Button> click)
+    {
+        Color Ink() => ((SolidColorBrush)FindResource("LyricHighlight")).Color;
+        static BitmapSource Sample(Func<int,int,Color> pixel)
+        {
+            var bytes=new byte[120*120*4];
+            for (int y=0;y<120;y++)
+            for (int x=0;x<120;x++)
+            {
+                var c=pixel(x,y);
+                int p=(y*120+x)*4;
+                bytes[p]=c.B;bytes[p+1]=c.G;bytes[p+2]=c.R;bytes[p+3]=c.A;
+            }
+            var src=BitmapSource.Create(120,120,96,96,PixelFormats.Bgra32,null,bytes,480);
+            src.Freeze();
+            return src;
+        }
+        foreach(var c in new[]{Colors.Red,Colors.Blue,Colors.Black,Colors.White,Colors.Gray,
+            Color.FromRgb(2,11,14),Color.FromRgb(255,252,208),Color.FromRgb(42,173,194)})
+            AssertLook(ColorExtractor.Extract(Sample((_,_)=>c)).ArtworkColor==c, "literal artwork "+c);
+        var primary=Color.FromRgb(32,118,175);
+        var mixed=Sample((x,y)=>x<76?primary:x<109?Colors.Tomato:Colors.Lime);
+        var neutralEdge=Sample((x,y)=>x<85?Colors.Black:primary);
+        var blackAndBlue=ColorExtractor.Extract(neutralEdge,out var target);
+        AssertLook(blackAndBlue.ArtworkColor==Colors.Black && target==primary,"album not background");
+        AssertLook(ColorExtractor.SampleAlbumInk(Sample((x,y)=>x<100?Colors.White:Colors.DarkOrange))==Colors.DarkOrange,"white matte");
+        AssertLook(ColorExtractor.SampleAlbumInk(Sample((_,_)=>Colors.DarkGray))==Colors.DarkGray,"monochrome cover");
+        var palette=ColorExtractor.Extract(mixed);
+        AssertLook(palette.ArtworkColor==primary,"largest area beats third hue");
+        AssertLook(ColorExtractor.Extract(Sample((x,y)=>x<105?Colors.Transparent:primary)).ArtworkColor==primary,"transparent border");
+        AssertLook(ColorExtractor.Extract(Sample((_,_)=>Colors.Transparent)).ArtworkColor==null,"empty image");
+        Console.WriteLine("PASS artwork source pixels x8, dominant area, transparent edges, empty image");
+        var before=Look;
+        click(SkinBtn);pump(350);
+        AssertLook(SkinBody.IsVisible && !SettingsScroll.IsVisible && SkinHomeOptions.IsVisible,"skin entry");
+        var size=SettingsCard.RenderSize;
+        var expander=FindDescendant<Expander>(SkinHomeOptions)!;
+        AssertLook(expander.IsExpanded,"home initially expanded");
+        expander.IsExpanded=false;
+        pump(80);
+        AssertLook(SettingsCard.RenderSize==size,"panel shrank after collapse");
+        expander.IsExpanded=true;
+        pump(80);
+        CheckPanelScroll(SkinScroll,pump);
+        foreach(Button tab in SkinTabs.Children)
+        {
+            click(tab);pump(65);
+            AssertLook(SettingsCard.RenderSize==size,"skin tab height "+tab.Tag);
+        }
+        click(SkinHomeTab);pump(90);
+        shot("settings");
+        click(SkinLyricsTab);pump(80);
+        click(ClassicLyricsButton);pump(80);
+        AssertLook(Ink()==Colors.White && !LyricsAreLight && IsCoverBlurBackdrop,"classic");
+        AssertLook(SettingsGlassClip.Rect.Size==SettingsGlassClipHost.RenderSize,"resize after tab switch");
+        shot("skin-lyrics");
+        click(LyricsLightChoice);click(LyricsFlowChoice);click(BlackLyricInk);pump(80);
+        AssertLook(Look.LyricsBackdrop=="DominantBlur" && LyricsAreLight && Ink()==Colors.Black &&
+            Look.Background==before.Background && Look.Mode==before.Mode,"black on independent light flow");
+        click(WhiteLyricInk);
+        AssertLook(Ink()==Colors.White && TryFindResource("LyricContrastPlate")==null,"white on light");
+        click(LyricsDarkChoice);click(BlackLyricInk);
+        AssertLook(Ink()==Colors.Black && TryFindResource("LyricContrastPlate")==null,"black on dark");
+        click(CustomLyricInk);pump(60);
+        click((Button)LyricSwatches.Children[0]);
+        AssertLook(Ink()==FromHex("#FF769E"),"swatch");
+        LyricHex.Text="#garbag";click(ApplySkinButton);
+        AssertLook(_skinDraft!=null && Ink()==FromHex("#FF769E") && _settings.Appearance==before,"invalid ink blocked");
+        LyricHex.Text="#123ABC";click(SkinHomeTab);click(SkinLyricsTab);
+        AssertLook(Ink()==FromHex("#123ABC"),"typed colour retained across tabs");
+        LyricHex.Text="#10365A";click(ApplyLyricHex);pump(60);
+        AssertLook(Ink()==FromHex("#10365A") && Look.Accent==before.Accent,"hex without tint");
+        shot("skin-custom");
+        click(CoverLyricInk);
+        var old = UseCoverPaletteAsync(Sample((_,_)=>Colors.Purple), ++_artworkGeneration, false, default);
+        var current = UseCoverPaletteAsync(mixed, ++_artworkGeneration, false, default);
+        for(int i=0;i<160 && !(old.IsCompleted && current.IsCompleted);i++) pump(25);
+        AssertLook(old.IsCompletedSuccessfully && current.IsCompletedSuccessfully &&
+            Ink()==primary && LyricColorStatus.Text.Contains("#2076AF") &&
+            ReferenceEquals(_lastCoverSourceForGlass,mixed),"stale artwork rejected");
+        click(LyricsLightChoice);
+        pump(140);
+        AssertLook(Ink()==primary && SettingsGlassClip.Rect.Size==SettingsGlassClipHost.RenderSize,"light cover ink");
+        shot("skin-cover");
+        var hd=Sample((x,y)=>x<95?Colors.Black:Colors.DeepPink);
+        BigCoverImage.Source=hd;
+        var hdTask=SampleDisplayedAlbumAsync(hd,_artworkGeneration,default);
+        for(int i=0;i<120 && !hdTask.IsCompleted;i++) pump(20);
+        AssertLook(hdTask.IsCompletedSuccessfully && Ink()==Colors.DeepPink,"actual high-resolution album");
+        var late=SampleDisplayedAlbumAsync(mixed,_artworkGeneration-1,default);
+        for(int i=0;i<120 && !late.IsCompleted;i++) pump(20);
+        AssertLook(late.IsCompletedSuccessfully && Ink()==Colors.DeepPink,"late album ignored");
+        BigCoverImage.Source=null;
+        click(LyricsArtworkChoice);pump(70);
+        var originalTexture=SelectedBackdrop;
+        AssertLook(originalTexture!=null && Look.LyricsBackdrop=="Artwork" &&
+            LyricsArtworkChoice.FontWeight==FontWeights.Bold,"artwork blur option");
+        click(LyricsBlurChoice);pump(70);
+        AssertLook(IsCoverBlurBackdrop && SelectedBackdrop!=null && SelectedBackdrop!=originalTexture &&
+            Ink()==Colors.DeepPink,"soft focus distinct and preserves album ink");
+        click(LyricsFlowChoice);
+        click(LyricsDarkChoice);
+        var next = UseCoverPaletteAsync(Sample((x,y)=>Colors.Orange), ++_artworkGeneration, false, default);
+        for(int i=0;i<160 && !next.IsCompleted;i++) pump(25);
+        AssertLook(next.IsCompletedSuccessfully,"new track completed");
+        AssertLook(Ink()==Colors.Orange,"track switch");
+        var missing = UseCoverPaletteAsync(mixed, ++_artworkGeneration, true, default);
+        for(int i=0;i<160 && !missing.IsCompleted;i++) pump(25);
+        AssertLook(missing.IsCompletedSuccessfully && Ink()==Colors.White,"ignore local placeholder");
+        ClearArtworkPalette();
+        AssertLook(Ink()==Colors.White,"no stale colour");
+        click(LyricsLightChoice);
+        AssertLook(Ink()==Colors.Black,"light fallback");
+        click(LyricsDarkChoice);
+        Console.WriteLine("PASS cover colour, rapid track changes, placeholder, fallback, glass clipping");
+        click(CustomLyricInk);
+        AssertLook(Ink()==FromHex("#10365A"),"remember custom");
+        click(SkinGlassTab);pump(80);shot("skin-glass");
+        click(SkinHomeTab);
+        click(ChoiceBackground.Children.OfType<Button>().Single(b=>Equals(b.Tag,"Background:Artwork")));
+        click(ChoiceMode.Children.OfType<Button>().Single(b=>Equals(b.Tag,"Mode:Dark")));pump(90);
+        AssertLook(Look.Background=="Artwork" && Look.LyricsBackdrop=="DominantBlur","two backdrops");
+        click(CompareSkinButton);
+        AssertLook(_compareOriginal && _settings.Appearance==before,"draft leaked");
+        click(CancelSkinButton);pump(260);
+        AssertLook(Look==before && _skinDraft==null && !SkinBody.IsVisible,"cancel");
+        click(SkinBtn);pump(290);click(SkinLyricsTab);click(CoverLyricInk);click(LyricsLightChoice);click(ApplySkinButton);pump(240);
+        AssertLook(Look.LyricsHighlight=="Cover" && LyricsAreLight && _settings.Appearance==Look,"commit");
+        var migrated=(before with { Mode="Light",LyricsMode="Follow",LyricsBackdrop="Follow",LyricsHighlight="Auto" }).Independent(false);
+        AssertLook(migrated.LyricsMode=="Light" && migrated.LyricsHighlight=="Black" &&
+            migrated.LyricsBackdrop!="Follow","migration");
+        var copy=AppearanceFile.Decode(AppearanceFile.Encode(new SavedAppearance("颜色",Look)));
+        AssertLook(copy.Profile==Look,"skin persistence");
+        ChangeLook(before);
+        Console.WriteLine("PASS skin tabs, ink, backdrop separation, cover switch, cancel, apply, migration");
+    }
+
+    private void CheckAlbumLayers(Action<string> shot, Action<int> pump, Func<FrameworkElement,Color> sample)
+    {
+        static BitmapSource Album(bool ramp)
+        {
+            const int n = 400;
+            var data = new byte[n*n*4];
+            for (int y=0;y<n;y++)
+            for (int x=0;x<n;x++)
+            {
+                int i = (y*n+x)*4;
+                if (ramp)
+                {
+                    byte g = (byte)(15+x*49/(n-1));
+                    data[i] = data[i+1] = data[i+2] = g;
+                }
+                else
+                {
+                    var c = Color.FromRgb((byte)(17+y*.54), (byte)(53+y*.27), (byte)(105+y*.1));
+                    if (y>152) c = Color.FromRgb(244,148,103);
+                    if ((x-248)*(x-248)+(y-195)*(y-195)<52*52) c = Color.FromRgb(255,240,178);
+                    if (y>184+x*.32+44*Math.Sin(x*.02)) c = Color.FromRgb(34,95,130);
+                    if (y>203+(400-x)*.27+28*Math.Cos(x*.015)) c = Color.FromRgb(24,48,84);
+                    if (y>293) c = Color.FromRgb(50,125,157);
+                    if (y>293 && y%9<4 && Math.Abs(248-x)<(y-255)*.5+17*Math.Cos(y)) c = Color.FromRgb(255,186,118);
+                    if (y>323+x*.21 || y>367+(400-x)*.2) c = Color.FromRgb(12,31,62);
+                    data[i]=c.B; data[i+1]=c.G; data[i+2]=c.R;
+                }
+                data[i+3]=255;
+            }
+            var b = BitmapSource.Create(n,n,96,96,PixelFormats.Bgra32,null,data,n*4);
+            b.Freeze();
+            return b;
+        }
+        void SetAlbum(BitmapSource source)
+        {
+            BigCoverImage.Source = source;
+            var work = UseCoverPaletteAsync(source, ++_artworkGeneration,false,default);
+            for(int i=0;i<120 && !work.IsCompleted;i++) pump(20);
+            AssertLook(work.IsCompletedSuccessfully,"album background loading");
+            pump(460);
+        }
+        var saved = Look;
+        var artist = BigCoverImage.Source;
+        var match = LyricsMatchBtn.Visibility;
+        var enabled = _settings.DesktopLyricsOnMinimize;
+        LyricsMatchBtn.Visibility=Visibility.Visible;
+        _settings.DesktopLyricsOnMinimize=false;
+        UpdateDesktopLyricsToggleVisual();
+        _activeLyricIndex=1;
+        _wordClock.Sync(3350,false);
+        RefreshLyricDepth();
+        SetAlbum(Album(false));
+        foreach(var bg in new[]{"CinematicCover","Artwork"})
+        {
+            ChangeLook(saved with { LyricsBackdrop=bg, LyricsMode="Dark", LyricsHighlight="White" });
+            pump(220);
+            AssertLook(LyricsMeshLayer.IsVisible && ReferenceEquals(LyricsMeshImage1.Source,SelectedBackdrop),"correct image "+bg);
+            shot("album-"+bg);
+        }
+        ChangeLook(saved with { LyricsBackdrop="Artwork", LyricsMode="Light", LyricsHighlight="Cover" });
+        pump(240);
+        var active=(FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(1);
+        var glyph=FindDescendant<CloudLitePlayer.Helpers.KaraokeText>(active)!;
+        var painted=sample(glyph);
+        AssertLook(_lyricAlbumColor is Color ink && Math.Abs(painted.R-ink.R)<4 &&
+            Math.Abs(painted.G-ink.G)<4 && Math.Abs(painted.B-ink.B)<4,"album RGB on actual sung glyph");
+        Console.WriteLine($"PASS album pixel {_lyricAlbumColor} to rendered glyph {painted}");
+        shot("album-ink");
+        foreach(bool on in new[]{true,false})
+        {
+            _settings.DesktopLyricsOnMinimize=on;
+            UpdateDesktopLyricsToggleVisual();
+            pump(50);
+            AssertLook(DesktopLyricsLockBtn.IsVisible==on,"mouse pass switch");
+            foreach(var b in new[]{LyricsMatchBtn, DesktopLyricsToggleBtn, DesktopLyricsLockBtn})
+                AssertLook(b.Template==LyricTimingButton.Template && b.Height==LyricTimingButton.Height &&
+                    b.Padding==LyricTimingButton.Padding && b.BorderThickness==LyricTimingButton.BorderThickness &&
+                    b.Background==LyricTimingButton.Background && b.Foreground==LyricTimingButton.Foreground,
+                    "unified toolbar "+b.Name);
+        }
+        Console.WriteLine("PASS lyric toolbar on and off, two album textures");
+        double savedW=Width, savedH=Height;
+        Width=2020; Height=1180;
+        ImmersiveBackdropHost.Width=1920;
+        ImmersiveBackdropHost.Height=1080;
+        pump(100);
+        SetAlbum(Album(true));
+        foreach(var bg in new[]{"CinematicCover","Artwork"})
+        foreach(var tone in new[]{"Dark","Light"})
+        {
+            ChangeLook(saved with { LyricsBackdrop=bg, LyricsMode=tone });
+            pump(210);
+            int width=(int)ImmersiveBackdropHost.ActualWidth, height=(int)ImmersiveBackdropHost.ActualHeight;
+            var frame = new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+            frame.Render(ImmersiveBackdropHost);
+            var px = new byte[width*height*4];
+            frame.CopyPixels(px,width*4,0);
+            // Long flat runs and abrupt column-to-column steps are both visible as bands.
+            int equal=0, samples=0, bigSteps=0;
+            double peak=0,prev=0,min=255,max=0;
+            for (int x=50;x<width-50;x++)
+            {
+                double sum=0;
+                for(int y=height/2-80;y<height/2+80;y++)
+                {
+                    int i=(y*width+x)*4;
+                    if (px[i+3]<250) throw new InvalidDataException($"clipped backdrop at {x},{y}");
+                    if(px[i+1]==px[i-3]) equal++;
+                    sum+=px[i+1];
+                    samples++;
+                }
+                var mean=sum/160;
+                if(x>50)
+                {
+                    var step=Math.Abs(mean-prev);
+                    peak=Math.Max(peak,step);
+                    if(step>.60) bigSteps++;
+                }
+                min=Math.Min(min,mean);
+                max=Math.Max(max,mean);
+                prev=mean;
+            }
+            AssertLook(width==1920 && height==1080 && max-min>3 && bigSteps<3, "smooth non-flat ramp "+bg+tone+" "+bigSteps+" "+(max-min));
+            Console.WriteLine($"ramp {bg} {tone} {width}x{height} range={max-min:F2} equal={equal*100d/samples:F1}% steps={bigSteps} peak={peak:F3}");
+        }
+        Width=savedW;Height=savedH;
+        ImmersiveBackdropHost.ClearValue(WidthProperty);
+        ImmersiveBackdropHost.ClearValue(HeightProperty);
+        _settings.DesktopLyricsOnMinimize=enabled;
+        UpdateDesktopLyricsToggleVisual();
+        LyricsMatchBtn.Visibility=match;
+        BigCoverImage.Source=artist;
+        ClearArtworkPalette();
+        ChangeLook(saved);
+        pump(180);
+    }
+
+
+    internal void TestAppearance(string dir)
+    {
+        Loaded -= MainWindow_Loaded;
+        _fullscreenWatchTimer.Stop();
+        ShowActivated = false;
+        ShowInTaskbar = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = -15000; Top = -15000;
+        Width = 1160; Height = 740;
+        Show();
+        void Pump(int ms = 40)
+        {
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
+            timer.Tick += (_,_) => {timer.Stop();frame.Continue=false;};
+            timer.Start();
+            Dispatcher.PushFrame(frame);
+            UpdateLayout();
+        }
+        void Shot(string file)
+        {
+            var bmp = new RenderTargetBitmap((int)RootGrid.ActualWidth,(int)RootGrid.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(RootGrid);
+            using var stream=File.Create(Path.Combine(dir,file+".png"));
+            var enc=new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            enc.Save(stream);
+        }
+        Pump(160);
+        var start = Look;
+        AssertLook(start.Mode=="Dark" && start.Graphite && start.Glass=="High" && start.LyricsBackdrop=="DominantBlur", "legacy migration");
+        foreach (var preset in new[]{"Porcelain","RosePaper","PureBlack","Dynamic","Carbon","DynamicLight"})
+        {
+            ApplyThemePreset(preset);
+            AssertLook(Look.Glass==start.Glass && Look.LyricsBackdrop==start.LyricsBackdrop, "preset changed independent fields");
+        }
+        var w = new SavedAppearance("本地外观",Look with { Motion=true, Accent="#1188AA", LyricsHighlight="#CC3300", Background="Image" });
+        byte[] json=AppearanceFile.Encode(w);
+        AssertLook(AppearanceFile.Decode(json)==w,"round trip");
+        string payload=Encoding.UTF8.GetString(json);
+        foreach(string bad in new[]{payload.Replace("\"Format\": 1","\"Format\": 3"),payload.Replace("\"Format\": 1","\"Format\": 1, \"Format\": 1"),
+            payload.Replace("\"Profile\": {","\"Profile\": { \"WallpaperPath\": \"D:\\\\private.jpg\","),
+            payload.Replace("#1188AA","xx"),payload.Replace("\"Speed\": 100","\"Speed\": 333"),
+            new string('1',16385),"null","[]","{}"})
+        {
+            bool rejected=false;
+            try { AppearanceFile.Decode(Encoding.UTF8.GetBytes(bad)); }
+            catch (Exception e) when(e is JsonException or InvalidDataException){ rejected=true; }
+            AssertLook(rejected,"accepted invalid input "+bad[..Math.Min(35,bad.Length)]);
+        }
+        var saved=Look;
+        AddLook(w,true);AddLook(w,true);
+        AssertLook(_settings.AppearanceLibrary.Count==2 && _settings.AppearanceLibrary[1].Name!=w.Name && Look==saved,"import affected active data");
+        Console.WriteLine("PASS migration, previews, JSON, invalid input, duplicate import safety");
+        void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));
+        UndoAppearance(this,new RoutedEventArgs());
+        AssertLook(Look==start,"undo");
+        var normal = new AppearanceProfile { Glass="High", Motion=true, Background="Flow", Accent="#FA2D48", LyricsMode="Light" };
+        ChangeLook(normal);
+        Pump(330);
+        foreach(var width in new[]{920,1060,1160,1640})
+        {
+            Width=width;
+            UpdateTopBarCompactLayout();
+            UpdateFullscreenProportions();
+            Pump(70);
+            Point At(FrameworkElement b) => b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),NormalPlayerControls);
+            foreach(var c in new FrameworkElement[]{MiniCoverImage,MiniTitleText,CurrentTimeText,TotalTimeText,LyricsEntry})
+                AssertLook(IsLyricsEntry(At(c)),c.Name+" must open lyrics");
+            foreach(var c in new FrameworkElement[]{PlayPauseBtn,MiniProgressTrack,MuteBtn,MiniExclusiveButton,MiniQualityBadge,MiniAddBtn,QueueBtn})
+                AssertLook(!IsLyricsEntry(At(c)),c.Name+" forbidden");
+            AssertLook(MiniProgressTrack.ActualWidth>=160 && MiniTransport.ActualWidth+MiniActions.ActualWidth+LyricsEntry.ActualWidth<=NormalPlayerControls.ActualWidth+1,"control overlap");
+            Click(MuteBtn);
+            Pump(55);
+            AssertLook(VolumeCard.IsVisible && VolumeSlider.ActualHeight>100 && _volumeBounds.Top>0 && _volumeBounds.Right<ActualWidth,"popup bounds");
+            VolumeSlider.Value=.36;
+            AssertLook(Math.Abs(_player.Volume-.36)<.001 && Math.Abs(BigVolumeSlider.Value-.36)<.001 && VolumePercent.Content.ToString()!.Contains("36"),"volume sync");
+            Console.WriteLine($"PASS {width} rail {MiniProgressTrack.ActualWidth} volume {VolumeSlider.ActualHeight}");
+            if(width==1160) Shot("player");
+            Click(MuteBtn);
+            AssertLook(!VolumeCard.IsVisible && VolumeReflection.Visual==null,"popup leaked");
+        }
+        Width=1160;
+        Pump();
+        CheckTransportAndScroll(Shot,ms=>Pump(ms),Click,dir);
+        void TestExclusive(Button button, bool want)
+        {
+            AssertLook(!_player.IsPlaying, "test must run without playback");
+            Click(button);
+            for(int spin=0; spin<60 && !button.IsEnabled; spin++) Pump(30);
+            AssertLook(button.IsEnabled && _player.ExclusiveRequested==want && !_player.ExclusiveActive &&
+                       AudioHint.IsVisible && AudioHintText.Text.Contains(want?"待机":"关闭"),"idle exclusive status "+AudioHintText.Text);
+            ClosePlayerFlyouts();
+        }
+        TestExclusive(MiniExclusiveButton, true);
+        TestExclusive(MiniExclusiveButton, false);
+        Console.WriteLine("PASS idle exclusive toggle on home");
+        // Exercise the skin entry and buttons through the same WPF routes as clicks.
+        CheckSkins(Shot, ms=>Pump(ms), Click);
+        foreach(var m in new[]{"Light","Dark","System"})
+        foreach(var bg in new[]{"Solid","Diffuse","Flow","Image","Artwork"})
+        foreach(var g in new[]{"Off","Standard","High"})
+        {
+            ChangeLook(normal with { Mode=m,Glass=g,Background=bg, Accent="Cover", Blur=80, Rim=130, Tint="Cover" });
+            AssertLook((ShellAmbientSurfaceHost.Visibility==Visibility.Visible)==(bg!="Solid"),"glass coupled to background");
+        }
+        _settings.WallpaperPath=Path.Combine(dir,"settings.png");
+        ChangeLook(normal with { Background="Image" });
+        for (int i=0;i<35 && LocalWallpaper.Source==null;i++) Pump(80);
+        Console.WriteLine($"wallpaper {WallpaperLabel.Text} {Look.Background} gen={_wallpaperGeneration}");
+        AssertLook(LocalWallpaper.Source!=null, "wallpaper loading");
+        ChangeLook(normal);Pump(80);
+        AssertLook(LocalWallpaper.Source==null,"wallpaper release");
+        Console.WriteLine("PASS 45 theme combinations and wallpaper");
+        // Exercise the real lyrics template with synthetic, time-aligned words.
+        _lyrics = Enumerable.Range(0,8).Select(i => new LyricLine
+        {
+            Time=TimeSpan.FromSeconds(i*2), Text="风吹过了海岸",
+            Translation="示例译文", Romanization="Sample",
+            Words=i==3 ? Array.Empty<LyricWord>() : Enumerable.Range(0,6).Select(k=>new LyricWord(k,1,i*2000+300*k,300)).ToArray()
+        }).ToList();
+        BindLyricsToVisualTree();
+        ImmersiveLyricsLayer.Visibility=Visibility.Visible;
+        ImmersiveLyricsLayer.Opacity=1;
+        LyricsLayerTranslate.Y=0;
+        _isLyricsViewOpen=true;
+        MainShellGrid.Visibility=Visibility.Hidden;
+        BigTitleText.Text="晴空";
+        BigProgressFill.SetRatio(.42);
+        _lyrics[1].IsActive=true;
+        _lyrics[1].LineOpacity=1;
+        _lyrics[1].ShowRomanization=true;
+
+        Pump(350);
+        CheckAlbumLayers(Shot, ms=>Pump(ms), glyph=>SampleGlyph(glyph));
+        // Inspect actual rendered glyph pixels. Test both QRC and plain LRC at the cue boundary.
+        static Color SampleGlyph(FrameworkElement text, bool lastGlyph = false)
+        {
+            int width=(int)Math.Ceiling(text.ActualWidth), height=(int)Math.Ceiling(text.ActualHeight);
+            var bitmap=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+            bitmap.Render(text);
+            var bytes=new byte[width*height*4];
+            bitmap.CopyPixels(bytes,4*width,0);
+            int p=0, minX=0;
+            if(lastGlyph)
+            {
+                int right=0;
+                for(int i=0;i<bytes.Length;i+=4)
+                    if(bytes[i+3]>10) right=Math.Max(right,(i/4)%width);
+                minX=Math.Max(0,right-8);
+            }
+            for (int i=0;i<bytes.Length;i+=4)
+                if ((i/4)%width>=minX && bytes[i+3]>bytes[p+3]) p=i;
+            int a=bytes[p+3];
+            AssertLook(a>10,"no lyric glyph pixels");
+            byte Channel(int offset) => (byte)Math.Min(255,(bytes[p+offset]*255+a/2)/a);
+            return Color.FromArgb((byte)a,Channel(2),Channel(1),Channel(0));
+        }
+        static int Delta(Color a, Color b) => Math.Max(Math.Abs(a.R-b.R),Math.Max(Math.Abs(a.G-b.G),Math.Abs(a.B-b.B)));
+        void CheckRelease(int i, string color, string mode)
+        {
+            ChangeLook(normal with { LyricsMode=mode, LyricsHighlight=color, LyricsBackdrop="CinematicCover" });
+            _activeLyricIndex=i;
+            _wordClock.Sync(i*2000+1940,false);
+            RefreshLyricDepth();
+            Pump(110);
+            var row=(FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(i);
+            var text=FindDescendant<CloudLitePlayer.Helpers.KaraokeText>(row)!;
+            var ink=((SolidColorBrush)FindResource("LyricInk")).Color;
+            var accent=((SolidColorBrush)FindResource("LyricHighlight")).Color;
+            var before=SampleGlyph(text);
+            _wordClock.Sync((i+1)*2000,false);
+            _activeLyricIndex=i+1;
+            RefreshLyricDepth(i);
+            Pump(16);
+            var boundary=SampleGlyph(text);
+            Pump(63);
+            var fading=SampleGlyph(text);
+            Pump(380);
+            var after=SampleGlyph(text);
+            Console.WriteLine($"Cue {i} {mode} expected {accent}, sung {before}, first {boundary}, fading {fading}, settled {after}");
+            AssertLook(Delta(before,accent)<8 && Delta(after,ink)<8, "active and neutral colours");
+            AssertLook(Delta(boundary,accent)<12 && Delta(fading,accent)<25, "lyric colour flash at deactivation");
+        }
+        CheckRelease(1,"#28D5FE","Dark");
+        CheckRelease(3,"#FF86AE","Dark");
+        CheckRelease(1,"#1755BA","Light");
+        CheckRelease(3,"Auto","Dark");
+        // Simulate a cue change half-way through a word-timed line.
+        ChangeLook(normal with { LyricsMode="Dark", LyricsHighlight="#28D5FE" });
+        _activeLyricIndex=1;
+        _wordClock.Sync(2580,false);
+        RefreshLyricDepth();
+        Pump(90);
+        var partialRow=(FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(1);
+        var partialText=FindDescendant<CloudLitePlayer.Helpers.KaraokeText>(partialRow)!;
+        var prefix=SampleGlyph(partialText);
+        var unsung=SampleGlyph(partialText,true);
+        _activeLyricIndex=2;
+        RefreshLyricDepth(1);
+        Pump(18);
+        AssertLook(Delta(prefix,SampleGlyph(partialText))<10,"overlapping cue");
+        var tail=SampleGlyph(partialText,true);
+        AssertLook(tail.A<155 && Math.Abs(unsung.A-tail.A)<15 && Delta(tail,unsung)<10,"unsung tail flashed");
+        _activeLyricIndex=1;
+        _wordClock.Sync(3900,false);
+        RefreshLyricDepth(2);
+        Pump(50);
+        ChangeLook(Look with { LyricsHighlight="#FF86AE" });
+        Pump(400);
+        AssertLook(Delta(SampleGlyph(partialText),Color.FromRgb(255,134,174))<8,"old animation recoloured replay");
+        Console.WriteLine("PASS overlapping lyrics, rapid reactivation and palette change");
+        ChangeLook(normal with { Mode="Light", LyricsMode="Light", LyricsBackdrop="Solid", LyricsHighlight="#0057AD" });
+        AssertLook(((SolidColorBrush)FindResource("LyricHighlight")).Color==FromHex("#0057AD"),"literal hex");
+        var homeLook=Look;
+        Click(ClassicLyricsButton);
+        var classic=homeLook with { LyricsMode="Dark", LyricsBackdrop="CinematicCover", LyricsHighlight="White" };
+        AssertLook(Look==classic && ((SolidColorBrush)FindResource("LyricHighlight")).Color==Colors.White,"restore only classic lyric appearance");
+        foreach(var skin in new[]{"PureBlack","Porcelain","DynamicLight"})
+        {
+            ApplyThemePreset(skin);
+            AssertLook(!LyricsAreLight && IsCoverBlurBackdrop &&
+                ((SolidColorBrush)FindResource("LyricHighlight")).Color==Colors.White,"independent classic lyrics");
+        }
+        Console.WriteLine("PASS classic white and dark blurred cover independent of three home themes");
+        _activeLyricIndex=1;
+        _wordClock.Sync(3150,false);
+        RefreshLyricDepth();
+        Pump(50);
+        foreach(var tone in new[]{"Light","Dark","Follow"})
+        foreach(var bg in new[]{"Solid","CinematicCover","DominantBlur","Artwork","Follow"})
+        {
+            ChangeLook(normal with { LyricsMode=tone, LyricsBackdrop=bg, LyricsHighlight="Accent" });
+            var c=((SolidColorBrush)FindResource("LyricInk")).Color;
+            AssertLook(LyricsAreLight== (c.R<100),"lyrics contrast");
+        }
+        foreach(var width in new[]{920,1160,1920})
+        {
+            Width=width;Height=width==920?600:width==1160?740:1080;
+            UpdateFullscreenProportions();
+            Pump(100);
+            var pt=LyricsExclusiveButton.TranslatePoint(new Point(),BigLikeBtn);
+            AssertLook(pt.X<0 && Math.Abs(pt.Y)<4,"exclusive positioning");
+            var end=BigVolumeArea.TranslatePoint(new Point(0,BigVolumeArea.ActualHeight),this);
+            AssertLook(BigVolumeSlider.IsVisible && BigVolumeSlider.Orientation == Orientation.Horizontal &&
+                BigVolumeSlider.ActualWidth>150 && end.Y<=ActualHeight && !VolumeCard.IsVisible,"inline lyrics volume "+end);
+            BigVolumeSlider.Value=.61;
+            AssertLook(Math.Abs(VolumeSlider.Value-.61)<.001 && Math.Abs(_player.Volume-.61)<.001,"lyrics to main");
+            var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount,120)
+                { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+            BigVolumeSlider.RaiseEvent(wheel);
+            AssertLook(wheel.Handled && BigVolumeBadge.Text=="63" && Math.Abs(VolumeSlider.Value-.63)<.001 &&
+                Math.Abs(BigVolumeSlider.Value-.63)<.001 && !VolumeCard.IsVisible,"lyrics wheel");
+            MuteBtn_Click(VolumePercent,new RoutedEventArgs());
+            AssertLook(VolumeSlider.Value==0 && BigVolumeSlider.Value==0 && _player.IsMuted,"mute");
+            MuteBtn_Click(VolumePercent,new RoutedEventArgs());
+            AssertLook(Math.Abs(BigVolumeSlider.Value-.63)<.001 && !_player.IsMuted,"restore audio");
+            Pump(190);
+            if (width==1160) Shot("lyrics");
+            ShowAudioHint(LyricsExclusiveButton,"独占待机 · 播放时启用",280);
+            AssertLook(AudioHint.IsVisible && !AudioHint.IsHitTestVisible,"audio hint");
+            ClosePlayerFlyouts();
+        }
+        TestExclusive(LyricsExclusiveButton,true);
+        TestExclusive(LyricsExclusiveButton,false);
+        Console.WriteLine("PASS idle exclusive toggle in lyrics");
+        Width=1160;Height=740;
+        ChangeLook(normal with { LyricsMode="Dark", LyricsHighlight="#70E2F9", LyricsBackdrop="Solid" });
+        Pump(280);
+        Shot("dark-lyrics");
+
+        CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(800);
+        AssertLook(MainShellGrid.IsVisible && !_isLyricsViewOpen && !VolumeCard.IsVisible,"closing lyrics");
+        var latencies=new List<double>();
+        for(int i=0;i<24;i++)
+        {
+            var tick=Stopwatch.GetTimestamp();
+            Click(MuteBtn);
+            UpdateLayout();
+            latencies.Add(Stopwatch.GetElapsedTime(tick).TotalMilliseconds);
+            Pump(24);
+            Click(MuteBtn);
+            AssertLook(!VolumeCard.IsVisible && VolumeReflection.Visual==null,"close during animation");
+        }
+        latencies.Sort();
+        Console.WriteLine($"WPF volume open + layout n=24 median={latencies[12]:0.00}ms p95={latencies[22]:0.00}ms max={latencies[^1]:0.00}ms");
+        for(int i=0;i<4;i++)
+        {
+            OpenLyricsView_Click(this,new RoutedEventArgs());
+            Pump(i==3?760:95);
+            CloseLyricsView_Click(this,new RoutedEventArgs());
+            Pump(i==3?760:120);
+        }
+        AssertLook(MainShellGrid.IsVisible && !_isLyricsViewOpen && !ImmersiveLyricsLayer.IsVisible && !VolumeCard.IsVisible,"transition");
+        Console.WriteLine("PASS rapid switching and animated close");
+        AppSettingsService.Save(_settings);
+        AssertLook(AppSettingsService.Load().Appearance==Look,"persistence");
+        Console.WriteLine("PASS lyrics modes, inline volume, exclusive placement, persistence");
+    }
+}

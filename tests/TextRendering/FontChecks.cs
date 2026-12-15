@@ -35,6 +35,7 @@ internal static class FontChecks {
             VisualTreeHelper.SetRootDpi(root,dpi);
             if(Math.Abs(VisualTreeHelper.GetDpi(nav).DpiScaleY-scale)>.001)throw new Exception("nav-DPI");
             w.ApplyTextDpi(dpi);
+            LargeTypeChecks.Render(w,scale,dir);
             var props=(TextOptions.GetTextFormattingMode(nav),TextOptions.GetTextRenderingMode(nav),TextOptions.GetTextHintingMode(nav));
             bool low=scale<1.5;
             if(props!=(low?F.Display:F.Ideal,low?R.Grayscale:R.ClearType,H.Auto))throw new Exception("bad nav profile");
@@ -102,6 +103,11 @@ internal static class FontChecks {
                 .SequenceEqual(pixels.AsSpan(((y+h)*px+(int)(40*scale))*4,(px-(int)(40*scale))*4)))throw new Exception("changed dense display");
             Console.WriteLine($"{scale*100}% colored/ink/partial "+string.Join(" ",results));
         }
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var check = app.Dispatcher.InvokeAsync(() => LargeTypeChecks.TestPicker(w,dir)).Task.Unwrap();
+        _ = check.ContinueWith(_ => app.Dispatcher.BeginInvoke(() => frame.Continue = false), TaskScheduler.Default);
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+        check.GetAwaiter().GetResult();
         Environment.Exit(0);
     }
 }

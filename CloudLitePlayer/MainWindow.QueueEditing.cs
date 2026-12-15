@@ -190,7 +190,11 @@ public partial class MainWindow
         _lyrics = [];
         _lyricsBound = false;
         MiniTitleText.Text = BigTitleText.Text = "未播放音乐";
+        // A restore operation may still have an uncancellable image request in flight.
+        ++_artworkGeneration;
+        _lyricsCoverUrl = null;
         MiniCoverImage.Source = BigCoverImage.Source = BigCoverPrevImage.Source = null;
+        ClearArtworkPalette();
         MiniArtistPlaceholder.Visibility = Visibility.Visible;
         MiniArtistsControl.ItemsSource = null;
         SetImmersiveTrackCredits(new TrackItem());

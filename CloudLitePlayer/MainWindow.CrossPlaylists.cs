@@ -34,9 +34,9 @@ public partial class MainWindow
             (PlaylistSongEditor.CanEdit(p) || IsLikes(p));
         OrderSyncButton.IsEnabled = enabled && !_editingPlaylist && !BatchActive;
         OrderSyncButton.Opacity = OrderSyncButton.IsEnabled ? 1 : .55;
-        OrderSyncHint.Text = !enabled ? "请先打开你的歌单或「我喜欢的音乐」，再到这里同步。" :
+        OrderSyncHint.Text = !enabled ? "请先打开你的歌单或「我喜欢的音乐」，再到这里恢复官方顺序。" :
             !OrderSyncButton.IsEnabled ? "请先完成歌单操作或退出多选。" :
-            $"从{PlatformName(_openPlaylist!.Source)}读取「{_openPlaylist.Name}」的顺序，保留跨平台歌曲。";
+            $"从{PlatformName(_openPlaylist!.Source)}读取「{_openPlaylist.Name}」的顺序，只更新本机排序，保留跨平台歌曲。";
     }
 
     private async void OrderSync_Click(object sender, RoutedEventArgs e)
@@ -47,8 +47,8 @@ public partial class MainWindow
         OrderSyncButton.IsEnabled = false;
         try
         {
-            if (_nativeOrder.Length > 0 && !await ConfirmOrderAsync("同步平台顺序",
-                $"用{PlatformName(list.Source)}的顺序替换「{list.Name}」的本机排序？跨平台歌曲会保留。此操作不会写入云端。", "同步顺序"))
+            if (_nativeOrder.Length > 0 && !await ConfirmOrderAsync("恢复官方歌单顺序",
+                $"用{PlatformName(list.Source)}的顺序替换「{list.Name}」的本机排序？跨平台歌曲会保留。此操作不会写入云端。", "确认恢复"))
                 return;
             if (!Viewing(owner) || _isReallyExiting) return;
             ++_playlistOpenGen;
@@ -68,11 +68,11 @@ public partial class MainWindow
                 _nativeOrder = [];
             }
             ApplyPlaylistEdit(list, fresh);
-            OrderSyncHint.Text = $"已同步「{list.Name}」的 {fresh.Count} 首平台曲目，保留 {_imports.Length} 首跨平台歌曲。";
+            OrderSyncHint.Text = $"已按官方顺序排列「{list.Name}」的 {fresh.Count} 首平台曲目，保留 {_imports.Length} 首跨平台歌曲。";
         }
         catch (Exception)
         {
-            OrderSyncHint.Text = "同步失败，未能核对完整歌单。请检查登录状态和网络后重试。";
+            OrderSyncHint.Text = "恢复失败，未能核对完整歌单。请检查登录状态和网络后重试。";
         }
         finally
         {
@@ -293,6 +293,15 @@ public partial class MainWindow
 
     private void ForgetAccount(MusicSource source)
     {
+        CancelListening(source);
+        if (_activeViewKey == RecentPage && _historySource == source)
+        {
+            _historyRequest?.Cancel();
+            _historyRequest = null;
+            EndBatchForNavigation();
+            ReplaceCurrentTracks([]);
+            ViewSubtitleText.Text = "已退出登录";
+        }
         ForgetBackupLists(source);
         CancelDestinationLoad();
         _destinationCache = null;

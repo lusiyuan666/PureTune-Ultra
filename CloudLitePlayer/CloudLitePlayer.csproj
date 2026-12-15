@@ -10,7 +10,7 @@
     <AssemblyName>PureTune</AssemblyName>
     <RootNamespace>CloudLitePlayer</RootNamespace>
     <!-- Product and build identity used by the Windows launcher, player and Setup. -->
-    <Version>1.2.17</Version>
+    <Version>1.2.24</Version>
     <Edition>ultra</Edition>
     <UltraLabel>ULTRA</UltraLabel>
     <UltraAuthor>lusiyuan666</UltraAuthor>
@@ -58,6 +58,8 @@
     <EmbeddedResource Include="..\LICENSE.qrc" LogicalName="PureTune.Qrc.LICENSE.txt" />
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\*.png" />
+    <Resource Include="Assets\Fonts\*.otf" />
+    <EmbeddedResource Include="Assets\Fonts\LICENSE.txt" LogicalName="PureTune.SourceHanSans.LICENSE.txt" />
     <Resource Include="Shaders\LiquidGlassRefraction.ps" />
     <Content Include="Native\*.dll" Link="%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

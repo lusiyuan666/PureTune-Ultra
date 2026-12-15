@@ -122,10 +122,12 @@ public partial class MainWindow
     {
         bool exclusive = _player.ExclusiveRequested;
         if (_isSettingsOpen && !_switchingDevice) OutputStatus.Text = _player.OutputDescription;
-        LyricsExclusiveButton.IsChecked = exclusive;
+        bool active = exclusive && _player.IsPlaying && _player.ExclusiveActive;
+        SetExclusiveGlyph(MiniExclusiveButtonGlyph, false, exclusive, active);
+        SetExclusiveGlyph(MenuExclusiveButtonGlyph, false, exclusive, active);
+        SetExclusiveGlyph(LyricsExclusiveButtonGlyph, true, exclusive, active);
         foreach (var button in new ButtonBase[] { MiniExclusiveButton, MenuExclusiveButton, LyricsExclusiveButton })
         {
-            button.Content = exclusive ? (_player.IsPlaying && _player.ExclusiveActive ? "独占 · 开" : "独占 · 待机") : "独占 · 关";
             button.ToolTipOpening -= ShowOutputFormat;
             button.ToolTipOpening += ShowOutputFormat;
             button.ToolTip = _player.OutputDescription;
@@ -150,8 +152,11 @@ public partial class MainWindow
             string error = await Task.Run(() => _player.SetExclusive(enable, out var reason) ? "" : reason);
             _settings.ExclusiveOutput = _player.ExclusiveRequested;
             AppSettingsService.SaveAsync(_settings);
-            ShowToast(error.Length > 0 ? $"无法切换音频输出（{error}）"
-                : _player.OutputDescription);
+            if (sender is FrameworkElement anchor)
+                ShowAudioHint(anchor, error.Length > 0 ? $"独占切换失败 · {error}"
+                    : !_player.ExclusiveRequested ? "已关闭独占 · 共享输出"
+                    : _player.IsPlaying && _player.ExclusiveActive ? "已开启声音独占"
+                    : _player.IsPlaying ? "独占待用 · 当前为共享输出" : "独占待机 · 播放时启用");
         }
         finally
         {

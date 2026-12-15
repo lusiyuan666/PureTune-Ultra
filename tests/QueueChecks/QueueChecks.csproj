@@ -8,6 +8,7 @@
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Fixtures/stable-1.2.17.json" LogicalName="stable-1.2.17.json"/>
     <ProjectReference Include="../../CloudLitePlayer/CloudLitePlayer.csproj"/>
   </ItemGroup>
 </Project>

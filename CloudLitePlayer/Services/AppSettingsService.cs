@@ -8,7 +8,11 @@ namespace CloudLitePlayer.Services;
 public class AppSettings
 {
     public static string CurrentAppVersion => BuildInfo.Version;
+    public string InterfaceFont { get; set; } = "";
+    public string LyricsFont { get; set; } = "";
     public bool LocalOrderAcknowledged { get; set; }
+    public bool ReportQqListening { get; set; } = true;
+    public bool ReportNeteaseListening { get; set; } = true;
     public bool SmartSourceFallback { get; set; } = true;
     public bool AutoCheckUpdates { get; set; } = true;
     public string UpdateChannel { get; set; } = UpdateConfig.Stable;
@@ -19,6 +23,10 @@ public class AppSettings
     public bool StartInBackground { get; set; }
     public MusicSource ActiveSource { get; set; } = MusicSource.Netease;
     // RosePaper (默认绯红浅白), Porcelain, DynamicLight, Carbon, PureBlack, Dynamic
+    public AppearanceProfile? Appearance { get; set; }
+    public List<SavedAppearance> AppearanceLibrary { get; set; } = [];
+    public string WallpaperPath { get; set; } = "";
+    public Dictionary<string, string> LocalWallpapers { get; set; } = [];
     public string ThemePreset { get; set; } = "RosePaper";
     // "CinematicCover"（流光氛围）或 "DominantBlur"（主色纯晕）
     public string LyricsBackgroundStyle { get; set; } = "CinematicCover";
