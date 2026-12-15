@@ -1,11 +1,11 @@
 {
-  "version": "1.2.17",
+  "version": "1.2.24",
   "channel": "stable",
-  "publishedAt": "2026-12-15T06:42:51.2112229+00:00",
-  "notes": "新增本机歌单 JSON 恢复，支持预览、去重和账号匹配，保留已有排序。修复仅有本机排序的歌单无法导出的问题。优化低于 150% 缩放时的小字彩边和歌词切换清晰度。旧版漏存的排序需重新导出，本地歌曲路径不随 JSON 迁移。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.17/PureTune-1.2.17-Setup-x64.exe",
-  "sha256": "deaaa11185286763cc31e3bad28550f60b2d3ce5bba399f21a8b0a2d9aa1f5f9",
-  "size": 76196446,
+  "publishedAt": "2026-12-15T16:01:38.5538184+00:00",
+  "notes": "最近播放可在本机、QQ 音乐与网易云音乐之间切换。两边的收听记录开关默认开启，实际收听满 15 秒后向提供音源的平台提交。本地音乐仅记在本机。网易云已验证可回读，QQ 音乐可能不显示本机播放。\n优化播放栏、音质选择、滚动和皮肤预览。主页和歌词页可分别设置背景，支持独立字体与歌词取色。\n修复同目录升级时 Data 被占用导致备份失败的问题，改进更新检查和低缩放文字显示。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.24/PureTune-1.2.24-Setup-x64.exe",
+  "sha256": "30c24d31f065a9cef927e8c4a09379828ff16b5383e8be09cc81de7cadaf1088",
+  "size": 94298481,
   "minVersion": "1.2.13",
   "force": false
 }
