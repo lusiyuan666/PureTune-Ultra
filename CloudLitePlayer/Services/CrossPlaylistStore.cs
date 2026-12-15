@@ -60,7 +60,7 @@ internal sealed record ImportedTrack(SavedTrackSnapshot Song, long? Previous = n
     }
 }
 
-internal sealed class CrossPlaylistStore(string directory)
+internal sealed partial class CrossPlaylistStore(string directory)
 {
     private readonly SemaphoreSlim _gate = new(1);
     internal sealed record Snapshot(ImportedTrack[] Rows, long[] NativeOrder, long PlaylistId = 0, string? Name = null, MusicSource? Platform = null);
@@ -81,19 +81,19 @@ internal sealed class CrossPlaylistStore(string directory)
         return server.Select(t => available.ContainsKey(t.Id) ? t : arranged[cursor++]).ToList();
     }
 
-    private static Snapshot ReadFile(string file)
+    private static Snapshot ReadFile(string file) => ParseSnapshot(File.ReadAllBytes(file));
+
+    private static Snapshot ParseSnapshot(byte[] data, JsonSerializerOptions? options = null)
     {
-        using var json = JsonDocument.Parse(File.ReadAllBytes(file));
+        using var json = JsonDocument.Parse(data, new JsonDocumentOptions { AllowDuplicateProperties = false });
         // v1.2.14 stored just the array of imports.
         var snapshot = json.RootElement.ValueKind == JsonValueKind.Array
-            ? new Snapshot(json.RootElement.Deserialize<ImportedTrack[]>() ?? throw new InvalidDataException(), [])
-            : json.RootElement.Deserialize<Snapshot>();
-        if (snapshot?.Rows == null || snapshot.NativeOrder == null || snapshot.NativeOrder.Contains(0) ||
-            snapshot.NativeOrder.Distinct().Count() != snapshot.NativeOrder.Length)
+            ? new Snapshot(json.RootElement.Deserialize<ImportedTrack[]>(options) ?? throw new InvalidDataException(), [])
+            : json.RootElement.Deserialize<Snapshot>(options);
+        if (snapshot?.Rows == null || snapshot.NativeOrder == null)
             throw new InvalidDataException();
         return snapshot;
     }
-
 
     private static bool Valid(PlaylistOwner key, SavedTrackSnapshot row) =>
         key.Platform is MusicSource.QQ or MusicSource.Netease && key.User.Length > 0 && key.Playlist != 0 &&
@@ -117,9 +117,7 @@ internal sealed class CrossPlaylistStore(string directory)
         if (_loaded.TryGetValue(key, out var current)) return current;
         string file = Path.Combine(directory, key.Filename);
         var state = File.Exists(file) ? ReadFile(file) : new Snapshot([], []);
-        if (state.Platform != null && state.Platform != key.Platform ||
-            state.Rows.Any(x => x?.Song == null || !Valid(key, x.Song)) ||
-            (state.PlaylistId != 0 && state.PlaylistId != key.Playlist)) throw new InvalidDataException();
+        ValidateSnapshot(key, state);
         return _loaded[key] = state;
     }
 
@@ -154,72 +152,22 @@ internal sealed class CrossPlaylistStore(string directory)
             return order;
         }, nativeOrder, name);
 
-    // Export only portable metadata. Never serialize a whole account, signed URL or a local media path.
-    internal Task<(int Lists, int Songs)> ExportAsync(string destination,
-        IReadOnlyDictionary<string, (string Name, long Id)> names) => Task.Run(async () =>
+    private static void ValidateSnapshot(PlaylistOwner key, Snapshot state)
     {
-        var output = Path.GetFullPath(destination);
-        if (Path.GetDirectoryName(output)?.Equals(Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar),
-                StringComparison.OrdinalIgnoreCase) == true)
-            throw new InvalidOperationException("请选择跨平台曲库以外的备份位置");
-        var lists = new List<object>();
-        int count = 0;
-        await _gate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!Directory.Exists(directory)) return (0, 0);
-            foreach (var path in Directory.EnumerateFiles(directory, "*.json").Order())
-            {
-                string key = Path.GetFileNameWithoutExtension(path);
-                if (key.Length != 64 || !key.All(Uri.IsHexDigit)) continue;
-                var snapshot = ReadFile(path);
-                var rows = snapshot.Rows;
-                if (rows.Length == 0) continue;
-                MusicSource target = snapshot.Platform ??
-                    (rows[0]?.Song?.Source == MusicSource.QQ ? MusicSource.Netease : MusicSource.QQ);
-                if (rows.Any(r => r?.Song == null || !Valid(new PlaylistOwner(target, key, 1), r.Song)))
-                    throw new InvalidDataException();
-                names.TryGetValue(Path.GetFileName(path), out var info);
-                lists.Add(new
-                {
-                    Key = key, Platform = target.ToString(), PlaylistName = info.Name ?? snapshot.Name,
-                    PlaylistId = info.Id != 0 ? info.Id.ToString() : snapshot.PlaylistId != 0 ? snapshot.PlaylistId.ToString() : null,
-                    LocalOrder = snapshot.NativeOrder.Select(id => id.ToString()).ToArray(),
-                    Tracks = rows.Select((row, index) => new
-                    {
-                        Order = index + 1, Source = row.Song.Source.ToString(),
-                        Id = row.Song.Id.ToString(), row.Song.ExternalId, row.Song.Name, row.Song.Artists,
-                        row.Song.Album, row.Song.DurationMs, row.Song.ExternalAlbumId,
-                        Previous = row.Previous?.ToString(), Next = row.Next?.ToString()
-                    }).ToArray()
-                });
-                count += rows.Length;
-            }
-        }
-        finally { _gate.Release(); }
-        if (count == 0) return (0, 0);
+        if (state.Platform != null && state.Platform != key.Platform ||
+            state.PlaylistId != 0 && state.PlaylistId != key.Playlist ||
+            state.NativeOrder.Any(id => id == long.MinValue || (key.Platform == MusicSource.QQ ? id >= 0 : id <= 0)) ||
+            state.NativeOrder.Distinct().Count() != state.NativeOrder.Length ||
+            state.Rows.Any(r => r?.Song == null || !Valid(key, r.Song)))
+            throw new InvalidDataException();
+    }
 
-        string temp = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, new
-                {
-                    Format = "PureTune.CrossPlatform", Version = 1, ExportedAt = DateTimeOffset.UtcNow,
-                    SongCount = count, Playlists = lists
-                }, new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
-                });
-                stream.Flush(true);
-            }
-            File.Move(temp, output, overwrite: true);
-        }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
-        return (lists.Count, count);
-    });
+    private static void WriteSnapshot(string file, Snapshot state)
+    {
+        using var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        JsonSerializer.Serialize(stream, state);
+        stream.Flush(true);
+    }
 
     private async Task<ImportedTrack[]> TransactionAsync(PlaylistOwner key,
         Func<ImportedTrack[], ImportedTrack[]> update, long[]? nativeOrder = null, string? name = null) =>
@@ -234,20 +182,14 @@ internal sealed class CrossPlaylistStore(string directory)
             var before = Read(key);
             if (update == null) return before;
             var rows = update(before.Rows);
-            if (nativeOrder != null && (nativeOrder.Any(id => key.Platform == MusicSource.QQ ? id >= 0 : id <= 0) ||
-                nativeOrder.Distinct().Count() != nativeOrder.Length)) throw new InvalidDataException();
             var next = new Snapshot(rows, nativeOrder ?? before.NativeOrder, key.Playlist, name ?? before.Name, key.Platform);
-            if (rows.Any(r => !Valid(key, r.Song))) throw new InvalidDataException();
+            ValidateSnapshot(key, next);
             Directory.CreateDirectory(directory);
             string file = Path.Combine(directory, key.Filename);
-            string temp = file + ".tmp";
+            string temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                using (var stream = File.Create(temp))
-                {
-                    JsonSerializer.Serialize(stream, next);
-                    stream.Flush(true);
-                }
+                WriteSnapshot(temp, next);
                 File.Move(temp, file, overwrite: true);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }

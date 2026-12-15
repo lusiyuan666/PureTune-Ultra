@@ -209,6 +209,20 @@ public partial class MainWindow : Window
     private string _lastTotalTimeText = string.Empty;
     private bool _ambientPaused;
 
+    // Small UI labels at 96/120 dpi benefit from display metrics. Transparent
+    // panels cannot guarantee an opaque RGB backdrop for subpixel text.
+    // The lyric presenter explicitly keeps Ideal and Animated for word timing.
+    private bool _lowDpiText;
+    internal void ApplyTextDpi(DpiScale dpi)
+    {
+        bool lowDpi = dpi.DpiScaleY < 1.5;
+        if (_lowDpiText == lowDpi) return;
+        _lowDpiText = lowDpi;
+        TextOptions.SetTextFormattingMode(this, lowDpi ? TextFormattingMode.Display : TextFormattingMode.Ideal);
+        TextOptions.SetTextRenderingMode(this, lowDpi ? TextRenderingMode.Grayscale : TextRenderingMode.ClearType);
+        RenderOptions.SetClearTypeHint(this, lowDpi ? ClearTypeHint.Auto : ClearTypeHint.Enabled);
+    }
+
     public MainWindow()
     {
         AsyncImage.CacheService = _imageCache;
@@ -282,6 +296,7 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) =>
         {
+            ApplyTextDpi(VisualTreeHelper.GetDpi(this));
             if (HwndSource.FromHwnd(new WindowInteropHelper(this).Handle) is HwndSource src)
             {
                 src.AddHook(WndProcHook);
@@ -360,7 +375,11 @@ public partial class MainWindow : Window
         InitializeUpdates();
         Loaded += MainWindow_Loaded;
         LocationChanged += (_, _) => { if (!_inSizeMove) RefreshCurrentMonitorHz(); };
-        DpiChanged += (_, _) => RefreshCurrentMonitorHz(force: true);
+        DpiChanged += (_, args) =>
+        {
+            ApplyTextDpi(args.NewDpi);
+            RefreshCurrentMonitorHz(force: true);
+        };
         Deactivated += (_, _) => SetImmersiveCursorHidden(false);
 
         _idleHideTimer = new DispatcherTimer
@@ -6271,7 +6290,7 @@ public partial class MainWindow : Window
         double targetOpacity = opening ? 1 : 0;
         double targetY = opening ? 0 : 48;
 
-        ImmersiveLyricsLayer.CacheMode ??= new BitmapCache { RenderAtScale = 0.75 };
+        ImmersiveLyricsLayer.CacheMode ??= new BitmapCache { RenderAtScale = _lowDpiText ? 1.0 : 0.75 };
         ImmersiveLyricsLayer.Opacity = opacity;
         LyricsLayerTranslate.Y = y;
         ImmersiveLyricsLayer.Visibility = Visibility.Visible;
@@ -6437,7 +6456,7 @@ public partial class MainWindow : Window
         _coverFocusAnimUntilTicks = Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * ((durMs + 40) / 1000.0));
         PauseAmbientMotion();
         ImmersiveBackdropHost.CacheMode = new BitmapCache { RenderAtScale = 0.5 };
-        ImmersiveControlsPanel.CacheMode = new BitmapCache { EnableClearType = true };
+        ImmersiveControlsPanel.CacheMode = new BitmapCache { EnableClearType = !_lowDpiText };
         ImmersiveRightLyricsColumn.Visibility = Visibility.Visible;
         ImmersiveRightLyricsColumn.CacheMode = new BitmapCache();
 
@@ -9022,7 +9041,7 @@ public partial class MainWindow : Window
         _isSettingsOpen = true;
 
         SettingsOverlay.Visibility = Visibility.Visible;
-        SettingsContent.CacheMode = new BitmapCache { EnableClearType = true };
+        SettingsContent.CacheMode = new BitmapCache { EnableClearType = !_lowDpiText };
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateGlassBackdropRects);
 
         var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = SharedEaseOutQuart };
@@ -9102,7 +9121,7 @@ public partial class MainWindow : Window
         _isSettingsOpen = false;
         CancelWheelScroll(SettingsScroll);
 
-        SettingsContent.CacheMode = new BitmapCache { EnableClearType = true };
+        SettingsContent.CacheMode = new BitmapCache { EnableClearType = !_lowDpiText };
         var fadeOut = new DoubleAnimation(SettingsOverlay.Opacity, 0.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = SharedEaseInCubic };
         fadeOut.Completed += (_, _) =>
         {

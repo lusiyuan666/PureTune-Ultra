@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CloudLitePlayer.Models;
 using CloudLitePlayer.Services;
 
@@ -98,6 +99,180 @@ internal static class CrossChecks
         Must(!await switched.ReorderPlaylistAsync(17,[1,2,3],[2,3,1]) && stale.Writes == 0, "session switched");
     }
 
+    private static async Task CheckRestore(string root)
+    {
+        var qq = new PlaylistOwner(MusicSource.QQ, "owner-qq", -17);
+        var ne = new PlaylistOwner(MusicSource.Netease, "owner-ne", 17);
+        var other = qq with { User = "other" };
+        var accounts = new Dictionary<MusicSource, string> { [qq.Platform] = qq.User, [ne.Platform] = ne.User };
+        var owners = new Dictionary<PlaylistOwner, string> { [qq] = "同名", [ne] = "同名", [other] = "同名" };
+        var scope = new PlaylistBackupScope(accounts, owners);
+        string origin = Path.Combine(root, "original"), target = Path.Combine(root, "target");
+        var backup = Path.Combine(root, "backup.json");
+        var source = new CrossPlaylistStore(origin);
+        var dest = new CrossPlaylistStore(target);
+        string Original(PlaylistOwner owner) => Path.Combine(origin, owner.Filename);
+        string Saved(PlaylistOwner owner) => Path.Combine(target, owner.Filename);
+        static bool Active() => true;
+        static Task<bool> Yes(CrossPlaylistStore.ImportPreview _) => Task.FromResult(true);
+        static Task<bool> Never(CrossPlaylistStore.ImportPreview _) => throw new Exception("unexpected confirmation");
+        static async Task Reject<T>(Func<Task> call) where T : Exception
+        {
+            try { await call(); }
+            catch (T) { return; }
+            throw new Exception($"expected {typeof(T).Name}");
+        }
+
+        // An actual 1.2.15 order-only snapshot has neither Platform nor any foreign rows.
+        Directory.CreateDirectory(origin);
+        await File.WriteAllTextAsync(Original(qq),
+            """{"Rows":[],"NativeOrder":[-9,-7,-8],"PlaylistId":-17,"Name":"旧排序"}""");
+        await source.ChangeAsync(other, [Track(10, "private-other")], false);
+        await source.OrderAsync(ne, [], []);
+        var report = await source.ExportAsync(backup, scope, Active);
+        var only = await File.ReadAllTextAsync(backup);
+        Must(report is { Lists: 1, Songs: 0, Ordered: 1 } && !only.Contains("private-other") &&
+            !only.Contains(qq.User) && !only.Contains(ne.User), "order-only, skip empty and foreign account");
+        await Reject<IOException>(() => source.ExportAsync(backup, scope, Active));
+        Must(File.ReadAllText(backup) == only, "unconfirmed export overwrite");
+        await source.ExportAsync(backup, scope, Active, overwriteConfirmed: true);
+        var rejected = await dest.ImportAsync(backup, scope, Active, review =>
+        {
+            Must(review is { Changes: 1, Orders: 1, Songs: 0 }, "preview order only");
+            return Task.FromResult(false);
+        });
+        Must(!rejected.Applied && !Directory.Exists(target), "cancel made no directory");
+        var wrongScope = new PlaylistBackupScope(new Dictionary<MusicSource, string> { [qq.Platform] = other.User }, owners);
+        var miss = await dest.ImportAsync(backup, wrongScope, Active, Never);
+        Must(miss.Preview.Unmatched == 1 && !Directory.Exists(target), "same playlist ID wrong account");
+        var unknown = new PlaylistBackupScope(accounts, new Dictionary<PlaylistOwner, string>());
+        Must((await dest.ImportAsync(backup, unknown, Active, Never)).Preview.Unmatched == 1 &&
+            !Directory.Exists(target), "not owned or not yet loaded");
+        Must((await dest.ImportAsync(backup, scope, Active, Yes)).Applied, "restore order only");
+        Must((await new CrossPlaylistStore(target).LoadSnapshotAsync(qq)).NativeOrder.SequenceEqual(new long[] {-9,-7,-8}),
+            "order-only restart");
+        var bytes = await File.ReadAllBytesAsync(Saved(qq));
+        Must(!(await dest.ImportAsync(backup, scope, Active, Never)).Applied &&
+            bytes.SequenceEqual(File.ReadAllBytes(Saved(qq))), "same backup no writes");
+        Must(!File.Exists(Saved(ne)) && !File.Exists(Saved(other)), "no invented lists");
+        Console.WriteLine("PASS order-only export and restore, restart, cancel, empty and other account isolation");
+
+        var song = Track(-22);
+        song.CoverUrl = "https://example.invalid/a?secret";
+        await source.ChangeAsync(ne, [song, Track(-23)], false);
+        await source.OrderAsync(ne, ImportedTrack.Capture([Track(1), song, Track(-23), Track(2)], ne.Platform), [2,1]);
+        await source.ChangeAsync(qq, [Track(42)], false);
+        var mixed = Path.Combine(root, "mixed.json");
+        Must(await source.ExportAsync(mixed, scope, Active) is { Lists: 2, Songs: 3, Ordered: 2 }, "both platforms");
+        var text = await File.ReadAllTextAsync(mixed);
+        Must(!text.Contains("secret") && !text.Contains("private-other"), "no secret in export");
+        await dest.ChangeAsync(ne, [Track(-22, "保留标题"), Track(-30)], false);
+        await dest.OrderAsync(ne, await dest.LoadAsync(ne), [1,2]);
+        var merged = await dest.ImportAsync(mixed, scope, Active, Yes);
+        Must(merged.Applied && merged.Preview is { Songs: 2, Conflicts: 1, Duplicates: 1, Orders: 0 },
+            "non-destructive preview");
+        var after = await dest.LoadSnapshotAsync(ne);
+        Must(after.NativeOrder.SequenceEqual(new long[] {1,2}) && after.Rows[0].Song.Name == "保留标题" &&
+            after.Rows[0].Previous == null && after.Rows[2] is { Previous: 1, Next: 2 } &&
+            after.Rows.Select(r=>r.Song.Id).SequenceEqual(new long[]{-22,-30,-23}), "old state wins, new anchors preserved");
+        Must(!(await dest.ImportAsync(mixed, scope, Active, Never)).Applied, "idempotent merge with conflict");
+        var v1 = JsonNode.Parse(text)!;
+        foreach (var list in v1["Playlists"]!.AsArray()) list!["PlaylistId"] = null;
+        await File.WriteAllTextAsync(backup, v1.ToJsonString());
+        var legacy = new CrossPlaylistStore(Path.Combine(root,"v1"));
+        Must((await legacy.ImportAsync(backup, scope, Active, Yes)).Preview.Songs == 3 &&
+            (await legacy.LoadAsync(ne)).Length == 2, "legacy exact key without playlist id");
+        var metadata = v1["Playlists"]![0]!["Tracks"]![0]!;
+        metadata["Source"] = "Local";
+        await File.WriteAllTextAsync(backup, v1.ToJsonString());
+        var portable = new CrossPlaylistStore(Path.Combine(root,"portable"));
+        var portableResult = await portable.ImportAsync(backup, scope, Active, Yes);
+        Must(portableResult.Preview is { SkippedFiles: 1, Songs: 2 } &&
+            !(await portable.LoadAsync(ne)).Concat(await portable.LoadAsync(qq)).Any(x=>x.Song.Source==MusicSource.Local),
+            "pathless files not reconstructed");
+        Console.WriteLine("PASS two-way merge, anchors, conflict preservation, idempotence, legacy key and local path safety");
+
+        var invalidPath = Path.Combine(root,"invalid");
+        var invalid = new CrossPlaylistStore(invalidPath);
+        async Task RejectJson(string data)
+        {
+            await File.WriteAllTextAsync(backup,data);
+            try { await invalid.ImportAsync(backup, scope, Active, Never); }
+            catch(Exception ex) when(ex is JsonException or InvalidDataException) { return; }
+            throw new Exception("accepted malformed input");
+        }
+        await RejectJson("{");
+        await RejectJson(text.Insert(text.IndexOf('{') + 1, "\"Version\":1,"));
+        foreach (var mutate in new Action<JsonNode,JsonNode,JsonNode>[] {
+            (doc,l,t) => doc["Version"] = 99, (doc,l,t) => doc["Format"] = "Other",
+            (doc,l,t) => doc["SongCount"] = 0, (doc,l,t) => doc["Playlists"]!.AsArray().Add(l.DeepClone()),
+            (doc,l,t) => l["Key"] = "../escape", (doc,l,t) => l["PlaylistId"] = "99",
+            (doc,l,t) => l["Platform"] = "QQ", (doc,l,t) => l["LocalOrder"] = new JsonArray("2","2"),
+            (doc,l,t) => l["LocalOrder"] = new JsonArray("-2"), (doc,l,t) => t["Previous"] = "0",
+            (doc,l,t) => t["Next"] = "-1", (doc,l,t) => t["Id"] = "9223372036854775808",
+            (doc,l,t) => t["Source"] = "Netease", (doc,l,t) => t["ExternalId"] = "",
+            (doc,l,t) => t["LocalFilePath"] = "untrusted.mp3", (doc,l,t) => t["CoverUrl"] = "https://example.invalid/",
+            (doc,l,t) => t["Order"] = 9, (doc,l,t) => t["Id"] = "-23", (doc,l,t) => t["Name"] = null
+        })
+        {
+            var doc = JsonNode.Parse(text)!;
+            var list = doc["Playlists"]!.AsArray().Single(l=>l!["Platform"]!.GetValue<string>()=="Netease")!;
+            mutate(doc,list,list["Tracks"]![0]!);
+            await RejectJson(doc.ToJsonString());
+        }
+        using (var file = File.Create(backup)) file.SetLength(16 * 1024 * 1024 + 1);
+        await Reject<InvalidDataException>(() => invalid.ImportAsync(backup, scope, Active, Never));
+        Must(!Directory.Exists(invalidPath), "malformed backup wrote files");
+        Console.WriteLine("PASS malformed, oversized, duplicate, native, unsafe and inconsistent JSON rejected before writes");
+
+        // Changes between preview and commit must not be undone or silently merged.
+        bool loggedIn = true;
+        await Reject<OperationCanceledException>(() => invalid.ImportAsync(mixed, scope, () => loggedIn, preview =>
+        {
+            loggedIn = false;
+            return Task.FromResult(true);
+        }));
+        await File.WriteAllTextAsync(backup,text);
+        await Reject<InvalidOperationException>(() => invalid.ImportAsync(backup, scope, Active, async preview =>
+        {
+            await File.WriteAllTextAsync(backup,only);
+            return true;
+        }));
+        Must(!Directory.Exists(invalidPath), "stale preview wrote files");
+        await Reject<InvalidOperationException>(() => invalid.ImportAsync(mixed, scope, Active, async preview =>
+        {
+            await invalid.ChangeAsync(qq,[Track(88)],false);
+            return true;
+        }));
+        Must((await invalid.LoadAsync(qq)).Single().Song.Id==88 && !File.Exists(Path.Combine(invalidPath,ne.Filename)),
+            "edit during confirmation retained");
+        var corrupt = Path.Combine(invalidPath,ne.Filename);
+        await File.WriteAllTextAsync(corrupt,"{");
+        await Reject<JsonException>(()=>invalid.ImportAsync(mixed,scope,Active,Never));
+        Must(File.ReadAllText(corrupt)=="{", "existing corrupt data protected");
+
+        const string newer = """{"Rows":[],"NativeOrder":[],"Unrecognized":true}""";
+        await File.WriteAllTextAsync(corrupt, newer);
+        await Reject<JsonException>(() => invalid.ImportAsync(mixed, scope, Active, Never));
+        Must(File.ReadAllText(corrupt) == newer, "unknown local fields cannot be dropped");
+
+        // Force the second rename to fail on Windows and verify the first was rolled back.
+        string rollback = Path.Combine(root,"rollback");
+        var rollbackStore = new CrossPlaylistStore(rollback);
+        var first = qq.Filename.CompareTo(ne.Filename)<0 ? qq : ne;
+        var second = first==qq ? ne : qq;
+        await rollbackStore.ChangeAsync(first,[Track(first==qq?300:-300)],false);
+        await rollbackStore.ChangeAsync(second,[Track(second==qq?400:-400)],false);
+        string firstFile = Path.Combine(rollback,first.Filename), secondFile = Path.Combine(rollback,second.Filename);
+        byte[] original = File.ReadAllBytes(firstFile);
+        using(var locked = File.Open(secondFile,FileMode.Open,FileAccess.Read,FileShare.Read))
+            await Reject<IOException>(() => rollbackStore.ImportAsync(mixed,scope,Active,Yes));
+        Must(original.SequenceEqual(File.ReadAllBytes(firstFile)) && (await rollbackStore.LoadAsync(first)).Length==1 &&
+            !Directory.EnumerateDirectories(rollback).Any(), "rollback and cache");
+        Must((await rollbackStore.ImportAsync(mixed,scope,Active,Yes)).Applied, "retry after rollback");
+        Console.WriteLine("PASS session / input / target changes, corrupted target, locked second file rollback and retry");
+    }
+
     internal static async Task Run()
     {
         await CheckSync();
@@ -112,10 +287,11 @@ internal static class CrossChecks
         string folder = Path.Combine(AppPaths.DataDirectory, "test-" + Guid.NewGuid().ToString("N"));
         try
         {
+            await CheckRestore(Path.Combine(folder, "restore"));
             var store = new CrossPlaylistStore(folder);
             foreach (int sign in new[] { 1, -1 })
             {
-                var key = new PlaylistOwner(sign == 1 ? MusicSource.Netease : MusicSource.QQ, "user", sign * 17);
+                var key = new PlaylistOwner(sign == 1 ? MusicSource.Netease : MusicSource.QQ, "do-not-export-me", sign * 17);
                 List<TrackItem> native = [Track(sign), Track(sign * 2), Track(sign * 3)];
                 var a = Track(-sign);
                 var b = Track(-sign * 2);
@@ -165,10 +341,12 @@ internal static class CrossChecks
             var file = folder + "-export.json";
             try
             {
-                var names = new Dictionary<string,(string,long)>{{localKey.Filename,("测试歌单",-989)}};
-                var stats = await store.ExportAsync(file,names);
+                var scope = new PlaylistBackupScope(new Dictionary<MusicSource, string> {
+                    [MusicSource.QQ] = localKey.User, [MusicSource.Netease] = localKey.User },
+                    new Dictionary<PlaylistOwner, string> { [localKey] = "测试歌单" });
+                var stats = await store.ExportAsync(file, scope, () => true);
                 string saved = File.ReadAllText(file);
-                Must(stats == (3,25) && saved.Contains("测试歌单") && saved.Contains("中文标题") &&
+                Must(stats is { Lists: 3, Songs: 25, Ordered: 1 } && saved.Contains("测试歌单") && saved.Contains("中文标题") &&
                     !saved.Contains("do-not-export-me") && !saved.Contains("secret") && !saved.Contains("LocalFilePath"),
                     "backup metadata only");
                 using var backup = JsonDocument.Parse(saved);
@@ -181,7 +359,7 @@ internal static class CrossChecks
                 Must(reset.NativeOrder.Length == 0 && reset.Rows.Single().Song.Id == 888, "reset keeps imports");
                 var broken = Path.Combine(folder,new string('A',64)+".json");
                 await File.WriteAllTextAsync(broken,"broken");
-                try { await store.ExportAsync(file,names); throw new Exception("damaged source allowed"); }
+                try { await store.ExportAsync(file, scope, () => true); throw new Exception("damaged source allowed"); }
                 catch(JsonException) { }
                 Must(saved==File.ReadAllText(file),"backup preserved");
                 File.Delete(broken);
@@ -212,9 +390,12 @@ internal static class CrossChecks
                 Must(!wrote, "local file must never go to platform");
             }
             var exported = Path.Combine(folder, "export-local.json");
-            var statsLocal = await fileStore.ExportAsync(exported, new Dictionary<string,(string,long)>());
+            var fileScope = new PlaylistBackupScope(new Dictionary<MusicSource, string> {
+                [MusicSource.Netease] = "no-user-export", [MusicSource.QQ] = "no-user-export" },
+                new Dictionary<PlaylistOwner, string>());
+            var statsLocal = await fileStore.ExportAsync(exported, fileScope, () => true);
             string text = await File.ReadAllTextAsync(exported);
-            Must(statsLocal == (2,2) && text.Contains("Local song") && text.Contains("Netease") && text.Contains("QQ") &&
+            Must(statsLocal is { Lists: 2, Songs: 2 } && text.Contains("Local song") && text.Contains("Netease") && text.Contains("QQ") &&
                 !text.Contains("private-") && !text.Contains("LocalFilePath") && !text.Contains("no-user-export"), "private export");
             var qqList = new PlaylistOwner(MusicSource.QQ, "no-user-export", -75);
             var combined = await fileStore.ChangeAsync(qqList,[Track(820)],false);

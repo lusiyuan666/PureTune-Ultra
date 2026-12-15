@@ -1,0 +1,9 @@
+<Project>
+  <!-- Opt-in only. Compile the probe in the same assembly as App.xaml. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
+    <StartupObject>BackupWindowChecks</StartupObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
+    <Compile Include="$(MSBuildThisFileDirectory)BackupWindowChecks.cs" />
+  </ItemGroup>
+</Project>

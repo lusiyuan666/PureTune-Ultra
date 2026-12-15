@@ -4881,13 +4881,18 @@
                                     </Grid>
                                     <Grid Margin="0,4,0,9">
                                         <StackPanel Margin="0,0,112,0">
-                                            <TextBlock Text="跨平台歌单备份" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="导出跨平台及本地引用的歌曲信息和位置，不含音频、文件路径及登录凭据。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                            <TextBlock Text="本机歌单备份与恢复" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="导出已登录账号的跨平台曲目和本机排序。导入前预览，只补缺项，不写云端。不含音频、文件路径和登录凭据。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                             <TextBlock x:Name="BackupStatus" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource GlassDetailText}" Visibility="Collapsed"/>
                                         </StackPanel>
-                                        <Button x:Name="ExportCrossButton" Content="导出备份…" Padding="12,6" HorizontalAlignment="Right"
-                                                Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
-                                                Style="{StaticResource IconButtonStyle}" Click="ExportCross_Click"/>
+                                        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <Button x:Name="ExportCrossButton" Content="导出备份…" Padding="12,6"
+                                                    Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                    Style="{StaticResource IconButtonStyle}" Click="ExportCross_Click"/>
+                                            <Button x:Name="ImportCrossButton" Content="导入恢复…" Padding="12,6" Margin="0,5,0,0"
+                                                    Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                    Style="{StaticResource IconButtonStyle}" Click="ImportCross_Click"/>
+                                        </StackPanel>
                                     </Grid>
                                     <TextBlock x:Name="SettingsQualityStatusText" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                     <TextBlock Text="保留所选目标；账号权益或曲目缺档时自动使用可播音质。" TextWrapping="Wrap" Margin="0,5,0,0"
@@ -5963,7 +5968,9 @@
                         </Viewbox>
                         <TextBlock x:Name="DialogHeading" Text="确认开始歌曲漫游吗" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"
                                    Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,10,0,6"/>
-                        <TextBlock x:Name="OrderPromptText" TextWrapping="Wrap" FontSize="13" LineHeight="21" Margin="0,6,0,18" Foreground="{DynamicResource ThemeTextPrimary}" Visibility="Collapsed"/>
+                        <ScrollViewer x:Name="OrderPromptScroll" MaxHeight="210" VerticalScrollBarVisibility="Auto" Focusable="False">
+                            <TextBlock x:Name="OrderPromptText" TextWrapping="Wrap" FontSize="13" LineHeight="21" Margin="0,6,0,18" Foreground="{DynamicResource ThemeTextPrimary}" Visibility="Collapsed"/>
+                        </ScrollViewer>
                         <StackPanel x:Name="RoamOptions" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,3,0,16">
                             <CheckBox x:Name="RoamRemember" Visibility="Visible" Style="{StaticResource BatchCheck}" AutomationProperties.Name="不再提示"/>
                             <Label Target="{Binding ElementName=RoamRemember}" Padding="5,4,2,4" Cursor="Hand" Content="不再提示"

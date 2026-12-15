@@ -64,6 +64,7 @@ public sealed class QQMusicApiClient : IDisposable
     internal string AccountId => HasCookie && _uin != "0" ? _uin : "";
     internal bool NeedsLogin { get; private set; }
     private long _loginGeneration;
+    internal long LoginGeneration => Interlocked.Read(ref _loginGeneration);
     private long _verifiedAt;
     private readonly SemaphoreSlim _loginCheck = new(1, 1);
 

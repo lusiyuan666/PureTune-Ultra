@@ -21,6 +21,7 @@ public partial class MainWindow
         if (_orderDecision != null || RoamPrompt.IsVisible || _isReallyExiting) return Task.FromResult(false);
         DialogHeading.Text = title;
         OrderPromptText.Text = text;
+        OrderPromptScroll.ScrollToTop();
         RoamAccept.Content = action;
         var decision = _orderDecision = new(TaskCreationOptions.RunContinuationsAsynchronously);
         ShowRoamPrompt();
@@ -98,44 +99,148 @@ public partial class MainWindow
     }
     private bool _crossDestinations;
     private readonly Dictionary<PlaylistItem, PlaylistOwner> _boundTargets = [];
-    private readonly Dictionary<string, (string Name, long Id)> _backupNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<PlaylistOwner, string> _backupNames = [];
 
     private void RememberList(PlaylistItem playlist, PlaylistOwner owner)
     {
-        _backupNames[owner.Filename] = (playlist.Name, playlist.Id);
+        _backupNames[owner] = playlist.Name;
     }
 
-    private async void ExportCross_Click(object sender, RoutedEventArgs e)
+    private void ForgetBackupLists(MusicSource platform)
     {
-        if (!ExportCrossButton.IsEnabled) return;
-        ExportCrossButton.IsEnabled = false;
-        BackupStatus.Text = "";
-        BackupStatus.Visibility = Visibility.Collapsed;
+        foreach (var key in _backupNames.Keys.Where(k => k.Platform == platform).ToArray())
+            _backupNames.Remove(key);
+    }
+
+    private void ExportCross_Click(object sender, RoutedEventArgs e) => _ = BackupPlaylistsAsync(false);
+    private void ImportCross_Click(object sender, RoutedEventArgs e) => _ = BackupPlaylistsAsync(true);
+
+    private async Task BackupPlaylistsAsync(bool importing)
+    {
+        if (!ExportCrossButton.IsEnabled || _isReallyExiting) return;
+        BackupStatus.Visibility = Visibility.Visible;
+        if (_editingPlaylist || BatchActive)
+        {
+            BackupStatus.Text = "请先完成歌单操作或退出多选。";
+            return;
+        }
+        _editingPlaylist = true;
+        ExportCrossButton.IsEnabled = ImportCrossButton.IsEnabled = OrderSyncButton.IsEnabled = false;
         try
         {
-            var dialog = new Microsoft.Win32.SaveFileDialog
+            var accounts = new Dictionary<MusicSource, string>
             {
-                Title = "导出跨平台歌单备份", FileName = $"PureTune-跨平台歌单-{DateTime.Now:yyyyMMdd-HHmmss}.json",
-                DefaultExt = ".json", Filter = "歌单备份 (*.json)|*.json", OverwritePrompt = true,
-                AddExtension = true
+                [MusicSource.QQ] = _qq.NeedsLogin ? "" : Account(MusicSource.QQ),
+                [MusicSource.Netease] = Account(MusicSource.Netease)
             };
+            if (accounts.Values.All(string.IsNullOrEmpty))
+            {
+                BackupStatus.Text = "请先登录歌单所属的音乐账号。";
+                return;
+            }
+            long qq = _qq.LoginGeneration, ne = _api.SessionRevision;
+            var token = _updateLifetime.Token;
+            bool Current() => !token.IsCancellationRequested && qq == _qq.LoginGeneration && ne == _api.SessionRevision &&
+                accounts[MusicSource.QQ] == (_qq.NeedsLogin ? "" : Account(MusicSource.QQ)) &&
+                accounts[MusicSource.Netease] == Account(MusicSource.Netease);
+            var scope = new PlaylistBackupScope(accounts, _backupNames);
+            if (importing && scope.Known.Count == 0)
+            {
+                BackupStatus.Text = "请先打开对应平台加载自己的歌单，再导入备份。";
+                return;
+            }
+
+            Microsoft.Win32.FileDialog dialog = importing
+                ? new Microsoft.Win32.OpenFileDialog { Title = "选择歌单备份并预览", CheckFileExists = true }
+                : new Microsoft.Win32.SaveFileDialog
+                {
+                    Title = "导出本机歌单备份", FileName = $"PureTune-歌单备份-{DateTime.Now:yyyyMMdd-HHmmss}.json",
+                    OverwritePrompt = true, AddExtension = true
+                };
+            dialog.DefaultExt = ".json";
+            dialog.Filter = "歌单备份 (*.json)|*.json";
+            BackupStatus.Text = "";
             if (dialog.ShowDialog(this) != true) return;
-            BackupStatus.Visibility = Visibility.Visible;
-            BackupStatus.Text = "正在导出…";
-            var result = await _crossStore.ExportAsync(dialog.FileName, new Dictionary<string, (string, long)>(_backupNames));
-            BackupStatus.Text = result.Songs == 0 ? "暂无跨平台曲目，没有生成文件" :
-                $"已导出 {result.Lists} 个歌单，共 {result.Songs} 首跨平台歌曲";
+            if (!importing)
+            {
+                BackupStatus.Text = "正在导出…";
+                var saved = await _crossStore.ExportAsync(dialog.FileName, scope, Current,
+                    overwriteConfirmed: File.Exists(dialog.FileName));
+                BackupStatus.Text = saved.Lists == 0 ? "当前账号暂无可备份的曲目或本机排序，未生成文件。" :
+                    $"已导出 {saved.Lists} 个歌单，含 {saved.Songs} 首歌曲信息、{saved.Ordered} 份本机排序。";
+                return;
+            }
+            await RestoreBackupAsync(dialog.FileName, scope, Current);
         }
-        catch (InvalidDataException) { BackupStatus.Text = "跨平台记录损坏，导出已停止，原备份未改动"; }
-        catch (System.Text.Json.JsonException) { BackupStatus.Text = "无法读取跨平台记录，原备份未改动"; }
+        catch (OperationCanceledException) { BackupStatus.Text = "账号状态已变化，请重新操作。"; }
+        catch (InvalidDataException) { BackupStatus.Text = "备份或本机记录无效，请检查格式、版本和文件大小。"; }
+        catch (System.Text.Json.JsonException) { BackupStatus.Text = "JSON 格式不正确或含有不支持的字段，已停止。"; }
         catch (InvalidOperationException ex) { BackupStatus.Text = ex.Message; }
-        catch (Exception) { BackupStatus.Text = "导出失败，请检查保存位置、写入权限和磁盘空间"; }
+        catch (CrossPlaylistStore.RecoveryException) { BackupStatus.Text = "回滚未完成，请保留 CrossPlatform 中的 .restore- 目录，暂勿重复导入。"; }
+        catch (Exception) { BackupStatus.Text = "操作失败，请检查文件、写入权限和磁盘空间。"; }
         finally
         {
-            ExportCrossButton.IsEnabled = true;
-            if (BackupStatus.Text != "正在导出…" && BackupStatus.Text.Length > 0)
-                BackupStatus.Visibility = Visibility.Visible;
+            _editingPlaylist = false;
+            ExportCrossButton.IsEnabled = ImportCrossButton.IsEnabled = true;
+            if (BackupStatus.Text.Length == 0) BackupStatus.Visibility = Visibility.Collapsed;
+            RefreshOrderHint();
         }
+    }
+
+    private static string BackupSummary(CrossPlaylistStore.ImportPreview review) =>
+        $"新增 {review.Songs} 首，恢复 {review.Orders} 份排序。重复 {review.Duplicates} 首，保留 {review.Conflicts} 份冲突排序。" +
+        (review.SkippedFiles == 0 ? "" : $"跳过 {review.SkippedFiles} 首无路径的本地文件。") +
+        (review.Unmatched == 0 ? "" : $"未匹配 {review.Unmatched} 个歌单，请切换到对应账号加载歌单后重试。");
+
+    private async Task RestoreBackupAsync(string file, PlaylistBackupScope scope, Func<bool> current)
+    {
+        BackupStatus.Text = "正在核对账号、歌单和本机排序…";
+        var result = await _crossStore.ImportAsync(file, scope, current, async review =>
+        {
+            if (!current() || !_isSettingsOpen) return false;
+            var details = review.Lists.Where(l => l.Changed || l.KeepOrder).Select(l =>
+                $"{PlatformName(l.Owner.Platform)} · {l.Name}（{l.Owner.Playlist}）\n新增 {l.Added} 首" +
+                (l.RestoreOrder ? "，恢复排序" : l.KeepOrder ? "，保留现有排序" : ""));
+            bool yes = await ConfirmOrderAsync("恢复本机歌单备份？",
+                "只补充缺失内容，已有曲目和排序优先。不会更改云端歌单。\n\n" + BackupSummary(review) +
+                "\n\n" + string.Join("\n", details), "确认恢复");
+            if (!yes) return false;
+            if (!_isSettingsOpen || !current() || review.Lists.Any(l => !_backupNames.ContainsKey(l.Owner)))
+                throw new OperationCanceledException();
+            BackupStatus.Text = "正在保存本机记录…";
+            return true;
+        });
+        if (!current())
+        {
+            BackupStatus.Text = result.Applied ? "已写入原账号，当前账号已切换。" : "账号状态已变化，未写入。";
+            return;
+        }
+        var preview = result.Preview;
+        BackupStatus.Text = result.Applied ? "已恢复。" + BackupSummary(preview) :
+            preview.Changes == 0 ? "无须写入。" + BackupSummary(preview) : "已取消，未修改歌单。";
+        if (!result.Applied)
+        {
+            if (preview.Changes == 0 && preview.Conflicts > 0)
+                BackupStatus.Text += " 已保留排序的歌单包括 " + string.Join("、", preview.Lists.Where(l => l.KeepOrder).Take(3).Select(l => l.Name)) + "。";
+            return;
+        }
+        try
+        {
+            foreach (var item in preview.Lists.Where(l => l.Changed))
+            {
+                var owner = item.Owner;
+                var state = await _crossStore.LoadSnapshotAsync(owner);
+                if (!current()) return;
+                foreach (var p in _userPlaylists.Where(p => OwnerOf(p) == owner))
+                    p.ImportedCount = state.Rows.Length;
+                if (Viewing(owner) && _openPlaylist is { } visible)
+                {
+                    _nativeOrder = state.NativeOrder;
+                    ShowImports(visible, owner, state.Rows, refreshLikes: false);
+                }
+            }
+        }
+        catch (Exception) { BackupStatus.Text = "本机记录已保存，请重新打开歌单查看。"; }
     }
 
     private static string PlatformName(MusicSource source) => source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐";
@@ -188,6 +293,7 @@ public partial class MainWindow
 
     private void ForgetAccount(MusicSource source)
     {
+        ForgetBackupLists(source);
         CancelDestinationLoad();
         _destinationCache = null;
         _boundTargets.Clear();
@@ -249,10 +355,16 @@ public partial class MainWindow
 
     private async Task LoadImportCountsAsync(PlaylistItem[] lists)
     {
+        ForgetBackupLists(_activeSource);
+        var owned = new List<(PlaylistItem, PlaylistOwner)>();
         foreach (var list in lists)
         {
             if (OwnerOf(list) is not { } owner) continue;
             RememberList(list, owner);
+            owned.Add((list, owner));
+        }
+        foreach (var (list, owner) in owned)
+        {
             try
             {
                 var rows = await _crossStore.LoadAsync(owner);
@@ -262,7 +374,7 @@ public partial class MainWindow
         }
     }
 
-    private void ShowImports(PlaylistItem p, PlaylistOwner owner, ImportedTrack[] rows)
+    private void ShowImports(PlaylistItem p, PlaylistOwner owner, ImportedTrack[] rows, bool refreshLikes = true)
     {
         if (OwnerOf(p) != owner) return;
         RememberList(p, owner);
@@ -271,7 +383,7 @@ public partial class MainWindow
             current.ImportedCount = rows.Length;
         if (!Viewing(owner)) return;
         _imports = rows;
-        if (_imports.Any(row => row.Song.Source != MusicSource.Local)) _ = EnsureSecondaryLikesAsync(Other(p.Source));
+        if (refreshLikes && _imports.Any(row => row.Song.Source != MusicSource.Local)) _ = EnsureSecondaryLikesAsync(Other(p.Source));
         var native = _allTracksInView.Where(t => t.Source == p.Source).ToList();
         var combined = ComposePlaylist(p, native);
         SyncLikedFlags(combined);

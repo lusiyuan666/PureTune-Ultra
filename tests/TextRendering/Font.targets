@@ -1,0 +1,4 @@
+<Project>
+ <PropertyGroup Condition="'$(MSBuildProjectName)'=='CloudLitePlayer'"><StartupObject>FontChecks</StartupObject></PropertyGroup>
+ <ItemGroup Condition="'$(MSBuildProjectName)'=='CloudLitePlayer'"><Compile Include="$(MSBuildThisFileDirectory)FontChecks.cs"/></ItemGroup>
+</Project>
