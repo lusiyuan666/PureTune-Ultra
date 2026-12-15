@@ -21,7 +21,13 @@ try{
     $file=Get-Item -LiteralPath (Join-Path "$root\dist" $filename)
     if((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $hex){throw 'SHA-256 mismatch'}
     $ver=$file.VersionInfo
-    if($ver.ProductName -ne 'PureTune' -or !$ver.CompanyName -or !$ver.FileDescription -or !$ver.FileVersion -or !$ver.LegalCopyright){throw 'Invalid PE version resources'}
+    $project=[xml][IO.File]::ReadAllText((Join-Path $root 'CloudLitePlayer\CloudLitePlayer.csproj'))
+    $version=$project.SelectSingleNode('//PropertyGroup/Version').InnerText
+    $product=if($project.SelectSingleNode('//PropertyGroup/Edition').InnerText -eq 'ultra'){
+        $project.SelectSingleNode('//PropertyGroup/Product').InnerText
+    }else{'PureTune'}
+    if(!$product -or $ver.ProductName -ne $product -or !$ver.CompanyName -or !$ver.FileDescription -or !$ver.LegalCopyright){throw 'Invalid PE version resources'}
+    if($filename -ne "PureTune-$version-Setup-x64.exe" -or $ver.ProductVersion -ne $version -or $ver.FileVersion -ne "$version.0"){throw 'Installer version does not match the project'}
     Write-Output "SHA-256 and version resources passed for $filename"
     & dotnet run --project .\tests\QueueChecks\QueueChecks.csproj -c Release --artifacts-path "$PSScriptRoot\build\checks" -p:NuGetAudit=false
     if($LASTEXITCODE -ne 0){throw 'Player regression tests failed'}
