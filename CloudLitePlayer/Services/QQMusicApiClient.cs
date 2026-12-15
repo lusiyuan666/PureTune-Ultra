@@ -2615,11 +2615,49 @@ public sealed class QQMusicApiClient : IDisposable
             new ListenTarget(MusicSource.QQ, id, mid, owner, LoginGeneration);
     }
 
-    // All reporting is isolated from the authenticated music API. Never forward login cookies.
+    // Use an isolated transport so changing the live cookie jar cannot silently change
+    // the account on a queued write. Only the music API receives the captured cookies.
     private static readonly HttpClient ReportClient = new(new HttpClientHandler
         { UseCookies = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
     private readonly HttpClient _reportTransport;
     private readonly string _reportGuid = Random.Shared.NextInt64(1000000000, 10000000000).ToString();
+
+    // An HTTP 200 (or a successful stat6 ping) says nothing about the history write.
+    // Check the gateway, module and method results, including missing/malformed fields.
+    internal static bool AcceptedRecentPlay(JsonElement root)
+    {
+        static bool Zero(JsonElement parent, string name) =>
+            parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value) &&
+            (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) && n == 0 ||
+             value.ValueKind == JsonValueKind.String && value.GetString() == "0");
+        return Zero(root, "code") && root.TryGetProperty("req_1", out var result) && Zero(result, "code") &&
+            result.TryGetProperty("data", out var data) && Zero(data, "ret");
+    }
+
+    private async Task<bool> WriteRecentPlayAsync(ListeningReport report, long id, CancellationToken ct)
+    {
+        var target = report.Target;
+        if (report.StartedAt <= 0) return false;
+        var item = new { id = id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            type = 2, lastTime = report.StartedAt, listenCnt = 1, auxillaryID = target.Mid };
+        var body = AndroidEnvelope("music.musicasset.PlayRecentlyWrite", "ReportPlayRecentlyInfo",
+            new { data = new[] { item } });
+        using var request = new HttpRequestMessage(HttpMethod.Post, MusicuUrl)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
+        };
+        request.Headers.Referrer = new Uri("https://y.qq.com/");
+        request.Headers.UserAgent.ParseAdd(_http.DefaultRequestHeaders.UserAgent.ToString());
+        var cookies = _cookies.GetCookieHeader(new Uri(MusicuUrl));
+        if (string.IsNullOrEmpty(cookies) || target != CaptureListenTarget(target.Id, target.Mid)) return false;
+        request.Headers.Add("Cookie", cookies);
+        ct.ThrowIfCancellationRequested();
+        // Non-idempotent. Never repost after a timeout or an ambiguous acknowledgement.
+        using var response = await _reportTransport.SendAsync(request, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) return false;
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        return AcceptedRecentPlay(doc.RootElement) && target == CaptureListenTarget(target.Id, target.Mid);
+    }
 
     internal async Task<bool> ReportListeningAsync(ListeningReport report, CancellationToken ct)
     {
@@ -2635,27 +2673,13 @@ public sealed class QQMusicApiClient : IDisposable
                 GetString(song, "mid") != target.Mid) return false;
             id = GetLong(song, "id");
         }
-        if (id is <= 0 or > uint.MaxValue) return false;
+        if (id is <= 0 or > uint.MaxValue || !Current()) return false;
+        if (report.IsStart) return await WriteRecentPlayAsync(report, id, ct).ConfigureAwait(false);
+
+        // The end event reports duration only. A second history write would double-count the song.
         var owner = target.Account.TrimStart('o', '0');
         if (owner.Length == 0 || !owner.All(char.IsAsciiDigit)) return false;
         const string endpoint = "https://stat6.y.qq.com/pc/fcgi-bin/cgi_music_webreport.fcg";
-        if (!Current()) return false;
-        if (report.IsStart)
-        {
-            var now = DateTimeOffset.UtcNow;
-            var payload = new {
-                common = new { _appid = "qqmusic", _uid = owner, _platform = 11, _account_source = "0",
-                    _channelid = "", _os = "pc", _app = "pc", _opertime = now.ToUnixTimeSeconds(), _network_type = "" },
-                items = new[] { new { cmd = "25", int1 = 3, str1 = "", int2 = id, str2 = "PC", int3 = 0,
-                    str3 = "other", int4 = 0, str5 = "", str6 = $"{now.ToUnixTimeMilliseconds()}{Random.Shared.Next(100000000, 1000000000)}",
-                    str7 = "", str8 = "", str9 = "", str10 = "" } }
-            };
-            using var body = new StringContent(JsonSerializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json");
-            using var result = await _reportTransport.PostAsync("https://stat6.y.qq.com/sdk/fcgi-bin/sdk.fcg", body, ct)
-                .ConfigureAwait(false);
-            return result.IsSuccessStatusCode && Current();
-        }
-        if (!Current()) return false;
         var url = $"{endpoint}?Count=1&Fqq={owner}&Fguid={_reportGuid}&Ffromtag1=10050&Ffromtag2={id}" +
             $"&Fsong_id={id}&Fplay_time={report.Seconds}&Fstart_time={report.StartedAt}&Ftype=3&Fversion=1&Fid1=0";
         using var request = new HttpRequestMessage(HttpMethod.Get, url);

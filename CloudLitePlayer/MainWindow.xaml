@@ -5185,8 +5185,8 @@
                                     </Grid>
                                     <Grid Margin="0,4,0,9">
                                         <StackPanel Margin="0,0,54,0">
-                                            <TextBlock Text="向 QQ 音乐提交收听记录" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="实际收听满 15 秒后提交给 QQ 音乐，平台可能不显示这次播放。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                            <TextBlock Text="同步 QQ 音乐最近播放" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="使用 QQ 音源实际收听满 15 秒后同步。官方客户端显示可能有延迟。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                         </StackPanel>
                                         <CheckBox x:Name="QqListeningBox" HorizontalAlignment="Right" Style="{StaticResource MinimalToggleSwitchStyle}" Click="ListeningSetting_Click"/>
                                     </Grid>

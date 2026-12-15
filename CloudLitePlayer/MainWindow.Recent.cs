@@ -112,9 +112,8 @@ public partial class MainWindow
 
     private void DisplayHistory(List<TrackItem> rows, MusicSource? source)
     {
-        ViewSubtitleText.Text = source == MusicSource.QQ
-            ? $"QQ 音乐 · 平台返回 {rows.Count} 首，可能不含本机播放"
-            : source.HasValue ? $"{PlatformName(source.Value)} · 平台返回 {rows.Count} 首，按最近播放排序"
+        ViewSubtitleText.Text = source.HasValue
+            ? $"{PlatformName(source.Value)} · 平台返回 {rows.Count} 首，按最近播放排序"
             : rows.Count == 0 ? "播放歌曲后自动记录，最多保留 100 首" : $"本机最近 {rows.Count} 首 · 含本地音乐";
         ReplaceCurrentTracks(rows);
     }
