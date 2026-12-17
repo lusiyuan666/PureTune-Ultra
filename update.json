@@ -1,11 +1,11 @@
 {
-  "version": "1.2.25",
+  "version": "1.2.31",
   "channel": "stable",
-  "publishedAt": "2026-12-15T16:31:18.5327062+00:00",
-  "notes": "修复 QQ 音乐最近播放未同步的问题。使用 QQ 音源实际收听满 15 秒后同步到当前账号，暂停、续播和拖动进度条不会重复计数。原有开关偏好保留。QQ 音乐电脑版可能缓存旧列表，若未刷新可正常退出再打开。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.25/PureTune-1.2.25-Setup-x64.exe",
-  "sha256": "e31c7610639df18e2aacf7ab2ad185eacffe7e54b0d5fdd3859fc2800fe01537",
-  "size": 94295735,
+  "publishedAt": "2026-12-17T15:13:34.6618801+00:00",
+  "notes": "修复切歌后 Windows 任务栏和系统媒体卡片残留旧歌名、封面的问题，优化主页及歌词页大幅拖动时的流畅度，校正 SQ、HQ 字标。新增歌曲评论、经典歌词背景与游戏后台省内存选项。更新说明可立即关闭。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.31/PureTune-1.2.31-Setup-x64.exe",
+  "sha256": "facc59a269ba3267eb9d7d66f9b2a327ae78f01d53b10a9e3a2e686b8375dbd4",
+  "size": 63403794,
   "minVersion": "1.2.13",
   "force": false
 }
