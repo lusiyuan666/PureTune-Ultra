@@ -59,6 +59,16 @@ internal static class LocalMusicChecks
         var pixels = new byte[72 * 72 * 4];
         thumb!.CopyPixels(pixels, 72 * 4, 0);
         Check(pixels[0] == 42, "Decoded image survives disposal of the mapped view");
+        var cover = await cache.GetImageAsync(first, 320);
+        Check(cover != null && cache.SetBackgroundBudget(true) > 0 &&
+              cache.TryGetCached(first, 320) == null && cache.TryGetCached(first, 72) == thumb,
+              "Trim large images and retain recent thumbnails");
+        Check(await cache.GetImageAsync(third, 320) != null && cache.TryGetCached(third, 320) == null,
+              "Background decode must not refill the foreground pool");
+        cache.SetBackgroundBudget(false);
+        var restored = await cache.GetImageAsync(first, 320);
+        Check(restored != null && cache.TryGetCached(first, 320) == restored, "Restore cache budget");
+        Console.WriteLine("PASS background artwork eviction, skip and restore");
     }
 
     public static async Task Run()

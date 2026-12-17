@@ -19,7 +19,8 @@ def publish(work, mode):
         "dotnet", "publish", APP / "CloudLitePlayer.csproj", "-c", "Release",
         "-r", "win-x64", "--self-contained", "true", "--artifacts-path", obj, "-o", dest,
         "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true",
-        "-p:EnableCompressionInSingleFile=true", "-p:DebugType=None", "-p:DebugSymbols=false",
+        # Map assemblies from disk. Runtime decompression pins a private copy for the whole session.
+        "-p:EnableCompressionInSingleFile=false", "-p:DebugType=None", "-p:DebugSymbols=false",
         "-p:CETCompat=" + ("true" if mode == "Standard" else "false"),
     ], check=True)
     obj.rename(work / ("artifacts-" + mode))

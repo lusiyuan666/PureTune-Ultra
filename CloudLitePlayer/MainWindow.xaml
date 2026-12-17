@@ -32,23 +32,37 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <Geometry x:Key="CommentBubble">M6,3 H18 Q22,3 22,7 V14 Q22,18 18,18 H11 L5,22 V18 Q2,17 2,14 V7 Q2,3 6,3 Z M7,9 H17 M7,13 H13</Geometry>
+        <Style x:Key="FrostFinish" TargetType="Border">
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="Background" Value="{DynamicResource ScreenDither}"/>
+            <Setter Property="Opacity" Value="0.008"/>
+            <Setter Property="RenderOptions.BitmapScalingMode" Value="NearestNeighbor"/>
+        </Style>
+        <Style x:Key="GlassFinish" TargetType="Border" BasedOn="{StaticResource FrostFinish}">
+            <Setter Property="Visibility" Value="{DynamicResource GlassDitherVisibility}"/>
+        </Style>
         <!-- Same optical width at every tier so switching cannot move the progress rail. -->
         <Style x:Key="QualityMark" TargetType="ContentControl">
-            <Setter Property="Width" Value="32"/>
-            <Setter Property="Height" Value="17"/>
+            <Setter Property="Width" Value="36"/>
+            <Setter Property="Height" Value="19"/>
             <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI"/>
-            <Setter Property="FontSize" Value="10.5"/>
-            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontStyle" Value="Normal"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="IsHitTestVisible" Value="False"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ContentControl">
-                        <Border CornerRadius="4" BorderBrush="{TemplateBinding Foreground}" BorderThickness="1.15" Padding="1.5,0">
-                            <Viewbox Stretch="Uniform" StretchDirection="DownOnly">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Grid>
+                            <Border CornerRadius="10" Background="{TemplateBinding Foreground}" Opacity="0.10"/>
+                            <Viewbox Stretch="Uniform" StretchDirection="DownOnly" Margin="2,0,3,2">
+                                <TextBlock Text="{TemplateBinding Content}" TextAlignment="Center"
+                                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                                         TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale"/>
                             </Viewbox>
-                        </Border>
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -129,42 +143,47 @@
         </RadialGradientBrush>
 
         <!-- Ambient Fluid Glow Storyboard (Frame rate dynamically controlled by TargetFps setting) -->
-        <Storyboard x:Key="AmbientGlowStoryboard" RepeatBehavior="Forever" AutoReverse="True">
+        <Storyboard x:Key="AmbientGlowStoryboard">
+            <!-- Independent return times keep shorter axes moving throughout the cycle. -->
             <DoubleAnimation Storyboard.TargetName="Blob1Translate" Storyboard.TargetProperty="X"
-                             From="-80" To="140" Duration="0:0:18">
-                <DoubleAnimation.EasingFunction>
-                    <SineEase EasingMode="EaseInOut"/>
-                </DoubleAnimation.EasingFunction>
+                From="-100" To="162" Duration="0:0:11" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
             </DoubleAnimation>
             <DoubleAnimation Storyboard.TargetName="Blob1Translate" Storyboard.TargetProperty="Y"
-                             From="-60" To="90" Duration="0:0:15">
-                <DoubleAnimation.EasingFunction>
-                    <SineEase EasingMode="EaseInOut"/>
-                </DoubleAnimation.EasingFunction>
+                From="-78" To="109" Duration="0:0:9" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
             </DoubleAnimation>
             <DoubleAnimation Storyboard.TargetName="Blob2Translate" Storyboard.TargetProperty="X"
-                             From="120" To="-110" Duration="0:0:22">
-                <DoubleAnimation.EasingFunction>
-                    <SineEase EasingMode="EaseInOut"/>
-                </DoubleAnimation.EasingFunction>
+                From="142" To="-133" Duration="0:0:14" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
             </DoubleAnimation>
             <DoubleAnimation Storyboard.TargetName="Blob2Translate" Storyboard.TargetProperty="Y"
-                             From="80" To="-90" Duration="0:0:19">
-                <DoubleAnimation.EasingFunction>
-                    <SineEase EasingMode="EaseInOut"/>
-                </DoubleAnimation.EasingFunction>
+                From="96" To="-105" Duration="0:0:12" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
             </DoubleAnimation>
             <DoubleAnimation Storyboard.TargetName="Blob3Translate" Storyboard.TargetProperty="X"
-                             From="-50" To="100" Duration="0:0:16">
-                <DoubleAnimation.EasingFunction>
-                    <SineEase EasingMode="EaseInOut"/>
-                </DoubleAnimation.EasingFunction>
+                From="-68" To="126" Duration="0:0:10" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
             </DoubleAnimation>
             <DoubleAnimation Storyboard.TargetName="Blob3Translate" Storyboard.TargetProperty="Y"
-                             From="110" To="-70" Duration="0:0:21">
-                <DoubleAnimation.EasingFunction>
-                    <SineEase EasingMode="EaseInOut"/>
-                </DoubleAnimation.EasingFunction>
+                From="132" To="-88" Duration="0:0:13" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetName="Blob4Translate" Storyboard.TargetProperty="X"
+                From="65" To="-95" Duration="0:0:9" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetName="Blob4Translate" Storyboard.TargetProperty="Y"
+                From="-84" To="68" Duration="0:0:15" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetName="Mesh1Translate" Storyboard.TargetProperty="X"
+                From="-36" To="36" Duration="0:0:8" BeginTime="-0:0:4" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+            <DoubleAnimation Storyboard.TargetName="Mesh1Translate" Storyboard.TargetProperty="Y"
+                From="-23" To="23" Duration="0:0:12" BeginTime="-0:0:6" AutoReverse="True" RepeatBehavior="Forever">
+                <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
             </DoubleAnimation>
         </Storyboard>
 
@@ -469,9 +488,9 @@
                     <Image x:Name="LocalWallpaper" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="LowQuality"/>
                 </Grid>
             </Grid>
-            <!-- 1:1 Native-Pixel Anti-Banding Dither Layer (TileMode=Tile, Stretch=None, Opacity ~0.016) -->
+            <!-- 1:1 Native-Pixel Anti-Banding Dither Layer (one sample per monitor pixel) -->
             </Grid>
-            <Border x:Name="ShellDitherLayer" Opacity="0.016" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+            <Border x:Name="ShellDitherLayer" IsHitTestVisible="False" Background="{DynamicResource ScreenDither}" Opacity="0.012" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
         </Grid>
 
         <!-- Main Application Shell (Full-Bleed Scrollable Canvas + True Frosted Liquid-Glass Floating Sidebar & Bottom Pill) -->
@@ -1178,18 +1197,22 @@
                                                             <Border.Style>
                                                                 <Style TargetType="Border">
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Track.IsPlaying}" Value="True">
-                                                                            <DataTrigger.EnterActions>
+                                                                        <MultiDataTrigger>
+                                                                            <MultiDataTrigger.Conditions>
+                                                                                <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                                <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
+                                                                            </MultiDataTrigger.Conditions>
+                                                                            <MultiDataTrigger.EnterActions>
                                                                                 <BeginStoryboard x:Name="StatsEq1Sb">
                                                                                     <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
                                                                                         <DoubleAnimation Storyboard.TargetProperty="Height" From="3.2" To="13" Duration="0:0:0.42"/>
                                                                                     </Storyboard>
                                                                                 </BeginStoryboard>
-                                                                            </DataTrigger.EnterActions>
-                                                                            <DataTrigger.ExitActions>
-                                                                                <StopStoryboard BeginStoryboardName="StatsEq1Sb"/>
-                                                                            </DataTrigger.ExitActions>
-                                                                        </DataTrigger>
+                                                                            </MultiDataTrigger.EnterActions>
+                                                                            <MultiDataTrigger.ExitActions>
+                                                                                <RemoveStoryboard BeginStoryboardName="StatsEq1Sb"/>
+                                                                            </MultiDataTrigger.ExitActions>
+                                                                        </MultiDataTrigger>
                                                                     </Style.Triggers>
                                                                 </Style>
                                                             </Border.Style>
@@ -1198,18 +1221,22 @@
                                                             <Border.Style>
                                                                 <Style TargetType="Border">
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Track.IsPlaying}" Value="True">
-                                                                            <DataTrigger.EnterActions>
+                                                                        <MultiDataTrigger>
+                                                                            <MultiDataTrigger.Conditions>
+                                                                                <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                                <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
+                                                                            </MultiDataTrigger.Conditions>
+                                                                            <MultiDataTrigger.EnterActions>
                                                                                 <BeginStoryboard x:Name="StatsEq2Sb">
                                                                                     <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
                                                                                         <DoubleAnimation Storyboard.TargetProperty="Height" From="12.4" To="3.6" Duration="0:0:0.34"/>
                                                                                     </Storyboard>
                                                                                 </BeginStoryboard>
-                                                                            </DataTrigger.EnterActions>
-                                                                            <DataTrigger.ExitActions>
-                                                                                <StopStoryboard BeginStoryboardName="StatsEq2Sb"/>
-                                                                            </DataTrigger.ExitActions>
-                                                                        </DataTrigger>
+                                                                            </MultiDataTrigger.EnterActions>
+                                                                            <MultiDataTrigger.ExitActions>
+                                                                                <RemoveStoryboard BeginStoryboardName="StatsEq2Sb"/>
+                                                                            </MultiDataTrigger.ExitActions>
+                                                                        </MultiDataTrigger>
                                                                     </Style.Triggers>
                                                                 </Style>
                                                             </Border.Style>
@@ -1218,18 +1245,22 @@
                                                             <Border.Style>
                                                                 <Style TargetType="Border">
                                                                     <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Track.IsPlaying}" Value="True">
-                                                                            <DataTrigger.EnterActions>
+                                                                        <MultiDataTrigger>
+                                                                            <MultiDataTrigger.Conditions>
+                                                                                <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                                <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
+                                                                            </MultiDataTrigger.Conditions>
+                                                                            <MultiDataTrigger.EnterActions>
                                                                                 <BeginStoryboard x:Name="StatsEq3Sb">
                                                                                     <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
                                                                                         <DoubleAnimation Storyboard.TargetProperty="Height" From="4.5" To="12.4" Duration="0:0:0.50"/>
                                                                                     </Storyboard>
                                                                                 </BeginStoryboard>
-                                                                            </DataTrigger.EnterActions>
-                                                                            <DataTrigger.ExitActions>
-                                                                                <StopStoryboard BeginStoryboardName="StatsEq3Sb"/>
-                                                                            </DataTrigger.ExitActions>
-                                                                        </DataTrigger>
+                                                                            </MultiDataTrigger.EnterActions>
+                                                                            <MultiDataTrigger.ExitActions>
+                                                                                <RemoveStoryboard BeginStoryboardName="StatsEq3Sb"/>
+                                                                            </MultiDataTrigger.ExitActions>
+                                                                        </MultiDataTrigger>
                                                                     </Style.Triggers>
                                                                 </Style>
                                                             </Border.Style>
@@ -1707,18 +1738,22 @@
                                                         <Border.Style>
                                                             <Style TargetType="Border">
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                                        <DataTrigger.EnterActions>
+                                                                    <MultiDataTrigger>
+                                                                        <MultiDataTrigger.Conditions>
+                                                                            <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                            <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
+                                                                        </MultiDataTrigger.Conditions>
+                                                                        <MultiDataTrigger.EnterActions>
                                                                             <BeginStoryboard x:Name="EqBar1Sb">
                                                                                 <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
                                                                                     <DoubleAnimation Storyboard.TargetProperty="Height" From="3.2" To="13" Duration="0:0:0.42"/>
                                                                                 </Storyboard>
                                                                             </BeginStoryboard>
-                                                                        </DataTrigger.EnterActions>
-                                                                        <DataTrigger.ExitActions>
-                                                                            <StopStoryboard BeginStoryboardName="EqBar1Sb"/>
-                                                                        </DataTrigger.ExitActions>
-                                                                    </DataTrigger>
+                                                                        </MultiDataTrigger.EnterActions>
+                                                                        <MultiDataTrigger.ExitActions>
+                                                                            <RemoveStoryboard BeginStoryboardName="EqBar1Sb"/>
+                                                                        </MultiDataTrigger.ExitActions>
+                                                                    </MultiDataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </Border.Style>
@@ -1727,18 +1762,22 @@
                                                         <Border.Style>
                                                             <Style TargetType="Border">
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                                        <DataTrigger.EnterActions>
+                                                                    <MultiDataTrigger>
+                                                                        <MultiDataTrigger.Conditions>
+                                                                            <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                            <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
+                                                                        </MultiDataTrigger.Conditions>
+                                                                        <MultiDataTrigger.EnterActions>
                                                                             <BeginStoryboard x:Name="EqBar2Sb">
                                                                                 <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
                                                                                     <DoubleAnimation Storyboard.TargetProperty="Height" From="12.4" To="3.6" Duration="0:0:0.34"/>
                                                                                 </Storyboard>
                                                                             </BeginStoryboard>
-                                                                        </DataTrigger.EnterActions>
-                                                                        <DataTrigger.ExitActions>
-                                                                            <StopStoryboard BeginStoryboardName="EqBar2Sb"/>
-                                                                        </DataTrigger.ExitActions>
-                                                                    </DataTrigger>
+                                                                        </MultiDataTrigger.EnterActions>
+                                                                        <MultiDataTrigger.ExitActions>
+                                                                            <RemoveStoryboard BeginStoryboardName="EqBar2Sb"/>
+                                                                        </MultiDataTrigger.ExitActions>
+                                                                    </MultiDataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </Border.Style>
@@ -1747,18 +1786,22 @@
                                                         <Border.Style>
                                                             <Style TargetType="Border">
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                                        <DataTrigger.EnterActions>
+                                                                    <MultiDataTrigger>
+                                                                        <MultiDataTrigger.Conditions>
+                                                                            <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                            <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
+                                                                        </MultiDataTrigger.Conditions>
+                                                                        <MultiDataTrigger.EnterActions>
                                                                             <BeginStoryboard x:Name="EqBar3Sb">
                                                                                 <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
                                                                                     <DoubleAnimation Storyboard.TargetProperty="Height" From="4.5" To="12.4" Duration="0:0:0.50"/>
                                                                                 </Storyboard>
                                                                             </BeginStoryboard>
-                                                                        </DataTrigger.EnterActions>
-                                                                        <DataTrigger.ExitActions>
-                                                                            <StopStoryboard BeginStoryboardName="EqBar3Sb"/>
-                                                                        </DataTrigger.ExitActions>
-                                                                    </DataTrigger>
+                                                                        </MultiDataTrigger.EnterActions>
+                                                                        <MultiDataTrigger.ExitActions>
+                                                                            <RemoveStoryboard BeginStoryboardName="EqBar3Sb"/>
+                                                                        </MultiDataTrigger.ExitActions>
+                                                                    </MultiDataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </Border.Style>
@@ -2317,6 +2360,7 @@
                             </Rectangle.Fill>
                         </Rectangle>
                         <Border x:Name="SidebarGlassTint" Background="#73FFFFFF"/>
+                        <Border Style="{StaticResource GlassFinish}"/>
                             <Border x:Name="SidebarTopHighlight" Height="4" VerticalAlignment="Top"
                                     IsHitTestVisible="False" Background="{StaticResource SidebarGlassReflection}"/>
                     </Grid>
@@ -2578,16 +2622,22 @@
                             </Grid>
                         </Button>
 
-                        <Button x:Name="NavLikedBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
-                                ToolTip="我喜欢的音乐" Style="{StaticResource SidebarGlassButton}" Click="NavLiked_Click">
+                        <Button x:Name="NavStatsBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
+                                ToolTip="最近播放" Style="{StaticResource SidebarGlassButton}" Click="NavStats_Click">
                             <Grid Width="230" HorizontalAlignment="Left">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="3"/>
                                     <ColumnDefinition Width="40"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <Path Grid.Column="1" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{DynamicResource ThemeTextPrimary}" Data="{StaticResource IconHeartOutlineGeometry}"/>
-                                <TextBlock x:Name="NavLikedText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="我喜欢的音乐" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                <Viewbox Grid.Column="1" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path x:Name="NavStatsGlyph" Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.8"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Data="M12,3.5 A8.5,8.5 0 1 0 12,20.5 A8.5,8.5 0 1 0 12,3.5 Z M12,7.6 L12,12.2 L15.5,14.2"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock x:Name="NavStatsText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="最近播放" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                             </Grid>
                         </Button>
 
@@ -2613,22 +2663,16 @@
                             </Grid>
                         </Button>
 
-                        <Button x:Name="NavStatsBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
-                                ToolTip="最近播放" Style="{StaticResource SidebarGlassButton}" Click="NavStats_Click">
+                        <Button x:Name="NavLikedBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
+                                ToolTip="我喜欢的音乐" Style="{StaticResource SidebarGlassButton}" Click="NavLiked_Click">
                             <Grid Width="230" HorizontalAlignment="Left">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="3"/>
                                     <ColumnDefinition Width="40"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <Viewbox Grid.Column="1" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <Canvas Width="24" Height="24">
-                                        <Path x:Name="NavStatsGlyph" Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.8"
-                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                              Data="M12,3.5 A8.5,8.5 0 1 0 12,20.5 A8.5,8.5 0 1 0 12,3.5 Z M12,7.6 L12,12.2 L15.5,14.2"/>
-                                    </Canvas>
-                                </Viewbox>
-                                <TextBlock x:Name="NavStatsText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="最近播放" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                <Path Grid.Column="1" Width="16" Height="16" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="{DynamicResource ThemeTextPrimary}" Data="{StaticResource IconHeartOutlineGeometry}"/>
+                                <TextBlock x:Name="NavLikedText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="我喜欢的音乐" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                             </Grid>
                         </Button>
                     </StackPanel>
@@ -3029,7 +3073,7 @@
                 <Border Grid.Column="0" Width="{Binding ActualWidth, ElementName=SidebarLayoutSpacer}"
                         SizeChanged="PlayerGlassLayout_SizeChanged" IsHitTestVisible="False"/>
                 <Grid x:Name="TopPlayerBarHost" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                   Height="56" MinWidth="600" MaxWidth="780" Width="Auto">
+                   Height="56" MinWidth="600" MaxWidth="812" Width="Auto">
                 <Grid.RenderTransform>
                     <TranslateTransform x:Name="TopPlayerBarTranslate" X="0"/>
                 </Grid.RenderTransform>
@@ -3068,6 +3112,7 @@
                             </Rectangle>
                         </Border>
                         <Border x:Name="PlayerPillGlassTint" Background="#73FFFFFF"/>
+                        <Border Style="{StaticResource GlassFinish}"/>
                             <Border CornerRadius="27" BorderThickness="1" BorderBrush="{DynamicResource GlassReturnEdge}" IsHitTestVisible="False"/>
                     </Grid>
 
@@ -3223,17 +3268,19 @@
         </Button>
                             <Button x:Name="MiniQualityBadge" Style="{StaticResource IconButtonStyle}" Width="40" Height="34"
                             Padding="0" ToolTip="选择音质" AutomationProperties.Name="选择音质" Click="QualityBtn_Click">
-                        <Grid>
-                            <ContentControl x:Name="MiniQualityMark" Style="{StaticResource QualityMark}" Foreground="{DynamicResource ThemeIconFill}"/>
-                            <Ellipse x:Name="MiniQualityDifference" Width="5" Height="5" Visibility="Collapsed" IsHitTestVisible="False"
-                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0" Fill="{DynamicResource ThemeAccentBrush}"/>
-                        </Grid>
+                        <ContentControl x:Name="MiniQualityMark" Style="{StaticResource QualityMark}" Foreground="{DynamicResource ThemeIconFill}"/>
                     </Button>
                     <Button x:Name="MiniAddBtn" Width="32" Height="34" Padding="0" IsEnabled="False"
                             ToolTip="喜欢或添加到歌单" AutomationProperties.Name="喜欢或添加到歌单"
                             Style="{StaticResource IconButtonStyle}" Click="MiniAdd_Click">
                         <Path Data="M1,8 H15 M8,1 V15" Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="1.8"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Button>
+                    <Button x:Name="MiniCommentsButton" Width="32" Height="34" Padding="0" ToolTip="歌曲评论"
+                            AutomationProperties.Name="歌曲评论" Style="{StaticResource IconButtonStyle}" Click="MiniComments_Click">
+                        <Path Data="{StaticResource CommentBubble}" Stroke="{DynamicResource ThemeIconFill}"
+                              StrokeThickness="1.6" Width="16" Height="16" Stretch="Uniform"
+                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                     </Button>
                     <Button x:Name="QueueBtn" Width="32" Height="30" Margin="2,0,0,0"
                                     ToolTip="待播清单 / 播放队列" Style="{StaticResource IconButtonStyle}" Click="QueueBtn_Click">
@@ -3271,22 +3318,18 @@
 
                 <!-- These album textures are already filtered. A second low-res cache quantizes smooth gradients. -->
                 <Grid x:Name="LyricsMeshLayer" IsHitTestVisible="False" Opacity="1" ClipToBounds="True">
-                    <Image x:Name="LyricsMeshPrevImage" Stretch="UniformToFill" RenderTransformOrigin="0.5,0.5"
-                           Opacity="0" RenderOptions.BitmapScalingMode="Linear">
-                        <Image.RenderTransform>
-                            <ScaleTransform ScaleX="1.10" ScaleY="1.10"/>
-                        </Image.RenderTransform>
-                    </Image>
-                    <Image x:Name="LyricsMeshImage1" Stretch="UniformToFill" RenderTransformOrigin="0.5,0.5"
-                           Opacity="1" RenderOptions.BitmapScalingMode="Linear">
-                        <Image.RenderTransform>
+                    <Grid x:Name="AlbumMotionPlane" RenderTransformOrigin="0.5,0.5">
+                        <!-- Crossfade settles on Prev. Both layers must share the same moving frame. -->
+                        <Grid.RenderTransform>
                             <TransformGroup>
                                 <ScaleTransform x:Name="Mesh1Scale" ScaleX="1.10" ScaleY="1.10"/>
                                 <RotateTransform x:Name="Mesh1Rotate" Angle="0"/>
-                                <TranslateTransform x:Name="Mesh1Translate" X="0" Y="0"/>
+                                <TranslateTransform x:Name="Mesh1Translate"/>
                             </TransformGroup>
-                        </Image.RenderTransform>
-                    </Image>
+                        </Grid.RenderTransform>
+                        <Image x:Name="LyricsMeshPrevImage" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="Linear"/>
+                        <Image x:Name="LyricsMeshImage1" Stretch="UniformToFill" Opacity="1" RenderOptions.BitmapScalingMode="Linear"/>
+                    </Grid>
                     <Image x:Name="LyricsMeshImage2" Visibility="Collapsed" Stretch="UniformToFill" RenderTransformOrigin="0.5,0.5"
                            Opacity="0" RenderOptions.BitmapScalingMode="Linear">
                         <Image.RenderTransform>
@@ -3396,7 +3439,7 @@
                     </Border>
                 </Grid>
                 <Border x:Name="LyricVeil" IsHitTestVisible="False"/>
-                <Border x:Name="LyricsDitherLayer" IsHitTestVisible="False" Opacity="0.009" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                <Border x:Name="LyricsDitherLayer" IsHitTestVisible="False" Background="{DynamicResource ScreenDither}" Opacity="0.012" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
             </Grid>
 
             <!-- Two-Column Full-Height Apple Music Layout (Centered MaxWidth for balanced Fullscreen proportion) -->
@@ -3444,9 +3487,10 @@
                             <Border Opacity="0.16" IsHitTestVisible="False">
                                 <Border.CacheMode><BitmapCache RenderAtScale="0.5"/></Border.CacheMode>
                                 <Image Source="{Binding Source, ElementName=BigCoverImage}" Stretch="UniformToFill" Margin="-16">
-                                    <Image.Effect><BlurEffect Radius="12" RenderingBias="Performance"/></Image.Effect>
+                                    <Image.Effect><BlurEffect Radius="12" RenderingBias="Quality"/></Image.Effect>
                                 </Image>
                             </Border>
+                            <Border Style="{StaticResource FrostFinish}" CornerRadius="22"/>
                             <Border CornerRadius="22" BorderThickness="1" BorderBrush="{StaticResource GlassRim}" Background="#09000000"/>
                             <Grid Margin="13,12,2,9">
                                 <Grid.RowDefinitions>
@@ -3463,16 +3507,20 @@
                                         <TextBlock x:Name="CoverQueueArtist" Foreground="{DynamicResource LyricSecondary}" FontSize="12" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                     <Button Grid.Column="2" Width="28" Height="28" Content="⌄" Foreground="{DynamicResource LyricInk}" FontSize="17"
-                                            ToolTip="收起播放列表" AutomationProperties.Name="收起播放列表" Style="{StaticResource IconButtonStyle}" Click="CoverQueue_Click"/>
+                                            x:Name="CoverPanelClose" ToolTip="收起播放列表" AutomationProperties.Name="收起播放列表" Style="{StaticResource IconButtonStyle}" Click="CloseCoverPanel_Click"/>
                                 </Grid>
-                                <DockPanel Grid.Row="1" Margin="3,9,15,5">
+                                <ContentControl x:Name="CoverCommentsHost" Grid.Row="1" Grid.RowSpan="2" Margin="0,7,10,0"
+                                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Visibility="Collapsed"/>
+                                <Grid x:Name="CoverQueueContent" Grid.Row="1" Grid.RowSpan="2">
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" Margin="3,9,15,5">
                                     <TextBlock Text="播放列表" Foreground="{DynamicResource LyricInk}" FontWeight="SemiBold" FontSize="13.5"/>
                                 <Button x:Name="MultiCoverQueue" DockPanel.Dock="Right" Margin="5,0,0,0" Tag="Queue" Content="多选" Padding="6,1" Foreground="{DynamicResource LyricInk}" FontSize="11" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="MultiSelect_Click"/>
                                 <Button x:Name="CoverClearButton" DockPanel.Dock="Right" Content="清空" Padding="7,1" Margin="6,0,0,0"
                                         ToolTip="清空待播清单" FontSize="11" Foreground="{DynamicResource LyricInk}" Style="{StaticResource IconButtonStyle}" Click="QueueClear_Click"/>
                                     <TextBlock x:Name="CoverQueueCount" Foreground="{DynamicResource LyricSecondary}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ListBox x:Name="CoverQueueList" PreviewMouseRightButtonUp="QueueRow_RightClick" Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                <ListBox x:Name="CoverQueueList" PreviewMouseRightButtonUp="QueueRow_RightClick" Grid.Row="1" Background="Transparent" BorderThickness="0"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                          ScrollViewer.CanContentScroll="True" VirtualizingPanel.CacheLength="1.5,1.5" VirtualizingPanel.CacheLengthUnit="Page"
                                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
@@ -3615,9 +3663,10 @@
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
-                                <Button x:Name="LocateCoverQueueButton" Grid.Row="2" Style="{StaticResource LocatePlayingStyle}"
+                                <Button x:Name="LocateCoverQueueButton" Grid.Row="1" Style="{StaticResource LocatePlayingStyle}"
                                         Margin="3,0,0,4" Foreground="{DynamicResource LyricInk}" Background="{DynamicResource LyricQueueTint}" Visibility="Collapsed" Click="LocatePlaying_Click"/>
-                                <TextBlock x:Name="CoverQueueEmpty" Text="播放列表为空" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource LyricSecondary}" Visibility="Collapsed"/>
+                                <TextBlock x:Name="CoverQueueEmpty" Text="播放列表为空" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource LyricSecondary}" Visibility="Collapsed"/>
+                                </Grid>
                             </Grid>
                         </Grid>
                         <Grid x:Name="CoverQueueArtwork" RenderTransformOrigin="0,0">
@@ -3769,11 +3818,7 @@
                                     <StackPanel Orientation="Horizontal">
                     <Button x:Name="BigQualityBadge" Style="{StaticResource IconButtonStyle}" Width="40" Height="28"
                                                 Padding="0" ToolTip="选择音质" AutomationProperties.Name="选择音质" Click="QualityBtn_Click">
-                                            <Grid>
-                                                <ContentControl x:Name="BigQualityMark" Style="{StaticResource QualityMark}" Foreground="{DynamicResource LyricInk}"/>
-                                                <Ellipse x:Name="BigQualityDifference" Width="5" Height="5" Visibility="Collapsed" IsHitTestVisible="False"
-                                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0" Fill="{DynamicResource LyricAccent}"/>
-                                            </Grid>
+                                            <ContentControl x:Name="BigQualityMark" Style="{StaticResource QualityMark}" Foreground="{DynamicResource LyricInk}"/>
                                         </Button>
                                         <ToggleButton x:Name="LyricsCoverRhythm" AutomationProperties.Name="歌词页封面律动"
                                    Margin="4,0,0,0" Width="34" Height="28" Cursor="Hand" IsChecked="{Binding IsChecked, ElementName=ChkCoverRhythm, Mode=TwoWay}">
@@ -3843,6 +3888,12 @@
                                             AutomationProperties.Name="播放列表" ToolTip="展开播放列表">
                                         <Path Data="M0,0 H16 V2 H0 Z M0,6.5 H16 V8.5 H0 Z M0,13 H10 V15 H0 Z M12,11 L16,13.5 L12,16 Z" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" Fill="{DynamicResource LyricInk}"/>
                                 </Button>
+                    <Button x:Name="CoverCommentsButton" Width="34" Height="36" Padding="0" ToolTip="展开歌曲评论"
+                            AutomationProperties.Name="歌曲评论" Style="{StaticResource IconButtonStyle}" Click="CoverComments_Click">
+                        <Path Data="{StaticResource CommentBubble}" Stroke="{DynamicResource LyricInk}"
+                              StrokeThickness="1.6" Width="16" Height="16" Stretch="Uniform"
+                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Button>
                 </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                 <Button Width="42" Height="44" ToolTip="上一首"
@@ -4143,7 +4194,7 @@
                 <Viewbox Stretch="Fill" RenderOptions.BitmapScalingMode="Linear" IsHitTestVisible="False">
                     <Canvas Width="360" Height="54" ClipToBounds="True">
                         <Canvas.Effect>
-                            <BlurEffect Radius="5.5" RenderingBias="Performance"/>
+                            <BlurEffect Radius="5.5" RenderingBias="Quality"/>
                         </Canvas.Effect>
                         <!-- Back broader dreamy tide -->
                         <Path x:Name="LyricsWaveBackPath" Width="360" Height="54" Opacity="0.26">
@@ -4180,10 +4231,11 @@
                     <!-- Frosted Glass Blurred Artist Atmosphere Backdrop -->
                     <Image x:Name="ArtistBioBlurBg" Stretch="UniformToFill" Opacity="0.34" IsHitTestVisible="False">
                         <Image.Effect>
-                            <BlurEffect Radius="44"/>
+                            <BlurEffect Radius="44" RenderingBias="Quality"/>
                         </Image.Effect>
                     </Image>
                     <Border Background="#9E101015" IsHitTestVisible="False"/>
+                    <Border Style="{StaticResource FrostFinish}"/>
 
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
@@ -4272,7 +4324,7 @@
                             </StackPanel>
                             <Button x:Name="WhatsNewCloseBtn" Content="✕" HorizontalAlignment="Right" VerticalAlignment="Top" Width="32" Height="32" FontSize="13"
                                     Foreground="{DynamicResource ThemeTextSecondary}" Background="{DynamicResource ThemeSurfaceBrush}"
-                                    ToolTip="阅读 5 秒后可关闭（Esc）" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                    ToolTip="关闭（Esc）" shell:WindowChrome.IsHitTestVisibleInChrome="True"
                                     Style="{StaticResource IconButtonStyle}" Click="CloseWhatsNew_Click"/>
                         </Grid>
 
@@ -4281,14 +4333,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="自由组合外观" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="黑白底色、强调色、流光、玻璃和歌词外观可以分别调整，支持保存与分享搭配。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="游戏与后台省内存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="反复切回播放器或在游戏中遇到切歌时，会在合适的时机重新检查内存占用。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="更好用的播放栏" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="点击封面、歌名、歌手、时间或中间留白展开歌词。点击扬声器调音量，右键静音。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="后台动画" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="窗口隐藏时停止调度流光和歌词背景动画，重新显示时恢复动画。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="音频控制" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="耳机锁按钮切换声音独占，状态在按钮旁显示。歌词页音质与律动按钮支持悬停查看详情。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="下一首预加载" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="后台省内存模式会在 Data\Temp 临时缓冲下一首，释放时自动清理。网络慢或无法写入时仍可流式播放。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="恢复官方歌单顺序" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="打开歌单后可在设置中操作。按平台顺序恢复本机排序，保留跨平台歌曲，云端歌单不变。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
@@ -4298,16 +4350,10 @@
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
-                                    <Grid>
-                                        <Button HorizontalAlignment="Left" Padding="10,5" Background="{DynamicResource ThemeSurfaceBrush}"
-                                                ToolTip="点击复制 QQ 交流群号" Style="{StaticResource IconButtonStyle}" Click="CopyQQGroup_Click">
-                                            <TextBlock Text="QQ 交流群：760634229（点击复制）" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                        </Button>
-                                        <Button HorizontalAlignment="Right" Padding="10,5" Background="{DynamicResource ThemeSurfaceBrush}"
-                                                ToolTip="{x:Static services:UpdateConfig.Homepage}" Style="{StaticResource IconButtonStyle}" Click="OpenGitHubRepo_Click">
-                                            <TextBlock Text="项目主页 ↗" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource ThemeAccentBrush}"/>
-                                        </Button>
-                                    </Grid>
+                                    <Button HorizontalAlignment="Right" Padding="10,5" Background="{DynamicResource ThemeSurfaceBrush}"
+                                            ToolTip="{x:Static services:UpdateConfig.Homepage}" Style="{StaticResource IconButtonStyle}" Click="OpenGitHubRepo_Click">
+                                        <TextBlock Text="项目主页 ↗" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource ThemeAccentBrush}"/>
+                                    </Button>
                                 </StackPanel>
                             </Border>
                         </ScrollViewer>
@@ -4316,7 +4362,7 @@
                         <Grid Grid.Row="2" Margin="0,16,4,0">
                             <TextBlock Text="仅在每次版本更新后首次打开显示" FontSize="11" Foreground="{DynamicResource ThemeTextSecondary}" VerticalAlignment="Center" Opacity="0.78"/>
                             <Button x:Name="WhatsNewConfirmBtn" HorizontalAlignment="Right" Padding="24,8" Style="{StaticResource AccentButtonStyle}" Click="CloseWhatsNew_Click">
-                                <TextBlock x:Name="WhatsNewConfirmBtnText" Text="请先阅读 (5s)" FontSize="13" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="WhatsNewConfirmBtnText" Text="开始体验" FontSize="13" FontWeight="SemiBold"/>
                             </Button>
                         </Grid>
                     </Grid>
@@ -4530,6 +4576,7 @@
                                     </DockPanel>
                                     <DockPanel Margin="0,4,0,6"><TextBlock VerticalAlignment="Center" Width="82" FontSize="12.5" Text="背景效果"/>
                                         <WrapPanel x:Name="ChoiceLyricsBackdrop" HorizontalAlignment="Right">
+                                            <Button x:Name="ClassicLyricsButton" Content="经典原版" ToolTip="沿用 PureTune 原版 v1.1.0 的深色封面模糊与纯白高亮，仅作用于歌词页" Padding="9,5" Margin="2" FontSize="11.5" Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}" Background="{DynamicResource ThemeSurfaceBrush}" Click="LookChoice" Tag="LyricsBackdrop:Classic"/>
                                             <Button x:Name="LyricsBlurChoice" Content="封面柔焦" ToolTip="柔化专辑图片的轮廓，保留大面积色彩" Padding="9,5" Margin="2" FontSize="11.5" Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}" Background="{DynamicResource ThemeSurfaceBrush}" Click="LookChoice" Tag="LyricsBackdrop:CinematicCover"/>
                                             <Button x:Name="LyricsArtworkChoice" Content="专辑图片模糊" ToolTip="轻度模糊，保留专辑原图的构图和轮廓" Padding="9,5" Margin="2" FontSize="11.5" Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}" Background="{DynamicResource ThemeSurfaceBrush}" Click="LookChoice" Tag="LyricsBackdrop:Artwork"/>
                                             <Button x:Name="LyricsFlowChoice" Content="流光" Padding="9,5" Margin="2" FontSize="11.5" Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}" Background="{DynamicResource ThemeSurfaceBrush}" Click="LookChoice" Tag="LyricsBackdrop:DominantBlur"/>
@@ -4558,9 +4605,9 @@
                                         </DockPanel>
                                     </Border>
                                     <DockPanel Margin="0,6,0,2">
-                                        <Button x:Name="ClassicLyricsButton" DockPanel.Dock="Right" Content="恢复经典歌词" Padding="9,5"
+                                        <Button x:Name="DefaultLyricsButton" DockPanel.Dock="Right" Content="恢复默认柔焦" Padding="9,5"
                                                 FontSize="11.5" Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}"
-                                                Background="{DynamicResource ThemeSurfaceBrush}" Click="RestoreClassicLyrics"
+                                                Background="{DynamicResource ThemeSurfaceBrush}" Click="RestoreDefaultLyrics"
                                                 ToolTip="恢复深色封面柔焦和纯白高亮"/>
                                         <Border x:Name="LyricColorChip" Width="17" Height="17" CornerRadius="8.5" Margin="0,0,7,0"
                                                 BorderThickness="1" BorderBrush="{DynamicResource ThemeBorderBrush}"/>
@@ -5312,8 +5359,18 @@
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
+                                    <Grid Margin="0,0,0,12">
+                                        <StackPanel Margin="0,0,56,0">
+                                            <TextBlock Text="游戏与后台省内存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="窗口隐藏或被完全遮住后，按需回收内存，下一首优先用临时文件缓冲。"
+                                                       TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource GlassDetailText}"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="BackgroundSaverBox" Style="{StaticResource MinimalToggleSwitchStyle}"
+                                                  AutomationProperties.Name="游戏与后台省内存" HorizontalAlignment="Right"
+                                                  Click="BackgroundSaver_Click"/>
+                                    </Grid>
                                     <Grid Margin="0,0,0,10">
-                                        <TextBlock x:Name="LiveMemoryText" Text="当前物理内存：-- MB" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="LiveMemoryText" Text="总工作集（含共享）：-- MiB" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                                         <Button Content="清理内存缓存" ToolTip="清理歌单和封面缓存，内存由系统按需回收" HorizontalAlignment="Right" Padding="12,5" FontSize="11.5"
                                                 Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                 Style="{StaticResource IconButtonStyle}" Click="FreeMemoryNow_Click"/>
@@ -5373,10 +5430,6 @@
                         <StackPanel>
                             <views:DeveloperCard Foreground="{DynamicResource ThemeTextPrimary}"/>
                             <TextBlock Text="原作 i-han9 · .NET 10 WPF · BASS" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="11" Margin="0,10,0,0"/>
-                            <Button HorizontalAlignment="Left" Margin="0,6,0,0" Padding="8,4" Background="{DynamicResource ThemeSurfaceBrush}"
-                                    Style="{StaticResource IconButtonStyle}" Click="CopyQQGroup_Click">
-                                <TextBlock Text="QQ 交流群：760634229（点击复制）" FontSize="11" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                            </Button>
                         </StackPanel>
                     </Border>
                         </StackPanel>
@@ -5553,6 +5606,7 @@
                         </Rectangle.Effect>
                     </Rectangle>
                     <Border x:Name="SongMenuTint" Background="{DynamicResource GlassPopupTint}"/>
+                    <Border Style="{StaticResource GlassFinish}"/>
                     <Border x:Name="SongMenuSheen" CornerRadius="21" BorderThickness="1"
                             BorderBrush="{DynamicResource GlassLensEdge}"/>
                     <Border Margin="1" CornerRadius="20" BorderThickness="1" BorderBrush="{DynamicResource GlassReturnEdge}"/>
@@ -6045,6 +6099,7 @@
                             <Rectangle.Effect><BlurEffect Radius="14" RenderingBias="Performance"/></Rectangle.Effect>
                         </Rectangle>
                         <Border x:Name="QueueGlassTint" Background="{DynamicResource GlassPopupTint}"/>
+                        <Border Style="{StaticResource GlassFinish}"/>
                     </Grid>
                 </Grid>
                 <Border x:Name="QueuePanel" CornerRadius="22"
@@ -6055,6 +6110,22 @@
                     </Border.RenderTransform>
                     <Grid>
                     <Border IsHitTestVisible="False" CornerRadius="21" BorderThickness="1" BorderBrush="{DynamicResource GlassReturnEdge}"/>
+                    <Grid x:Name="MainCommentsPanel" Visibility="Collapsed" Margin="15,14,13,14">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <DockPanel Margin="2,0,0,10">
+                            <Button DockPanel.Dock="Right" Width="28" Height="28" ToolTip="收起评论（Esc）" Content="✕"
+                                    Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}" Click="CloseQueueBtn_Click"/>
+                            <Button DockPanel.Dock="Right" Width="30" Height="28" ToolTip="切换到待播清单" AutomationProperties.Name="切换到待播清单"
+                                    Style="{StaticResource IconButtonStyle}" Click="QueueBtn_Click">
+                                <Path Data="{StaticResource IconQueueGeometry}" Stretch="Uniform" Width="15" Height="15" Fill="{DynamicResource ThemeIconFill}"/>
+                            </Button>
+                            <StackPanel Margin="0,0,6,0">
+                                <TextBlock x:Name="CommentSongName" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                <TextBlock x:Name="CommentSongArtist" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <ContentControl Grid.Row="1" x:Name="MainCommentsHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+                    </Grid>
                     <Grid x:Name="QueueContent">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -6308,6 +6379,7 @@
                             </Rectangle>
                         </Grid>
                         <Border Background="{DynamicResource RoamTint}"/>
+                        <Border Style="{StaticResource GlassFinish}"/>
                     </Grid>
                     <StackPanel Margin="24,22,24,20">
                         <Viewbox x:Name="RoamIcon" Width="38" Height="26" HorizontalAlignment="Center">
@@ -6355,6 +6427,7 @@
                         <Rectangle.Effect><BlurEffect x:Name="MiniAddBlur" Radius="14" RenderingBias="Performance"/></Rectangle.Effect>
                     </Rectangle>
                     <Border x:Name="MiniAddTint" CornerRadius="17" BorderThickness="1" BorderBrush="{DynamicResource GlassLensEdge}"/>
+                    <Border Style="{StaticResource GlassFinish}" CornerRadius="17"/>
                 </Grid>
                 <StackPanel Margin="7">
                     <Button x:Name="MiniLikeBtn" Height="41" Style="{StaticResource IconButtonStyle}" Click="MiniAddAction_Click">
@@ -6391,6 +6464,7 @@
                         <Rectangle.Effect><BlurEffect x:Name="VolumeBlur" Radius="14" RenderingBias="Performance"/></Rectangle.Effect>
                     </Rectangle>
                     <Border x:Name="VolumeTint" CornerRadius="17" BorderThickness="1" BorderBrush="{DynamicResource GlassLensEdge}"/>
+                    <Border Style="{StaticResource GlassFinish}" CornerRadius="17"/>
                 </Grid>
                 <Path Data="M0 0H16L8 8Z" HorizontalAlignment="Center" VerticalAlignment="Bottom" Fill="{Binding Background,ElementName=VolumeTint}"/>
                 <StackPanel Margin="0,12,0,0">

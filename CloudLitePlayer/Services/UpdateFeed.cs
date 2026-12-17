@@ -42,6 +42,8 @@ internal sealed class UpdateFeed(HttpClient http)
         HttpRequestException when !NetworkInterface.GetIsNetworkAvailable() => "当前处于离线状态，请连接网络后重试。",
         HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "DNS 解析失败，请检查网络或 DNS 设置。",
         HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => "无法建立安全的 HTTPS 连接，请检查系统时间和网络。",
+        HttpRequestException { StatusCode: HttpStatusCode.Forbidden } => "GitHub 拒绝访问（HTTP 403），请检查网络或稍后重试。",
+        HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests } => "GitHub API 暂时限流，请稍后重试。",
         HttpRequestException { StatusCode: { } status } => $"GitHub 请求失败（HTTP {(int)status}），请稍后重试。",
         HttpRequestException => "无法连接 GitHub，请检查网络或代理设置。",
         UnauthorizedAccessException => "没有写入更新目录的权限，请检查安装目录。",
@@ -105,8 +107,11 @@ internal sealed class UpdateFeed(HttpClient http)
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        bool api = request.RequestUri!.Host == "api.github.com";
+        if (api) CheckApiBudget();
         if (rawApi) request.Headers.Accept.ParseAdd("application/vnd.github.raw+json");
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (api) ObserveApiLimits(response);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > limit) throw new UpdateError("更新响应过大。");
@@ -120,12 +125,76 @@ internal sealed class UpdateFeed(HttpClient http)
         return value != null && Regex.IsMatch(value, @"\A[0-9]+(?:\.[0-9]+){2,3}\z") ? value : null;
     }
 
+    // GitHub's public latest redirect is scoped to stable releases and does
+    // not consume the shared anonymous REST quota. Never follow it to HTML.
+    private async Task<string?> StableTag(CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        using var response = await http.GetAsync(UpdateConfig.Releases + "/latest",
+            HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (response.StatusCode is not (HttpStatusCode.Redirect or HttpStatusCode.MovedPermanently
+            or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)) return null;
+        var location = response.Headers.Location;
+        if (location == null) return null;
+        var url = location.IsAbsoluteUri ? location : new Uri(new Uri(UpdateConfig.Homepage), location);
+        string prefix = UpdateConfig.Releases + "/tag/";
+        return url.AbsoluteUri.StartsWith(prefix, StringComparison.Ordinal)
+            ? Tag(url.AbsoluteUri[prefix.Length..]) : null;
+    }
+
+    private long _apiRetryTicks;
+    private void CheckApiBudget()
+    {
+        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref _apiRetryTicks))
+            throw new HttpRequestException("GitHub REST cooldown", null, HttpStatusCode.TooManyRequests);
+    }
+
+    private void ObserveApiLimits(HttpResponseMessage response)
+    {
+        var headers = response.Headers;
+        bool depleted = headers.TryGetValues("X-RateLimit-Remaining", out var values) && values.FirstOrDefault() == "0";
+        if (!depleted && response.StatusCode != HttpStatusCode.TooManyRequests &&
+            !(response.StatusCode == HttpStatusCode.Forbidden && headers.RetryAfter != null)) return;
+        var now = DateTimeOffset.UtcNow;
+        var server = headers.Date ?? now;
+        var wait = headers.RetryAfter?.Delta ?? headers.RetryAfter?.Date - server;
+        if (depleted && headers.TryGetValues("X-RateLimit-Reset", out var times) &&
+            long.TryParse(times.FirstOrDefault(), out long reset) && reset is > 0 and < 253402300800)
+        {
+            var remaining = DateTimeOffset.FromUnixTimeSeconds(reset) - server;
+            if (wait == null || remaining > wait) wait = remaining;
+        }
+        double seconds = Math.Clamp(Math.Ceiling(wait?.TotalSeconds ?? 60) + 1, 2, 7200);
+        long until = now.AddSeconds(seconds).UtcTicks;
+        long previous;
+        do
+        {
+            previous = Interlocked.Read(ref _apiRetryTicks);
+            if (previous >= until) return;
+        } while (Interlocked.CompareExchange(ref _apiRetryTicks, until, previous) != previous);
+        UpdateConfig.Log($"GitHub API {(int)response.StatusCode} · {(depleted ? "匿名额度已用完" : "限流")}，暂停 API 请求 {seconds:F0} 秒，仍可检查签名清单");
+    }
+
     private async Task<string?> Latest(string channel, CancellationToken token)
     {
         try
         {
             bool beta = channel == UpdateConfig.Beta;
-            var bytes = await Read(UpdateConfig.Api + (beta ? "?per_page=20" : "/latest"), 1024 * 1024, token);
+            if (!beta)
+            {
+                try
+                {
+                    if (await StableTag(token) is { } tag) return tag;
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested && NetworkFailure(ex))
+                {
+                    UpdateConfig.Log("正式版跳转不可用 · " + Explain(ex));
+                }
+            }
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(TimeSpan.FromSeconds(5));
+            var bytes = await Read(UpdateConfig.Api + (beta ? "?per_page=20" : "/latest"), 1024 * 1024, limit.Token);
             if (bytes == null) return null;
             using var doc = JsonDocument.Parse(bytes);
             var root = doc.RootElement;
@@ -206,16 +275,6 @@ internal sealed class UpdateFeed(HttpClient http)
                 if (latest != null && Number(latest) <= installed) return new UpdateResult(latest, null);
                 throw failure;
             }
-        }
-        if (selected == null && latest == null && channel == UpdateConfig.Stable)
-        {
-            // Read only the redirect tag. Never fetch or execute release-page HTML.
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            using var response = await http.GetAsync(UpdateConfig.Releases + "/latest", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            var prefix = UpdateConfig.Releases + "/tag/";
-            if (response.Headers.Location is { } loc && loc.ToString().StartsWith(prefix, StringComparison.Ordinal))
-                latest = Tag(loc.ToString()[prefix.Length..]);
         }
         token.ThrowIfCancellationRequested();
         if (latest != null && Number(latest) > Number(BuildInfo.Version) &&

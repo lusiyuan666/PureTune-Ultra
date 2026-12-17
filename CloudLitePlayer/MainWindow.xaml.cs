@@ -66,6 +66,18 @@ public partial class MainWindow : Window
     private IntPtr _lastCoveringWindow;
     private bool _coverAnimationsSuspended;
     private bool _isInLowPowerBackground;
+    // 遮挡只冻结主窗口时钟。仅最小化或托盘状态可以释放视觉资源。
+    private bool PlaybackVisualsSuspended => _isInLowPowerBackground || _coverAnimationsSuspended;
+    private bool _artworkDeferred;
+    private bool _lyricsCoverUpgradeDeferred;
+
+    public static readonly DependencyProperty AnimatePlaybackBarsProperty =
+        DependencyProperty.Register(nameof(AnimatePlaybackBars), typeof(bool), typeof(MainWindow));
+    public bool AnimatePlaybackBars
+    {
+        get => (bool)GetValue(AnimatePlaybackBarsProperty);
+        private set => SetValue(AnimatePlaybackBarsProperty, value);
+    }
     private TrayIconService? _trayIcon;
     private GlobalHotkeyService? _globalHotkeys;
     private HotkeyAction? _recordingHotkeyAction;
@@ -250,6 +262,7 @@ public partial class MainWindow : Window
         _player.QueueChanged += () =>
         {
             if (_player.CurrentTrack == null) SubmitListening(_listening.Finish());
+            if (VisibleComments != null) SyncComments(CommentTrack);
             _queueRowsDirty = true;
             if (_miniAddTrack != null && !ReferenceEquals(_miniAddTrack, _player.CurrentTrack)) CloseMiniAdd();
             if (_player.CurrentTrack is not { } selected || _lastUiTrack != (selected.Source, selected.Id))
@@ -291,7 +304,6 @@ public partial class MainWindow : Window
         LyricsItemsControl.ItemsSource = null;
 
         ApplyLyricsTypography(ImmersiveLyricsLayer.RenderSize);
-        ApplyAntiBandingDither();
         UpdateDiscoverGreeting(null);
         UpdateSourceVisuals();
         UpdateLyricsTranslationVisual();
@@ -300,7 +312,9 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) =>
         {
-            ApplyTextDpi(VisualTreeHelper.GetDpi(this));
+            var dpi = VisualTreeHelper.GetDpi(this);
+            ApplyTextDpi(dpi);
+            ApplyAntiBandingDither(dpi);
             if (HwndSource.FromHwnd(new WindowInteropHelper(this).Handle) is HwndSource src)
             {
                 src.AddHook(WndProcHook);
@@ -384,6 +398,7 @@ public partial class MainWindow : Window
         DpiChanged += (_, args) =>
         {
             ApplyTextDpi(args.NewDpi);
+            ApplyAntiBandingDither(args.NewDpi);
             RefreshCurrentMonitorHz(force: true);
         };
         Deactivated += (_, _) => SetImmersiveCursorHidden(false);
@@ -403,7 +418,7 @@ public partial class MainWindow : Window
             }
         };
 
-        // 根据前台窗口的实际遮挡范围调节装饰动画，保留可立即显示的完整画面。
+        // 依据前台窗口的可见边框暂停被完全遮挡的主窗口绘制。
         _fullscreenWatchTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromSeconds(2)
@@ -449,22 +464,23 @@ public partial class MainWindow : Window
         _ = ResumeAfterBackgroundStartupAsync();
     }
 
-    private async Task ResumeAfterBackgroundStartupAsync()
+    private async Task ResumeAfterBackgroundStartupAsync(bool afterUpdate = false)
     {
         var track = _pendingResumeTrack;
         if (track == null) return;
         double seconds = _pendingResumeSeconds;
         int version = _backgroundResumeVersion;
+        int transport = _transportRevision;
         for (int attempt = 0; attempt < 3; attempt++)
         {
             // Logon can precede network readiness. Manual transport/track actions
             // invalidate this request and must never be undone by an old retry.
-            await Task.Delay(attempt == 0 ? 1500 : attempt * 3000);
-            if (_isReallyExiting || version != _backgroundResumeVersion ||
+            await Task.Delay(attempt == 0 ? (afterUpdate ? 300 : 1500) : attempt * 3000);
+            if (_isReallyExiting || version != _backgroundResumeVersion || transport != _transportRevision ||
                 _player.IsPlaying || !ReferenceEquals(_pendingResumeTrack, track)) return;
             DiagnosticLogger.Info("App", $"Background resume attempt {attempt + 1}: {track.Name} | savedPosition={seconds:F3}s");
             await PlayTrackAsync(track, seconds, isBackgroundResume: true);
-            if (_isReallyExiting || version != _backgroundResumeVersion || _player.IsPlaying) return;
+            if (_isReallyExiting || version != _backgroundResumeVersion || transport != _transportRevision || _player.IsPlaying) return;
             // Failed URL resolution keeps the saved point available for another
             // automatic attempt or a later explicit Play, rather than saving zero.
             _pendingResumeTrack = track;
@@ -482,6 +498,7 @@ public partial class MainWindow : Window
 
         _settings.UltraLowMemoryMode = false;
         _settings.EnableAmbientMotion = true;
+        BackgroundSaverBox.IsChecked = _settings.AutoBackgroundSaver;
         ChkLyricBlur.IsChecked = _settings.EnableLyricBlur;
         ChkAutoMatchLocalLyrics.IsChecked = _settings.AutoMatchLocalLyrics;
             ChkConfirmRoam.IsChecked = !_settings.SkipRoamConfirmation;
@@ -598,43 +615,15 @@ public partial class MainWindow : Window
         if (_rhythmTimer != null) _rhythmTimer.Interval = RhythmInterval;
         if (Resources["AmbientGlowStoryboard"] is Storyboard sb)
         {
-            // The large diffuse blobs take 15–22 seconds to cross the background.
+            // Animate transforms on the composition clock, independently of FFT sampling.
             int displayHz = fps > 0 ? fps : _monitorRefreshHz;
-            int eff = Math.Max(1, displayHz / Math.Max(1, (int)Math.Ceiling(displayHz / 24d)));
+            int eff = Math.Max(1, displayHz / Math.Max(1, (int)Math.Ceiling(displayHz / 60d)));
             Timeline.SetDesiredFrameRate(sb, eff);
         }
     }
 
-    private void ApplyAntiBandingDither()
-    {
-        // 128x128 monochrome noise tile (~64KB RAM) eliminates 8-bit dark gradient banding / ripples
-        const int size = 128;
-        var bmp = new System.Windows.Media.Imaging.WriteableBitmap(size, size, 96, 96, PixelFormats.Bgra32, null);
-        var pixels = new byte[size * size * 4];
-        var rng = new Random(2026);
-        for (int i = 0; i < pixels.Length; i += 4)
-        {
-            byte v = (byte)rng.Next(0, 256);
-            pixels[i] = v;
-            pixels[i + 1] = v;
-            pixels[i + 2] = v;
-            pixels[i + 3] = 255;
-        }
-        bmp.WritePixels(new Int32Rect(0, 0, size, size), pixels, size * 4, 0);
-        bmp.Freeze();
-
-        var tile = new ImageBrush(bmp)
-        {
-            TileMode = TileMode.Tile,
-            Viewport = new Rect(0, 0, size, size),
-            ViewportUnits = BrushMappingMode.Absolute,
-            Stretch = Stretch.None
-        };
-        tile.Freeze();
-
-        ShellDitherLayer.Background = tile;
-        LyricsDitherLayer.Background = tile;
-    }
+    private void ApplyAntiBandingDither(DpiScale dpi) =>
+        Resources["ScreenDither"] = BackdropDither.ScreenBrush(dpi);
 
     private void UpdateDiscoverGreeting(string? nickname)
     {
@@ -661,6 +650,11 @@ public partial class MainWindow : Window
         StartUpdateTimer();
         RefreshCurrentMonitorHz(force: true);
         RestoreLastPlaybackState();
+        if (_resumeAfterUpdate)
+        {
+            _resumeAfterUpdate = false;
+            _ = ResumeAfterBackgroundStartupAsync(afterUpdate: true);
+        }
         UpdateTopBarCompactLayout();
         _ = Task.Delay(450).ContinueWith(_ => Dispatcher.BeginInvoke(MaybeShowWhatsNewModal));
         try
@@ -5055,12 +5049,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 提前把下一首的播放地址取好，切歌时直接命中缓存，做到"点了就切"。
-    /// 失败无所谓，真正播放时会重新解析。
-    /// </summary>
-    /// <summary>
-    /// 模块 2 & 3：当前曲目剩余 ~14 秒时按需延迟拉取下一首直链，并交由 GaplessAudioEngine 做
-    /// 256KB HTTP Range 预取 + 0.5s PCM 预解码；若遇到无版权/VIP 空链自动顺延尝试再下一首，防止断流。
+    /// 当前曲目剩余约 14 秒时解析并预热下一首。遇到不可用的地址时尝试后续曲目。
     /// </summary>
     private async Task PrefetchNextTrackWithSkipAsync(TrackItem initialNext)
     {
@@ -5450,8 +5439,9 @@ public partial class MainWindow : Window
 
     private async Task UpgradeLyricsCoverAsync(CancellationToken ct = default)
     {
-        if (!_isLyricsViewOpen || _isInLowPowerBackground || string.IsNullOrEmpty(_lyricsCoverUrl))
-            return;
+        if (!_isLyricsViewOpen || string.IsNullOrEmpty(_lyricsCoverUrl)) return;
+        _lyricsCoverUpgradeDeferred = PlaybackVisualsSuspended;
+        if (_lyricsCoverUpgradeDeferred) return;
 
         int generation = _artworkGeneration;
         int opening = _lyricsTransitionGeneration;
@@ -5459,9 +5449,10 @@ public partial class MainWindow : Window
         {
             var cover = await _imageCache.GetLyricsCoverAsync(_lyricsCoverUrl, ct);
             if (cover != null && generation == _artworkGeneration && opening == _lyricsTransitionGeneration &&
-                _isLyricsViewOpen && !_isInLowPowerBackground && !ct.IsCancellationRequested &&
+                _isLyricsViewOpen && !ct.IsCancellationRequested &&
                 (BigCoverImage.Source is not System.Windows.Media.Imaging.BitmapSource preview || cover.PixelWidth > preview.PixelWidth))
             {
+                if (PlaybackVisualsSuspended) { _lyricsCoverUpgradeDeferred = true; return; }
                 BigCoverImage.Source = cover;
                 if (_lastCoverSourceForGlass == null)
                     await UseCoverPaletteAsync(cover, generation, false, ct);
@@ -5485,6 +5476,9 @@ public partial class MainWindow : Window
     {
         int generation = ++_artworkGeneration;
         _lyricsCoverUrl = null;
+        _lyricsCoverUpgradeDeferred = false;
+        _artworkDeferred = PlaybackVisualsSuspended;
+        if (_artworkDeferred && _smtc == null) return;
         bool placeholder = false;
         // Fast path 1: 0ms switch if 400px cover is already in RAM
         System.Windows.Media.Imaging.BitmapSource? bmp = _imageCache.TryGetCached(track.CoverUrl, 400);
@@ -5493,7 +5487,7 @@ public partial class MainWindow : Window
             // Fast path 2: Immediately show already-loaded 64px list thumbnail on mini bar;
             // keep previous HD cover on BigCoverImage while lyrics view is open so crossfade is seamless!
             var thumb = _imageCache.TryGetCached(track.CoverUrl, 64);
-            if (thumb != null)
+            if (!PlaybackVisualsSuspended && thumb != null)
             {
                 MiniCoverImage.Source = thumb;
                 if (!_isLyricsViewOpen)
@@ -5505,6 +5499,14 @@ public partial class MainWindow : Window
         if (ct.IsCancellationRequested || generation != _artworkGeneration)
             return;
 
+        if (bmp != null) _ = PushSmtcThumbnailAsync(bmp, ct);
+        // 媒体键仍使用当前曲目的缩略图，后台不生成大图、模糊层或预取下一首。
+        if (PlaybackVisualsSuspended)
+        {
+            _artworkDeferred = true;
+            return;
+        }
+        _artworkDeferred = false;
         if (bmp == null)
         {
             _lyricsCoverUrl = track.CoverUrl;
@@ -5557,8 +5559,7 @@ public partial class MainWindow : Window
         {
             _lyricsCoverUrl = track.CoverUrl;
             _ = UpgradeLyricsCoverAsync(ct);
-            PreloadNextTrackCover();
-            _ = PushSmtcThumbnailAsync(bmp, ct);
+            if (!PlaybackVisualsSuspended) PreloadNextTrackCover();
         }
     }
 
@@ -5580,17 +5581,20 @@ public partial class MainWindow : Window
         if (generation != _artworkGeneration || ct.IsCancellationRequested) return;
         try
         {
+            bool classic = Look.LyricsBackdrop == "Classic";
             var (palette, sampled, backgrounds) = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
                 Color? ink = null;
                 var ambient = placeholder ? new AmbientPalette() : ColorExtractor.Extract(bmp, out ink);
-                return (ambient, ink, AlbumBackdrops.Create(bmp, ct));
+                return (ambient, ink, AlbumBackdrops.Create(bmp, ct, classic));
             }, ct);
             if (ct.IsCancellationRequested || generation != _artworkGeneration) return;
+            if (PlaybackVisualsSuspended) { _artworkDeferred = true; return; }
             _lastCoverSourceForGlass = bmp;
             _lyricAlbumColor = sampled;
             _albumBackdrops = backgrounds;
+            PrepareClassicIfNeeded();
             ApplyLyricsMeshWithCrossfade(SelectedBackdrop);
             AnimateAmbientPalette(palette);
         }
@@ -5599,7 +5603,8 @@ public partial class MainWindow : Window
 
     private async Task PushSmtcThumbnailAsync(System.Windows.Media.Imaging.BitmapSource bmp, CancellationToken ct)
     {
-        if (_smtc == null || ct.IsCancellationRequested) return;
+        int generation = _artworkGeneration;
+        if (ct.IsCancellationRequested) return;
         try
         {
             var bytes = await Task.Run(() =>
@@ -5615,8 +5620,9 @@ public partial class MainWindow : Window
                 encoder.Save(ms);
                 return ms.ToArray();
             }, ct);
-            if (!ct.IsCancellationRequested)
-                await _smtc.UpdateThumbnailAsync(bytes);
+            if (ct.IsCancellationRequested || generation != _artworkGeneration) return;
+            _taskbarPreview.SetArtwork(bytes);
+            if (_smtc != null) await _smtc.UpdateThumbnailAsync(bytes, ct);
         }
         catch { }
     }
@@ -5728,7 +5734,7 @@ public partial class MainWindow : Window
             return;
 
         _lyricsReleased = false;
-        if (_player.CurrentTrack is TrackItem track)
+        if ((_lyricsTarget ?? _pendingResumeTrack ?? _player.CurrentTrack) is TrackItem track)
             _ = LoadLyricsAsync(track, _playTrackCts?.Token ?? CancellationToken.None);
     }
 
@@ -5787,7 +5793,7 @@ public partial class MainWindow : Window
         }).ToList();
         SetLyricSweep(lines, _player.CurrentTrack?.DurationMs ?? 0);
         _lyricsBound = false;
-        if (_isLyricsViewOpen)
+        if (_isLyricsViewOpen && !PlaybackVisualsSuspended)
         {
             BindLyricsToVisualTree();
             UpdateActiveLyric(LyricPlaybackPosition);
@@ -5798,6 +5804,11 @@ public partial class MainWindow : Window
     private Task LoadLyricsAsync(TrackItem track, CancellationToken ct)
     {
         if (ct.IsCancellationRequested || LyricTimingKey(track) != _lyricTimingTrackKey) return Task.CompletedTask;
+        if (PlaybackVisualsSuspended && (!IsDesktopLyricsEnabled || _isSilentStartup))
+        {
+            _lyricsReleased = true;
+            return Task.CompletedTask;
+        }
         var request = ResolveLyricsAsync(track, ct);
         // 本地曲目还要跨平台搜索，不阻塞播放和切歌。
         return track.IsLocal ? Task.CompletedTask : request;
@@ -5817,7 +5828,7 @@ public partial class MainWindow : Window
         UpdateLyricsTranslationVisual();
 
         // 只有在歌词页打开时才立即构建歌词 UI 树；未打开时零开销缓存，彻底消除切歌瞬间卡顿！
-        if (_isLyricsViewOpen)
+        if (_isLyricsViewOpen && !PlaybackVisualsSuspended)
         {
             BindLyricsToVisualTree();
             UpdateActiveLyric(LyricPlaybackPosition);
@@ -5876,13 +5887,48 @@ public partial class MainWindow : Window
             t.IsPlaying = current != null && t.Source == current.Source && t.Id == current.Id;
     }
 
+    // Windows has its own metadata lifetime. A lyric timing key can stay the
+    // same across tag corrections, and the player also confirms a selection twice.
+    private (MusicSource Source, long Id, string Mid, string Path, string Name, string Artists,
+        string Album, string Cover)? _publishedTrack;
+
+    private void PublishNowPlaying(TrackItem? track)
+    {
+        if (track == null)
+        {
+            _publishedTrack = null;
+            _taskbarPreview.SetTrack(null);
+            Title = BuildInfo.Product;
+            _trayIcon?.UpdateTooltip(Title);
+            _smtc?.ClearTrack();
+            return;
+        }
+
+        var key = (track.Source, track.Id, track.ExternalId, track.LocalFilePath,
+            track.Name, track.Artists, track.Album, track.CoverUrl);
+        if (_publishedTrack == key) return;
+        _publishedTrack = key;
+        ++_artworkGeneration;
+        Title = $"{track.Name} - {track.Artists} | {BuildInfo.Product}";
+        _taskbarPreview.SetTrack(track);
+        _trayIcon?.UpdateTooltip(Title);
+        _smtc?.UpdateMetadata(track.Name, track.Artists, track.Album);
+        if (track.DurationMs > 0)
+            _smtc?.UpdateTimeline(TimeSpan.Zero, TimeSpan.FromMilliseconds(track.DurationMs));
+        MiniTitleText.Text = BigTitleText.Text = track.Name;
+        MiniArtistPlaceholder.Visibility = Visibility.Collapsed;
+        MiniArtistsControl.ItemsSource = track.ArtistList;
+        SetImmersiveTrackCredits(track);
+    }
+
     private void OnTrackChanged(TrackItem track)
     {
+        PublishNowPlaying(track);
         MiniImported.DataContext = track;
+        SyncComments(track);
         // PlayTrackAsync can set the title before the engine advances its queue index.
         // Reconcile list highlights and the actual stream quality on the engine notification too.
         RefreshCoverQueue();
-        _taskbarPreview.SetTrack(track);
         _lastUiTrack = (track.Source, track.Id);
         SyncPlayingFlags(_allTracksInView);
         if (QualityPopup.IsOpen && (QualityPopup.PlacementTarget == BigQualityBadge || QualityPopup.PlacementTarget == MiniQualityBadge))
@@ -5904,21 +5950,10 @@ public partial class MainWindow : Window
         {
             _lyrics = [];
             _lyricsBound = false;
-            if (_isLyricsViewOpen) BindLyricsToVisualTree();
+            if (_isLyricsViewOpen && !PlaybackVisualsSuspended) BindLyricsToVisualTree();
         }
-        MiniTitleText.Text = track.Name;
-        MiniArtistPlaceholder.Visibility = Visibility.Collapsed;
-        MiniArtistsControl.ItemsSource = track.ArtistList;
-        BigTitleText.Text = track.Name;
-        SetImmersiveTrackCredits(track);
         LyricsTranslationBtn.Visibility = Visibility.Collapsed;
         LyricsRomanizationBtn.Visibility = Visibility.Collapsed;
-
-        Title = $"{track.Name} - {track.Artists} | {BuildInfo.Product}";
-        _trayIcon?.UpdateTooltip($"{track.Name} - {track.Artists} | {BuildInfo.Product}");
-        _smtc?.UpdateMetadata(track.Name, track.Artists, track.Album);
-        if (track.DurationMs > 0)
-            _smtc?.UpdateTimeline(TimeSpan.Zero, TimeSpan.FromMilliseconds(track.DurationMs));
         ClearChorusMarker();
         _ = LoadChorusMarkerAsync(track);
 
@@ -5941,7 +5976,8 @@ public partial class MainWindow : Window
         if (isPlaying && _player.CurrentTrack is { } started)
             _ = RecordRecentTrackAsync(started);
         SyncExclusiveButtons();
-        if (_isLyricsViewOpen && !_isInLowPowerBackground && _lyricsBound)
+        AnimatePlaybackBars = isPlaying && !PlaybackVisualsSuspended;
+        if (_isLyricsViewOpen && !PlaybackVisualsSuspended && _lyricsBound)
             UpdateActiveLyric(LyricPlaybackPosition);
         _taskbarPreview.SetPlaying(isPlaying);
         if (!isPlaying && _pendingResumeTrack == null && _player.CurrentTrack != null)
@@ -5963,8 +5999,9 @@ public partial class MainWindow : Window
 
         // Apple Music signature artwork spring scale on play/pause (skip hidden animation clock when lyrics view is closed)
         var targetScale = isPlaying ? 1.0 : 0.90;
-        if (_isLyricsViewOpen)
+        if (_isLyricsViewOpen && !PlaybackVisualsSuspended)
         {
+            SyncAmbientClock();
             var anim = new DoubleAnimation(targetScale, TimeSpan.FromMilliseconds(420))
             {
                 EasingFunction = SharedBackEaseOut
@@ -5983,7 +6020,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnPositionUpdated(TimeSpan pos, TimeSpan dur)
+    private void UpdatePlaybackCheckpoint(TimeSpan pos)
     {
         if (_pendingResumeTrack != null && _player.IsPlaying && _player.IsCurrentTrackLoaded &&
             _player.CurrentTrack?.Id == _pendingResumeTrack.Id &&
@@ -6003,11 +6040,12 @@ public partial class MainWindow : Window
                 SaveLastPlaybackState(saveToDisk: true);
             }
         }
+    }
 
-        if (_isHiddenToTray && _desktopLyricsWindow?.IsVisible != true)
-            return;
-
-        if (WindowState == WindowState.Minimized)
+    private void OnPositionUpdated(TimeSpan pos, TimeSpan dur)
+    {
+        UpdatePlaybackCheckpoint(pos);
+        if (PlaybackVisualsSuspended || WindowState == WindowState.Minimized)
         {
             if (_desktopLyricsWindow?.IsVisible == true)
                 UpdateDesktopLyricPosition(pos);
@@ -6198,7 +6236,7 @@ public partial class MainWindow : Window
 
     private void UpdateActiveLyric(TimeSpan pos)
     {
-        if (_lyrics.Count == 0)
+        if (PlaybackVisualsSuspended || _lyrics.Count == 0)
             return;
 
         _wordClock.Sync((pos - _lyricOffset).TotalMilliseconds, CanFollowLyrics);
@@ -6225,7 +6263,7 @@ public partial class MainWindow : Window
         {
             Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
             {
-                if (_isLyricsViewOpen && !_isInLowPowerBackground && !_isCoverFocusMode &&
+                if (_isLyricsViewOpen && !PlaybackVisualsSuspended && !_isCoverFocusMode &&
                     _activeLyricIndex == index && next < _lyrics.Count &&
                     LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(next) is FrameworkElement row)
                     FindDescendant<KaraokeText>(row)?.Prepare();
@@ -6337,9 +6375,11 @@ public partial class MainWindow : Window
     private void OpenLyricsView_Click(object sender, RoutedEventArgs e)
     {
         if (_isLyricsViewOpen) return;
+        if (_isQueueOpen) SetQueueOpen(false);
         ClosePlayerFlyouts();
         EndBatchForNavigation();
         _isLyricsViewOpen = true;
+        EndQueueFill();
         UpdateFlowMotion();
         int animGen = ++_lyricsTransitionGeneration;
         _ = UpgradeLyricsCoverAsync();
@@ -6372,9 +6412,10 @@ public partial class MainWindow : Window
 
             if (_settings.EnableAmbientMotion && !_settings.UltraLowMemoryMode && Resources["AmbientGlowStoryboard"] is Storyboard sb)
             {
-                sb.Begin(this, true);
-                if (_coverAnimationsSuspended || _resizingWindow) sb.Pause(this);
                 _ambientPaused = false;
+                if (PlaybackVisualsSuspended) _hiddenAmbientTime = TimeSpan.Zero;
+                else sb.Begin(this, true);
+                SyncAmbientClock();
             }
             StartCoverRhythm();
         });
@@ -6550,10 +6591,13 @@ public partial class MainWindow : Window
         SetImmersiveIdleState(false);
         SetImmersiveCursorHidden(false);
 
-        if (Resources["AmbientGlowStoryboard"] is Storyboard stopSb)
-            stopSb.Stop(this);
+        // Keep the exact last frame through the exit transition. Only detach the clock once hidden.
+        PauseAmbientMotion();
         AnimateLyricsLayer(animGen, () =>
         {
+            if (Resources["AmbientGlowStoryboard"] is Storyboard stopped) stopped.Remove(this);
+            if (_hiddenAmbientTime != null) HoldAmbientOffsets(false);
+            _hiddenAmbientTime = null;
             BigCoverContainer.CacheMode = null;
             BigCoverPrevImage.Source = null;
             BigCoverImage.Source = MiniCoverImage.Source;
@@ -6654,7 +6698,6 @@ public partial class MainWindow : Window
             res["ThemeScrollTrackBrush"] = FreezeBrush(Color.FromArgb(10, 0, 0, 0));
             res["ThemeScrollThumbBrush"] = FreezeBrush(Color.FromArgb(64, 0, 0, 0));
             res["ThemeScrollThumbHoverBrush"] = FreezeBrush(Color.FromArgb(120, 0, 0, 0));
-            ShellDitherLayer.Opacity = 0.0;
         }
         else
         {
@@ -6672,7 +6715,6 @@ public partial class MainWindow : Window
             res["ThemeScrollTrackBrush"] = FreezeBrush(Color.FromArgb(14, 255, 255, 255));
             res["ThemeScrollThumbBrush"] = FreezeBrush(Color.FromArgb(72, 255, 255, 255));
             res["ThemeScrollThumbHoverBrush"] = FreezeBrush(Color.FromArgb(140, 255, 255, 255));
-            ShellDitherLayer.Opacity = 0.016;
         }
 
         var primary = (Brush)res["ThemeTextPrimary"];
@@ -6939,15 +6981,13 @@ public partial class MainWindow : Window
         _ => "音质"
     };
 
-    private string QualityStatus(MusicSource source, out bool different)
+    private string QualityStatus(MusicSource source)
     {
-        different = false;
         var song = _player.CurrentTrack;
         if (song == null || song.Source != source) return "";
         if (song.IsLocal) return "本地音乐 · 原文件音质";
         if (_actualQualityTrackId != song.Id || _actualQualitySource != source || _actualTrackQuality is not { } quality)
             return "实际音质待音源确认";
-        different = quality != GetPreferredQuality(source) || _playingSource != source;
         return $"实际播放 · {PlatformName(_playingSource)} · {quality.ToDisplayName(_playingSource)}";
     }
 
@@ -6957,13 +6997,11 @@ public partial class MainWindow : Window
         var source = song?.Source ?? _activeSource;
         bool local = song?.IsLocal == true;
         var quality = GetPreferredQuality(source);
-        string actual = QualityStatus(source, out var different);
+        string actual = QualityStatus(source);
         string tip = local ? "本地音乐 · 按原文件音质播放" :
             $"{PlatformName(source)} · 已选 {quality.ToDisplayName(source)}" +
             (actual.Length == 0 ? "" : "\n" + actual) + "\n点击切换音质";
         MiniQualityMark.Content = BigQualityMark.Content = local ? "原音" : QualitySymbol(quality, source);
-        MiniQualityDifference.Visibility = BigQualityDifference.Visibility =
-            !local && different ? Visibility.Visible : Visibility.Collapsed;
         BigQualityBadge.ToolTip = MiniQualityBadge.ToolTip = tip;
         System.Windows.Automation.AutomationProperties.SetName(BigQualityBadge, tip);
         System.Windows.Automation.AutomationProperties.SetName(MiniQualityBadge, tip);
@@ -7042,7 +7080,7 @@ public partial class MainWindow : Window
         OptMarkHiRes.Content = QualitySymbol(AudioQuality.HiRes, source);
         OptMarkSpatial.Content = QualitySymbol(AudioQuality.Spatial, source);
         OptMarkMaster.Content = QualitySymbol(AudioQuality.Master, source);
-        QualityPlaybackStatus.Text = QualityStatus(source,out _);
+        QualityPlaybackStatus.Text = QualityStatus(source);
         QualityPlaybackStatus.Visibility = QualityPlaybackStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var accent = isQQ ? BrushQQGreen : BrushNeteaseRed;
@@ -7523,11 +7561,8 @@ public partial class MainWindow : Window
     private void RestoreFromTray()
     {
         if (_isReallyExiting) return;
-        if (_isSilentStartup && _pendingResumeTrack is { } pending && !_player.IsPlaying)
-        {
-            _ = LoadArtworkAndAmbientAsync(pending, CancellationToken.None);
-            _ = RestoreLastLyricsAsync(pending);
-        }
+        if (_isSilentStartup && _pendingResumeTrack != null && !_player.IsPlaying)
+            _lyricsReleased = true;
         _isSilentStartup = false;
         _isHiddenToTray = false;
         ShowInTaskbar = true;
@@ -7571,37 +7606,75 @@ public partial class MainWindow : Window
 
     private bool _movingWindow;
     private bool _moveFramesActive;
-    private long _lastMoveStamp;
     private TimeSpan? _lastMoveFrame;
 
-    private void MarkShellMovement()
+    // A high polling-rate mouse can send several native moves between two presents.
+    // Keep the latest destination, never queue a backlog of dispatcher operations.
+    private bool _pendingMove, _applyingMove;
+    private int _moveX, _moveY;
+    private long _lastNativeMove;
+    private static readonly int MoveFlagsOffset = Marshal.OffsetOf<WindowPlacementChange>(nameof(WindowPlacementChange.Flags)).ToInt32();
+
+    private void PaceShellMove(IntPtr data, WindowPlacementChange pos)
     {
-        // While dragging, a mostly static shell can alternate between presenting
-        // and idle even on a high-refresh display. Keep one small drawing active.
-        // Never re-render the page, invalidate a glass source, or change opacity.
-        if (_isLyricsViewOpen || _settings.TargetFps != 0 || _monitorRefreshHz <= 60 ||
-            !MiniProgressFill.IsVisible || _isReallyExiting) return;
-        _lastMoveStamp = Stopwatch.GetTimestamp();
-        if (_moveFramesActive) return;
-        _moveFramesActive = true;
-        CompositionTarget.Rendering += OnShellMoveFrame;
+        if (_applyingMove || _settings.TargetFps != 0 || _monitorRefreshHz < 60) return;
+        long now = Stopwatch.GetTimestamp();
+        double elapsed = Stopwatch.GetElapsedTime(_lastNativeMove, now).TotalMilliseconds;
+        if (!_moveFramesActive)
+        {
+            _moveFramesActive = true;
+            CompositionTarget.Rendering += OnShellMoveFrame;
+        }
+        // First event, slow mouse or stalled compositor: let Windows move immediately.
+        if (_lastNativeMove == 0 || elapsed >= (_pendingMove ? 1500d : 850d) / _monitorRefreshHz)
+        {
+            _pendingMove = false;
+            _lastNativeMove = now;
+            return;
+        }
+        _moveX = pos.X;
+        _moveY = pos.Y;
+        _pendingMove = true;
+        const int NoMove = 0x02;
+        Marshal.WriteInt32(data, MoveFlagsOffset, (int)pos.Flags | NoMove);
+    }
+
+    private void ApplyPendingMove()
+    {
+        if (!_pendingMove || _applyingMove) return;
+        _pendingMove = false;
+        if (!_movingWindow || _isReallyExiting || WindowState != WindowState.Normal || IsLyricsFullscreen) return;
+        _applyingMove = true;
+        try
+        {
+            _lastNativeMove = Stopwatch.GetTimestamp();
+            const uint NoSizeOrActivationOrZOrder = 0x01 | 0x04 | 0x10;
+            SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, _moveX, _moveY, 0, 0, NoSizeOrActivationOrZOrder);
+        }
+        finally { _applyingMove = false; }
     }
 
     private void OnShellMoveFrame(object? sender, EventArgs e)
     {
-        if (!_movingWindow || _isInLowPowerBackground || _isLyricsViewOpen || !MiniProgressFill.IsVisible ||
-            Stopwatch.GetElapsedTime(_lastMoveStamp).TotalMilliseconds > 120)
+        if (!_movingWindow || _isInLowPowerBackground || _isReallyExiting ||
+            (!_pendingMove && Stopwatch.GetElapsedTime(_lastNativeMove).TotalMilliseconds > 120))
         {
             StopShellMoveFrames();
             return;
         }
         if (e is not RenderingEventArgs frame || frame.RenderingTime == _lastMoveFrame) return;
         _lastMoveFrame = frame.RenderingTime;
-        MiniProgressFill.InvalidateVisual();
+        ApplyPendingMove();
+        // A static page otherwise alternates between idle and presenting. Invalidate
+        // only the thin progress drawing, never the glass scene or the layout.
+        var fill = _isLyricsViewOpen ? BigProgressFill : MiniProgressFill;
+        if (fill.IsVisible) fill.InvalidateVisual();
     }
 
     private void StopShellMoveFrames()
     {
+        _pendingMove = false;
+        _lastNativeMove = 0;
         if (!_moveFramesActive) return;
         CompositionTarget.Rendering -= OnShellMoveFrame;
         _moveFramesActive = false;
@@ -7609,12 +7682,13 @@ public partial class MainWindow : Window
     }
     private bool _resizingWindow;
 
-    private static bool IsSameMonitorMove(IntPtr hwnd, IntPtr data)
+    private static bool IsSameMonitorMove(IntPtr hwnd, IntPtr data, out WindowPlacementChange pos)
     {
         const uint NoSize = 0x01, NoMove = 0x02, NoZOrder = 0x04, NoActivate = 0x10;
         const uint FrameChanged = 0x20, Show = 0x40, Hide = 0x80, StateChanged = 0x8000;
+        pos = default;
         if (data == IntPtr.Zero) return false;
-        var pos = Marshal.PtrToStructure<WindowPlacementChange>(data);
+        pos = Marshal.PtrToStructure<WindowPlacementChange>(data);
         if (pos.Window != hwnd || (pos.Flags & (NoZOrder | NoActivate)) != (NoZOrder | NoActivate) ||
             (pos.Flags & (NoMove | FrameChanged | Show | Hide | StateChanged)) != 0 ||
             !GetWindowRect(hwnd, out var rect)) return false;
@@ -7694,17 +7768,22 @@ public partial class MainWindow : Window
             }
         }
 
-        if (msg == WM_WINDOWPOSCHANGING && _movingWindow &&
-            !_isInLowPowerBackground && !IsLyricsFullscreen && WindowState == WindowState.Normal &&
-            IsSameMonitorMove(hwnd, lParam))
+        if (msg == WM_WINDOWPOSCHANGING && _movingWindow)
         {
-            MarkShellMovement();
-            handled = true;
-            return DefaultWindowProc(hwnd, msg, wParam, lParam);
+            if (!_isInLowPowerBackground && !IsLyricsFullscreen && WindowState == WindowState.Normal &&
+                IsSameMonitorMove(hwnd, lParam, out var pos))
+            {
+                PaceShellMove(lParam, pos);
+                handled = true;
+                return DefaultWindowProc(hwnd, msg, wParam, lParam);
+            }
+            // A monitor transition, snap or resize supersedes every pending translation.
+            StopShellMoveFrames();
         }
 
         if (msg == WM_ENTERSIZEMOVE)
         {
+            StopShellMoveFrames();
             // 若在铺满状态下开始手动拖边缘/拖标题栏，自动退出铺满标记以便随时自由调整大小
             if (_isPseudoMaximized)
             {
@@ -7747,6 +7826,7 @@ public partial class MainWindow : Window
         }
         else if (msg == WM_EXITSIZEMOVE)
         {
+            ApplyPendingMove();
             StopShellMoveFrames();
             bool wasResizing = _resizingWindow;
             _inSizeMove = _movingWindow = _resizingWindow = false;
@@ -7757,9 +7837,7 @@ public partial class MainWindow : Window
                     _lastRhythmFrame = null;
                     _rhythmTimer?.Start();
                 }
-                if (!_ambientPaused && _settings.EnableAmbientMotion && !_settings.UltraLowMemoryMode &&
-                    Resources["AmbientGlowStoryboard"] is Storyboard motion)
-                    motion.Resume(this);
+                SyncAmbientClock();
             }
             RefreshCurrentMonitorHz();
             SyncImmersiveAutoHideTimer();
@@ -7767,10 +7845,45 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    /// <summary>
-    /// 环境光 Storyboard 的暂停/恢复必须成对，以前是“无条件 Pause、有条件 Resume”，
-    /// 拖动几次之后动画就再也不动了。
-    /// </summary>
+    // Paused, repeating WPF clocks still scheduled render work on a hidden
+    // 160 Hz window. Hold the rendered values and detach the clock tree until
+    // the player is visible again. No per-frame handlers or bitmap snapshots.
+    private TimeSpan? _hiddenAmbientTime;
+
+    private void HoldAmbientOffsets(bool hold)
+    {
+        foreach (var transform in new[] { Blob1Translate, Blob2Translate, Blob3Translate, Blob4Translate, Mesh1Translate })
+        {
+            if (transform == null || transform.IsFrozen) continue;
+            // These transforms have no bindings. Assign their base values so
+            // removing the animation doesn't revert them to the origin.
+            transform.X = hold ? transform.X : 0d;
+            transform.Y = hold ? transform.Y : 0d;
+        }
+    }
+
+    private void DetachAmbientClock()
+    {
+        if (!_isLyricsViewOpen || _hiddenAmbientTime != null ||
+            Resources["AmbientGlowStoryboard"] is not Storyboard sb ||
+            sb.GetCurrentTime(this) is not TimeSpan time) return;
+        _hiddenAmbientTime = time;
+        HoldAmbientOffsets(true);
+        sb.Remove(this);
+    }
+
+    private void RestoreAmbientClock()
+    {
+        if (_hiddenAmbientTime is not TimeSpan time || PlaybackVisualsSuspended ||
+            Resources["AmbientGlowStoryboard"] is not Storyboard sb) return;
+        _hiddenAmbientTime = null;
+        HoldAmbientOffsets(false);
+        if (!_isLyricsViewOpen) return;
+        sb.Begin(this, true);
+        sb.SeekAlignedToLastTick(this, time, TimeSeekOrigin.BeginTime);
+        SyncAmbientClock();
+    }
+
     private void PauseAmbientMotion()
     {
         if (Resources["AmbientGlowStoryboard"] is Storyboard sb)
@@ -7784,11 +7897,18 @@ public partial class MainWindow : Window
             return;
 
         _ambientPaused = false;
-        if (!_resizingWindow && !_coverAnimationsSuspended && _isLyricsViewOpen && _settings.EnableAmbientMotion && !_settings.UltraLowMemoryMode &&
-            Resources["AmbientGlowStoryboard"] is Storyboard sb)
-        {
+        SyncAmbientClock();
+    }
+
+    private void SyncAmbientClock()
+    {
+        if (!_isLyricsViewOpen || _hiddenAmbientTime != null || Resources["AmbientGlowStoryboard"] is not Storyboard sb) return;
+        if (_ambientPaused || !_settings.EnableAmbientMotion || _settings.UltraLowMemoryMode ||
+            !SystemParameters.ClientAreaAnimation || _isInLowPowerBackground || _coverAnimationsSuspended ||
+            _resizingWindow || !_player.IsPlaying || Look.LyricsBackdrop == "Solid")
+            sb.Pause(this);
+        else
             sb.Resume(this);
-        }
     }
 
     private void Window_StateChanged(object? sender, EventArgs e)
@@ -7826,8 +7946,7 @@ public partial class MainWindow : Window
         ObserveForegroundCover(IsActive ? IntPtr.Zero : GetCoveringWindow());
     }
 
-    // 截图、录屏和任务切换浮层也可能铺满屏幕。外部遮挡绝不改变可见性、
-    // 释放图像或暂停歌词时钟。连续两次采样为同一窗口才暂停装饰动画。
+    // 同一外部窗口连续完全覆盖两次才暂停刷新，不隐藏窗口、不丢弃最后一帧。
     private void ObserveForegroundCover(IntPtr window)
     {
         bool sustained = window != IntPtr.Zero && window == _lastCoveringWindow;
@@ -7841,18 +7960,182 @@ public partial class MainWindow : Window
         if (_isInLowPowerBackground || _isReallyExiting)
             return;
 
-        if (sustained)
-            _rhythmTimer?.Stop();
-        else if (_isCoverRhythmHooked && _isLyricsViewOpen && !_resizingWindow)
-            _rhythmTimer?.Start();
-
-        if (_isLyricsViewOpen && !_ambientPaused && _settings.EnableAmbientMotion &&
-            !_settings.UltraLowMemoryMode && Resources["AmbientGlowStoryboard"] is Storyboard sb)
-        {
-            if (sustained || _resizingWindow) sb.Pause(this);
-            else sb.Resume(this);
-        }
+        if (sustained) SuspendPlaybackVisuals();
+        else ResumePlaybackVisuals();
+        SyncAmbientClock();
     }
+
+    private DispatcherTimer? _backgroundTrim;
+    private long _lastBackgroundCollection;
+    private long _backgroundHeapBaseline;
+    private long _backgroundCommitBaseline;
+
+    private void ScheduleBackgroundTrim(int delayMs = 5000)
+    {
+        if (_backgroundTrim == null)
+        {
+            _backgroundTrim = new DispatcherTimer(DispatcherPriority.ContextIdle);
+            _backgroundTrim.Tick += TrimAfterInactivity;
+        }
+        _backgroundTrim.Stop();
+        _backgroundTrim.Interval = TimeSpan.FromMilliseconds(delayMs);
+        _backgroundTrim.Start();
+    }
+
+    private void BackgroundSaver_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AutoBackgroundSaver = BackgroundSaverBox.IsChecked == true;
+        AppSettingsService.SaveAsync(_settings);
+    }
+
+    // After sustained occlusion/minimize, avoid collecting on each Alt+Tab,
+    // while the decoder changes tracks, or during low-latency exclusive playback.
+    private bool CanCompactBackground()
+    {
+        if (!_settings.AutoBackgroundSaver || _player.IsFadingOut || _inSizeMove)
+            return false;
+        if (!_player.IsPlaying) return true;
+        if (!_player.IsCurrentTrackLoaded || _player.ExclusiveActive) return false;
+        var position = _player.Position;
+        var duration = _player.Duration;
+        return position.TotalSeconds >= 2 && duration - position > TimeSpan.FromSeconds(3);
+    }
+
+    private void TrimAfterInactivity(object? sender, EventArgs args)
+    {
+        _backgroundTrim?.Stop();
+        if (!PlaybackVisualsSuspended || _isReallyExiting) return;
+        long released = _imageCache.SetBackgroundBudget(true);
+        if (_settings.AutoBackgroundSaver)
+        {
+            _playlistMemoryCache.Clear();
+            SetPanelCache(false);
+        }
+        if ((_isInLowPowerBackground || _settings.AutoBackgroundSaver) &&
+            !_isQueueOpen && !BatchActive && QueueOverlay.Visibility != Visibility.Visible &&
+            QueueListBox.ItemsSource != null)
+        {
+            QueueOverlay.Visibility = Visibility.Collapsed;
+            QueueListBox.ItemsSource = null;
+            _queueRowsDirty = true;
+        }
+
+        const int MiB = 1024 * 1024;
+        long now = Environment.TickCount64;
+        long elapsed = now - _lastBackgroundCollection;
+        long heap = GC.GetTotalMemory(false);
+        long commit = GC.GetGCMemoryInfo().TotalCommittedBytes;
+        if (!_settings.AutoBackgroundSaver)
+        {
+            // Preserve the ordinary one-shot cache cleanup when the saver is off.
+            if ((_lastBackgroundCollection == 0 || elapsed >= 60000) &&
+                (released >= 4 * MiB || heap >= 28 * MiB))
+            {
+                _lastBackgroundCollection = now;
+                _ = Task.Run(() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false));
+            }
+            return;
+        }
+
+        // Continue sampling while hidden. A second minimize during cooldown must
+        // not miss the only chance to return memory for a long game session.
+        const int interval = 30000;
+        if (_lastBackgroundCollection != 0 && elapsed < interval)
+        {
+            ScheduleBackgroundTrim(Math.Max(1000, interval - (int)elapsed));
+            return;
+        }
+
+        bool grew = heap >= _backgroundHeapBaseline + 12 * MiB ||
+                    commit >= _backgroundCommitBaseline + 12 * MiB;
+        if (released < 4 * MiB && (!grew || (heap < 28 * MiB && commit < 24 * MiB)))
+        {
+            ScheduleBackgroundTrim(interval);
+            return;
+        }
+        if (!CanCompactBackground())
+        {
+            // Don't spend the cooldown on a skipped collection. Give fades and
+            // track transitions time to finish. Avoid polling exclusive playback.
+            ScheduleBackgroundTrim(_player.ExclusiveActive ? interval : 5000);
+            return;
+        }
+
+        // Never queue a blocking collection that could run after window restore.
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        _lastBackgroundCollection = Environment.TickCount64;
+        _backgroundHeapBaseline = GC.GetTotalMemory(false);
+        _backgroundCommitBaseline = GC.GetGCMemoryInfo().TotalCommittedBytes;
+        ScheduleBackgroundTrim(interval);
+    }
+
+    private void SuspendPlaybackVisuals()
+    {
+        ScheduleBackgroundTrim();
+        VisibleComments?.Suspend();
+        AnimatePlaybackBars = false;
+        _player.SetBackgroundMode(true, keepLyricTicks: IsDesktopLyricsEnabled && !_isSilentStartup);
+        CancelLyricCue();
+        _wordClock.Stop();
+        StopWheelScrolling();
+        InterruptLyricFollow();
+        _rhythmTimer?.Stop();
+        _queueWarmup?.Stop();
+        EndQueueFill();
+        _lastRhythmFrame = null;
+        DetachAmbientClock();
+        SetFlowPaused(true);
+    }
+
+    private void ResumePlaybackVisuals()
+    {
+        _backgroundTrim?.Stop();
+        _imageCache.SetBackgroundBudget(false);
+        if (_isSettingsOpen) SetPanelCache(true);
+        VisibleComments?.Resume();
+        AnimatePlaybackBars = _player.IsPlaying;
+        RestoreAmbientClock();
+        SetFlowPaused(false);
+        ReloadLyricsIfReleased();
+        if (_isLyricsViewOpen)
+        {
+            if (!_lyricsBound && !_lyricsReleased) BindLyricsToVisualTree();
+            StartCoverRhythm();
+        }
+        // 恢复时只采当前进度，不回放遮挡期间错过的帧。暂停或媒体键定位后也要更新。
+        _player.SetBackgroundMode(false);
+        if (!_player.IsPlaying && (_player.IsCurrentTrackLoaded || _pendingResumeTrack != null))
+        {
+            var duration = _pendingResumeTrack is { } pending
+                ? TimeSpan.FromMilliseconds(pending.DurationMs) : _player.Duration;
+            OnPositionUpdated(LyricPlaybackPosition, duration);
+        }
+        if (_isLyricsViewOpen) QueueLyricAlignment();
+        else if (_queueRowsDirty) ScheduleQueueWarmup();
+        if ((_artworkDeferred || BigCoverImage.Source == null) &&
+            (_lyricsTarget ?? _pendingResumeTrack ?? _player.CurrentTrack) is TrackItem track)
+            _ = LoadArtworkAndAmbientAsync(track, _playTrackCts?.Token ?? CancellationToken.None);
+        else if (_lyricsCoverUpgradeDeferred)
+            _ = UpgradeLyricsCoverAsync();
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT rect, int size);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetExtendedStyle(IntPtr hwnd, int index);
+
+    private static bool TryGetVisibleBounds(IntPtr hwnd, out RECT bounds)
+    {
+        // GetWindowRect 在高 DPI、最大化窗口下可能包括屏幕外的隐形调整边框。
+        const int extendedFrameBounds = 9;
+        return (DwmGetWindowAttribute(hwnd, extendedFrameBounds, out bounds, Marshal.SizeOf<RECT>()) == 0
+            || GetWindowRect(hwnd, out bounds)) && bounds.Right > bounds.Left && bounds.Bottom > bounds.Top;
+    }
+
+    private static bool FullyCovers(RECT bounds, RECT cover) =>
+        cover.Left <= bounds.Left && cover.Top <= bounds.Top &&
+        cover.Right >= bounds.Right && cover.Bottom >= bounds.Bottom;
 
     private IntPtr GetCoveringWindow()
     {
@@ -7868,10 +8151,12 @@ public partial class MainWindow : Window
             return IntPtr.Zero;
 
         // 最大化、演示或游戏状态不能证明此窗口被盖住，尤其是多显示器环境。
-        return GetWindowRect(mine, out var bounds) && GetWindowRect(foreground, out var cover) &&
-               cover.Left <= bounds.Left && cover.Top <= bounds.Top &&
-               cover.Right >= bounds.Right && cover.Bottom >= bounds.Bottom
-            ? foreground : IntPtr.Zero;
+        const int extendedStyle = -20, transparent = 0x20, layered = 0x80000;
+        if (Topmost || (GetExtendedStyle(foreground, extendedStyle) & (transparent | layered)) != 0)
+            return IntPtr.Zero;
+
+        return TryGetVisibleBounds(mine, out var bounds) && TryGetVisibleBounds(foreground, out var cover)
+            && FullyCovers(bounds, cover) ? foreground : IntPtr.Zero;
     }
 
     private void UpdateLowPowerBackgroundState()
@@ -7881,29 +8166,23 @@ public partial class MainWindow : Window
             return;
 
         _isInLowPowerBackground = shouldSleep;
-        if (shouldSleep) ClosePlayerFlyouts();
-        if (shouldSleep) ObserveForegroundCover(IntPtr.Zero);
         bool showDesktopLyrics = IsDesktopLyricsEnabled && !_isSilentStartup;
-
-        // 只有最小化或主动收到托盘才释放视觉资源。
-        _player.SetBackgroundMode(shouldSleep, keepLyricTicks: shouldSleep && showDesktopLyrics);
 
         if (shouldSleep)
         {
-            CancelLyricCue();
-            _wordClock.Stop();
-            StopWheelScrolling();
-            InterruptLyricFollow();
+            ClosePlayerFlyouts();
+            ObserveForegroundCover(IntPtr.Zero);
+            _fullscreenWatchTimer.Stop();
+            SuspendPlaybackVisuals();
             StopCoverRhythm();
             PauseAmbientMotion();
 
-            // 隐藏底层主壳体，彻底阻断隐藏态下 VisualBrush + BlurEffect + 均衡器重绘（CPU 压至 ~0.1%-0.3%）
+            // 最小化或隐藏时停用实时玻璃采样，遮挡状态不走这条路径。
             MainShellGrid.Visibility = Visibility.Hidden;
 
             // Release only owned caches. A forced compacting GC also suspends the UI from a worker thread.
             _playlistMemoryCache.Clear();
             ReleaseHiddenArtistVisuals();
-            _imageCache.ClearLargePool();
             _albumBackdrops = null;
             StopFlowMotion();
         ReleaseLiquidGlassSnapshots();
@@ -7926,13 +8205,8 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateGlassBackdropRects);
             UpdateBackgroundLayer(force: true);
             ResumeAmbientMotion();
-            if (_isLyricsViewOpen)
-                StartCoverRhythm();
-            ReloadLyricsIfReleased();
-            if ((_pendingResumeTrack ?? _player.CurrentTrack) is TrackItem currentTrack && BigCoverImage.Source == null)
-                _ = LoadArtworkAndAmbientAsync(currentTrack, _playTrackCts?.Token ?? CancellationToken.None);
-            else
-                _ = UpgradeLyricsCoverAsync();
+            _fullscreenWatchTimer.Start();
+            ResumePlaybackVisuals();
         }
     }
 
@@ -7951,13 +8225,13 @@ public partial class MainWindow : Window
         if (enabled)
         {
             ShowDesktopLyricsWindow();
-            if (WindowState == WindowState.Minimized)
+            if (PlaybackVisualsSuspended)
                 _player.SetBackgroundMode(true, keepLyricTicks: true);
         }
         else
         {
             HideDesktopLyricsWindow();
-            if (WindowState == WindowState.Minimized)
+            if (PlaybackVisualsSuspended)
                 _player.SetBackgroundMode(true, keepLyricTicks: false);
         }
 
@@ -8480,6 +8754,7 @@ public partial class MainWindow : Window
         }
         var outline = (Brush)FindResource("ThemeBorderBrush");
         var rim = off ? outline : GlassEdge("GlassRim");
+        Resources["GlassDitherVisibility"] = off || Look.Blur == 0 ? Visibility.Collapsed : Visibility.Visible;
         Resources["GlassLensEdge"] = rim;
         Resources["GlassReturnEdge"] = off ? Brushes.Transparent : GlassEdge("GlassReturn");
         Resources["GlassLensFace"] = off ? FindResource("ThemeHoverBrush")
@@ -8717,7 +8992,11 @@ public partial class MainWindow : Window
     private void UpdateTopBarCompactLayout()
     {
         // Give the reclaimed horizontal space to the song and seek rail.
-        TopPlayerBarHost.Width = Math.Clamp(ActualWidth - 360, 600, 780);
+        TopPlayerBarHost.Width = Math.Clamp(ActualWidth - 328, 600, 812);
+        // At the minimum width the expanded sidebar leaves room for the original
+        // 600-DIP pill only. Reclaim spacing instead of clipping either end.
+        double gap = TopPlayerBarHost.Width < 620 ? 2 : 8;
+        LyricsEntry.Margin = new Thickness(gap, 0, gap, 0);
     }
 
     private void UpdateFullscreenProportions()
@@ -8744,30 +9023,12 @@ public partial class MainWindow : Window
 
     private bool _isSettingsOpen;
 
-    private DispatcherTimer? _whatsNewCountdownTimer;
-    private int _whatsNewCountdownRemaining;
-
     private void MaybeShowWhatsNewModal()
     {
         if (string.Equals(_settings.LastSeenVersion, AppSettings.CurrentAppVersion, StringComparison.OrdinalIgnoreCase))
             return;
 
         if (WhatsNewOverlay == null) return;
-
-        // 每次版本更新首次打开强制 5 秒阅读倒计时，防止误触跳过重要更新说明
-        _whatsNewCountdownRemaining = 5;
-        UpdateWhatsNewCountdownUi();
-
-        _whatsNewCountdownTimer?.Stop();
-        _whatsNewCountdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _whatsNewCountdownTimer.Tick += (_, _) =>
-        {
-            _whatsNewCountdownRemaining = Math.Max(0, _whatsNewCountdownRemaining - 1);
-            UpdateWhatsNewCountdownUi();
-            if (_whatsNewCountdownRemaining <= 0)
-                _whatsNewCountdownTimer?.Stop();
-        };
-        _whatsNewCountdownTimer.Start();
 
         WhatsNewOverlay.Visibility = Visibility.Visible;
         WhatsNewOverlay.BeginAnimation(OpacityProperty,
@@ -8776,55 +9037,38 @@ public partial class MainWindow : Window
             new DoubleAnimation(18, 0, TimeSpan.FromMilliseconds(240)) { EasingFunction = SharedEaseOutExpo });
     }
 
-    private void UpdateWhatsNewCountdownUi()
-    {
-        bool locked = _whatsNewCountdownRemaining > 0;
-        if (WhatsNewConfirmBtn != null)
-        {
-            WhatsNewConfirmBtn.IsEnabled = !locked;
-            WhatsNewConfirmBtn.Opacity = locked ? 0.58 : 1.0;
-        }
-        if (WhatsNewConfirmBtnText != null)
-            WhatsNewConfirmBtnText.Text = locked ? $"请先阅读 ({_whatsNewCountdownRemaining}s)" : "开始体验";
-        if (WhatsNewCloseBtn != null)
-        {
-            WhatsNewCloseBtn.IsEnabled = !locked;
-            WhatsNewCloseBtn.Opacity = locked ? 0.35 : 1.0;
-        }
-    }
-
     private void CloseWhatsNew_Click(object sender, RoutedEventArgs e)
     {
         if (WhatsNewOverlay == null || WhatsNewOverlay.Visibility != Visibility.Visible)
             return;
-        if (_whatsNewCountdownRemaining > 0)
-            return;
-
-        _whatsNewCountdownTimer?.Stop();
         _settings.LastSeenVersion = AppSettings.CurrentAppVersion;
         AppSettingsService.SaveAsync(_settings);
 
-        var fadeOut = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = SharedEaseOutCubic };
+        var fadeOut = new DoubleAnimation(WhatsNewOverlay.Opacity, 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = SharedEaseOutCubic };
         fadeOut.Completed += (_, _) => WhatsNewOverlay.Visibility = Visibility.Collapsed;
         WhatsNewOverlay.BeginAnimation(OpacityProperty, fadeOut);
         WhatsNewCardTranslate?.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(0, 12, TimeSpan.FromMilliseconds(160)) { EasingFunction = SharedEaseOutCubic });
+            new DoubleAnimation(WhatsNewCardTranslate.Y, 12, TimeSpan.FromMilliseconds(160)) { EasingFunction = SharedEaseOutCubic });
     }
 
     private void WhatsNewBackdrop_MouseDown(object sender, MouseButtonEventArgs e) => CloseWhatsNew_Click(sender, e);
     private void WhatsNewCard_MouseDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
 
-    private void CopyQQGroup_Click(object sender, RoutedEventArgs e)
+    // Cache only the moving content. The glass surface stays live and pinned to
+    // the window. Cap the texture at 16 MiB and avoid software rendering paths.
+    private void SetPanelCache(bool active)
     {
-        try
+        if (SettingsScroll.Content is not PanningScrollPresenter { Child: UIElement body } page) return;
+        bool eligible = active && _isSettingsOpen && SettingsScroll.IsVisible && !PlaybackVisualsSuspended &&
+                        (RenderCapability.Tier >> 16) >= 2 && RenderOptions.ProcessRenderMode != RenderMode.SoftwareOnly;
+        if (eligible)
         {
-            Clipboard.SetText("760634229");
-            ShowToast("已复制 QQ 交流群号：760634229");
+            var dpi = VisualTreeHelper.GetDpi(page);
+            double w = page.ViewportWidth * dpi.DpiScaleX, h = page.ExtentHeight * dpi.DpiScaleY;
+            eligible = w > 0 && h > 0 && h <= 4096 && w * h <= 4194304;
         }
-        catch
-        {
-            ShowToast("QQ 交流群号：760634229");
-        }
+        if (!eligible) body.CacheMode = null;
+        else body.CacheMode ??= new BitmapCache { SnapsToDevicePixels = true, EnableClearType = !_lowDpiText };
     }
 
     private void SettingsBtn_Click(object sender, RoutedEventArgs e)
@@ -8845,7 +9089,10 @@ public partial class MainWindow : Window
         fadeIn.Completed += (_, _) =>
         {
             if (_isSettingsOpen)
+            {
                 SettingsContent.CacheMode = null;
+                SetPanelCache(true);
+            }
         };
         SettingsOverlay.BeginAnimation(OpacityProperty, fadeIn);
         SettingsCardTranslate.BeginAnimation(TranslateTransform.YProperty,
@@ -8924,6 +9171,7 @@ public partial class MainWindow : Window
         if (_skinDraft != null) FinishSkinEdit(false);
         else FlushAppearance();
         _isSettingsOpen = false;
+        SetPanelCache(false);
         CancelWheelScroll(SettingsScroll);
         CancelWheelScroll(SkinScroll);
 
@@ -9221,20 +9469,34 @@ public partial class MainWindow : Window
             if (BigCoverAura != null) BigCoverAura.Opacity = 0.24;
         }
 
-        if (_isLyricsViewOpen)
-        {
-            if (_settings.EnableAmbientMotion || _settings.EnableCoverRhythm || _settings.EnableLyricsVisualizer)
-                StartCoverRhythm();
-            else
-                StopCoverRhythm();
-        }
+        if (_isLyricsViewOpen) StartCoverRhythm();
 
         AppSettingsService.SaveAsync(_settings);
         RefreshLiveMemoryLabel();
     }
 
     private string NormalizedLyricsBgStyle => Look.LyricsBackdrop;
-    private bool IsCoverBlurBackdrop => NormalizedLyricsBgStyle == "CinematicCover";
+    private bool IsCoverBlurBackdrop => NormalizedLyricsBgStyle is "Classic" or "CinematicCover";
+
+    private AlbumBackdrops? _pendingClassic;
+
+    // Previewing a different theme must not synchronously reprocess the cover.
+    private async void PrepareClassicIfNeeded()
+    {
+        if (Look.LyricsBackdrop != "Classic" || _albumBackdrops is not { Classic: null } backgrounds ||
+            _lastCoverSourceForGlass is not { } cover || _pendingClassic == backgrounds) return;
+        _pendingClassic = backgrounds;
+        try
+        {
+            await Task.Run(() => backgrounds.PrepareClassic(cover, _updateLifetime.Token));
+            if (_isReallyExiting || backgrounds != _albumBackdrops || Look.LyricsBackdrop != "Classic") return;
+            ApplyLyricsMeshWithCrossfade(SelectedBackdrop, false);
+            RenderSkinPreview();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { DiagnosticLogger.Error("Lyrics", "Classic cover preview", ex); }
+        finally { if (_pendingClassic == backgrounds) _pendingClassic = null; }
+    }
 
     private static readonly Brush CinematicSideFeatherMask = CreateCinematicSideFeatherMask();
 
@@ -9255,14 +9517,17 @@ public partial class MainWindow : Window
 
     private void ApplyLyricsBackgroundStyleVisuals()
     {
-        bool image = NormalizedLyricsBgStyle is "CinematicCover" or "Artwork";
+        SyncAmbientClock();
+        if (_isLyricsViewOpen && !_ambientPaused) StartCoverRhythm();
+        PrepareClassicIfNeeded();
+        bool image = AlbumBackdrops.IsAlbumEffect(NormalizedLyricsBgStyle);
         LyricsMeshLayer.Visibility = image ? Visibility.Visible : Visibility.Collapsed;
         // Invalidate a pending fade when the user changes the effect or tone.
         var next = SelectedBackdrop;
         if (!ReferenceEquals(LyricsMeshImage1.Source, next))
             ApplyLyricsMeshWithCrossfade(next, false);
 
-        if (Mesh1Scale != null)
+        if (Mesh1Scale != null && (!image || !_isLyricsViewOpen || !_settings.EnableAmbientMotion))
         {
             Mesh1Scale.ScaleX = 1.10;
             Mesh1Scale.ScaleY = 1.10;
@@ -9292,11 +9557,7 @@ public partial class MainWindow : Window
         }
         if (LyricsCoverVignetteLayer != null)
             LyricsCoverVignetteLayer.Visibility = Visibility.Collapsed;
-        if (LyricsDitherLayer != null)
-        {
-            LyricsDitherLayer.Visibility = Look.LyricsBackdrop == "Solid" ? Visibility.Collapsed : Visibility.Visible;
-            LyricsDitherLayer.Opacity = 0.009;
-        }
+        LyricsDitherLayer.Visibility = Look.LyricsBackdrop == "Solid" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void FpsPreset_Click(object sender, RoutedEventArgs e)
@@ -9342,7 +9603,7 @@ public partial class MainWindow : Window
         {
             using var proc = Process.GetCurrentProcess();
             double mb = Math.Round(proc.WorkingSet64 / 1048576.0, 1);
-            LiveMemoryText.Text = $"当前物理内存：{mb} MB";
+            LiveMemoryText.Text = $"总工作集（含共享）：{mb} MiB";
         }
         catch { }
     }
@@ -9468,6 +9729,11 @@ public partial class MainWindow : Window
         }
 
         if (_updateLifetime.IsCancellationRequested) return;
+        _queueWarmup?.Stop();
+        EndQueueFill();
+        _fullscreenWatchTimer.Stop();
+        _backgroundTrim?.Stop();
+        VisibleComments?.Cancel();
         _orderDecision?.TrySetResult(false);
         CancelDestinationLoad();
         _updateLifetime.Cancel();
@@ -9486,6 +9752,9 @@ public partial class MainWindow : Window
             _settings.Volume = Math.Clamp(_player.Volume, 0.0, 1.0);
             _settings.IsMuted = _player.IsMuted;
             SaveLastPlaybackState(saveToDisk: false);
+            // A pause fade can keep IsPlaying true for several hundred ms.
+            _settings.UpdateResumeId = _player.IsPlaying && _player.PlayWhenReady &&
+                !_player.IsFadingOut && _player.CurrentTrack != null ? _updateExitId : null;
             AppSettingsService.Save(_settings);
             if (_player.Queue.Count > 0)
             {
@@ -9584,11 +9853,16 @@ public partial class MainWindow : Window
     // remain on the display clock without a UI-thread spectrum callback at every vblank.
     private TimeSpan RhythmInterval => TimeSpan.FromSeconds(1d / Math.Min(EffectiveAnimationFps, 48));
 
+    private bool UsesAudioVisuals => !_settings.UltraLowMemoryMode &&
+        (_settings.EnableCoverRhythm || _settings.EnableLyricsVisualizer ||
+         (_settings.EnableAmbientMotion && SystemParameters.ClientAreaAnimation && Look.LyricsBackdrop != "Solid"));
+
     private void StartCoverRhythm()
     {
-        if (_settings.UltraLowMemoryMode || (!_settings.EnableAmbientMotion && !_settings.EnableCoverRhythm && !_settings.EnableLyricsVisualizer))
+        if (PlaybackVisualsSuspended || !_isLyricsViewOpen) return;
+        if (!UsesAudioVisuals || !_player.IsPlaying)
         {
-            ResetCoverRhythmVisuals();
+            StopCoverRhythm();
             return;
         }
 
@@ -9604,8 +9878,9 @@ public partial class MainWindow : Window
                 _rhythmTimer.Tick += OnRhythmTick;
             }
             _rhythmTimer.Interval = RhythmInterval;
-            if (!_coverAnimationsSuspended && !_resizingWindow) _rhythmTimer.Start();
         }
+        // A covered window keeps its timer instance but stops its clock.
+        if (!_resizingWindow && _rhythmTimer?.IsEnabled == false) _rhythmTimer.Start();
     }
 
     private void StopCoverRhythm()
@@ -9647,10 +9922,10 @@ public partial class MainWindow : Window
             BigCoverSheenTranslate.X = 0;
         string style = NormalizedLyricsBgStyle;
         bool isFluid = style == "FluidGlow";
-        bool isCinematic = style is "CinematicCover" or "Artwork";
+        bool isCinematic = AlbumBackdrops.IsAlbumEffect(style);
         if (LyricsMeshPrevImage != null)
             LyricsMeshPrevImage.Opacity = isFluid ? 0.72 : (isCinematic ? 1.0 : 0.94);
-        if (Mesh1Scale != null)
+        if (Mesh1Scale != null && (!isCinematic || !_settings.EnableAmbientMotion || _settings.UltraLowMemoryMode))
         {
             double s1 = isFluid ? 1.85 : (isCinematic ? 1.10 : 1.16);
             Mesh1Scale.ScaleX = s1;
@@ -9673,8 +9948,7 @@ public partial class MainWindow : Window
 
     private void OnRhythmTick(object? sender, EventArgs e)
     {
-        if (!_isLyricsViewOpen || WindowState == WindowState.Minimized || _isInLowPowerBackground || _settings.UltraLowMemoryMode
-            || (!_settings.EnableAmbientMotion && !_settings.EnableCoverRhythm && !_settings.EnableLyricsVisualizer))
+        if (!_isLyricsViewOpen || WindowState == WindowState.Minimized || PlaybackVisualsSuspended || !UsesAudioVisuals)
         {
             StopCoverRhythm();
             return;
@@ -9758,26 +10032,18 @@ public partial class MainWindow : Window
             BigCoverAura.Opacity = Math.Clamp(0.20 + _beatEnvelope * 0.42 + _beatPunch * 0.26, 0.16, 0.86);
         }
 
-        if (_settings.EnableAmbientMotion)
+        if (_settings.EnableAmbientMotion && SystemParameters.ClientAreaAnimation && Look.LyricsBackdrop != "Solid" &&
+            !_ambientPaused && !_coverAnimationsSuspended && _player.IsPlaying)
         {
-            double flowSpeed = _player.IsPlaying
-                ? (0.35 + _beatEnvelope * 0.55)
-                : 0.08;
-            _fluidPhase += dt * flowSpeed;
+            _fluidPhase += dt * (0.56 + _beatEnvelope * 0.62);
 
-            if (NormalizedLyricsBgStyle is "CinematicCover" or "Artwork")
+            if (AlbumBackdrops.IsAlbumEffect(NormalizedLyricsBgStyle))
             {
-                // Apple Music 高饱和流光氛围：缓慢柔和呼吸 + 轻盈漂移，绝不露边
-                double mesh1Scale = 1.10 + _beatEnvelope * 0.035 + 0.02 * Math.Sin(_fluidPhase * 0.55);
+                // Ease into the new envelope after play/resume without jumping out of the paused frame.
+                double target = 1.125 + _beatEnvelope * 0.035 + 0.025 * Math.Sin(_fluidPhase * 0.55);
+                double mesh1Scale = Mesh1Scale.ScaleX + (target - Mesh1Scale.ScaleX) * (1 - Math.Exp(-dt * 6));
                 Mesh1Scale.ScaleX = mesh1Scale;
                 Mesh1Scale.ScaleY = mesh1Scale;
-                Mesh1Rotate.Angle = 0;
-                if (Mesh1Translate != null)
-                {
-                    Mesh1Translate.X = Math.Sin(_fluidPhase * 0.38) * 18.0;
-                    Mesh1Translate.Y = Math.Cos(_fluidPhase * 0.32) * 14.0;
-                }
-                LyricsMeshPrevImage.Opacity = 1.0;
             }
             else
             {
@@ -9925,7 +10191,7 @@ public partial class MainWindow : Window
 
     private void QueueBtn_Click(object sender, RoutedEventArgs e)
     {
-        SetQueueOpen(!_isQueueOpen);
+        SetQueueOpen(!_isQueueOpen || MainComments != null);
     }
 
     private void CloseQueueBtn_Click(object sender, RoutedEventArgs e)
@@ -9959,9 +10225,52 @@ public partial class MainWindow : Window
 
     private DispatcherTimer? _queueWarmup;
 
+    // Build the first hidden viewport in small batches. A long list used to realize the
+    // whole visible range plus both cache margins in one pulse after leaving lyrics.
+    private DispatcherTimer? _queueFillTimer;
+    private VirtualizationCacheLength _queueNormalCache;
+
+    private void BeginQueueFill()
+    {
+        _queueNormalCache = VirtualizingPanel.GetCacheLength(QueueListBox);
+        VirtualizingPanel.SetCacheLength(QueueListBox, new VirtualizationCacheLength(0));
+        QueueListBox.MaxHeight = 56;
+        _queueFillTimer = new DispatcherTimer(DispatcherPriority.ContextIdle)
+        {
+            Interval = TimeSpan.FromMilliseconds(35)
+        };
+        _queueFillTimer.Tick += AdvanceQueueFill;
+        _queueFillTimer.Start();
+    }
+
+    private void AdvanceQueueFill(object? sender, EventArgs e)
+    {
+        if (_isQueueOpen || _isLyricsViewOpen || _isReallyExiting || PlaybackVisualsSuspended ||
+            QueueOverlay.Visibility != Visibility.Hidden || QueueListBox.MaxHeight >= QueuePanel.ActualHeight ||
+            QueueListBox.MaxHeight >= QueueListBox.Items.Count * 56.0)
+        {
+            EndQueueFill();
+            return;
+        }
+        if (!_inSizeMove && _globalSmoothScrolls.Count == 0 && !_isSidebarAnimating)
+            QueueListBox.MaxHeight += 168;
+    }
+
+    private void EndQueueFill()
+    {
+        if (_queueFillTimer == null) return;
+        _queueFillTimer.Stop();
+        _queueFillTimer.Tick -= AdvanceQueueFill;
+        _queueFillTimer = null;
+        if ((_isLyricsViewOpen || PlaybackVisualsSuspended || _isReallyExiting) && QueueOverlay.Visibility == Visibility.Hidden)
+            QueueOverlay.Visibility = Visibility.Collapsed;
+        QueueListBox.ClearValue(MaxHeightProperty);
+        VirtualizingPanel.SetCacheLength(QueueListBox, _queueNormalCache);
+    }
+
     private void ScheduleQueueWarmup()
     {
-        if (_isQueueOpen || _isLyricsViewOpen || _isReallyExiting || _settings.UltraLowMemoryMode || _isInLowPowerBackground)
+        if (_isQueueOpen || _isLyricsViewOpen || _isReallyExiting || _settings.UltraLowMemoryMode || PlaybackVisualsSuspended)
             return;
         if (_queueWarmup == null)
         {
@@ -9981,22 +10290,36 @@ public partial class MainWindow : Window
 
     private void PrepareQueueView()
     {
-        if (_isQueueOpen || _isLyricsViewOpen || _isReallyExiting || _isInLowPowerBackground ||
+        if (_isQueueOpen || _isLyricsViewOpen || _isReallyExiting || PlaybackVisualsSuspended ||
             !IsVisible || _settings.UltraLowMemoryMode || QueueOverlay.Visibility == Visibility.Visible)
             return;
         if (!_queueRowsDirty && QueueListBox.SelectedItem == _player.CurrentTrack &&
             QueueOverlay.Visibility == Visibility.Hidden) return;
+        if (QueueListBox.ItemsSource == null && _player.Queue.Count > 6 && _queueFillTimer == null)
+            BeginQueueFill();
         // Layout and virtualize the first viewport at idle. Keep live refraction detached until opening.
         QueueOverlay.Visibility = Visibility.Hidden;
         QueuePanelTranslate.X = QueueClosedOffset;
         RefreshQueueList();
     }
 
-    private void SetQueueOpen(bool open)
+    private void SetQueueOpen(bool open, bool comments = false)
     {
-        if (_isQueueOpen == open) return;
+        if (_isQueueOpen == open)
+        {
+            if (open && comments != (MainComments != null))
+            {
+                EndBatchForNavigation();
+                SetMainPanelMode(comments);
+                if (!comments) RefreshQueueList();
+            }
+            return;
+        }
+        EndQueueFill();
         EndBatchForNavigation();
         _isQueueOpen = open;
+        if (open) SetMainPanelMode(comments);
+        else MainComments?.Cancel();
         int transition = ++_queueTransition;
         StopQueueMotion();
         // Separate the stationary blur from the sliding foreground. The live
@@ -10007,6 +10330,7 @@ public partial class MainWindow : Window
         if (open)
         {
             if (_isSidebarDrawerOpen) SetSidebarDrawerOpen(false);
+            if (!closed && !comments) RefreshQueueList();
             if (closed)
             {
                 // Realize and position the current rows off screen. Do not consume the
@@ -10056,6 +10380,7 @@ public partial class MainWindow : Window
             {
                 QueueOverlay.Visibility = _settings.UltraLowMemoryMode ? Visibility.Collapsed : Visibility.Hidden;
                 QueueScene.Visual = null;
+            if (MainComments != null) SetMainPanelMode(false);
             }
         }
         if (!SystemParameters.ClientAreaAnimation || remaining < .001 || !IsVisible || WindowState == WindowState.Minimized)
@@ -10118,11 +10443,16 @@ public partial class MainWindow : Window
 
     private void RefreshQueueList(bool center = true)
     {
+        if (MainComments != null) return;
         var queue = _player.Queue;
         // Use a stable snapshot. The player may mutate its List while the hidden view is arranged.
         if (_queueRowsDirty || QueueListBox.ItemsSource == null)
         {
-            QueueListBox.ItemsSource = queue.ToArray();
+            // Selecting another song can send QueueChanged without changing any row objects.
+            // Keep containers and scroll state, but never reuse an old copy for replaced metadata.
+            if (QueueListBox.ItemsSource is not TrackItem[] rows || rows.Length != queue.Count ||
+                !rows.SequenceEqual(queue, ReferenceEqualityComparer.Instance))
+                QueueListBox.ItemsSource = queue.ToArray();
             _queueRowsDirty = false;
         }
         if (queue.Count > 0 && !string.IsNullOrWhiteSpace(_queueSourceName))
@@ -10252,7 +10582,7 @@ public partial class MainWindow : Window
         _player.Volume = next;
         UpdateMuteGlyph();
         _syncingVolume = false;
-        if (!_isInLowPowerBackground)
+        if (!PlaybackVisualsSuspended)
             ShowTransientVolumeBadge();
         ScheduleSaveVolume();
     }
@@ -10760,7 +11090,12 @@ public partial class MainWindow : Window
                 if (motion.Horizontal)
                     viewer.ScrollToHorizontalOffset(Math.Clamp(next, 0, viewer.ScrollableWidth));
                 else if (viewer.Content is PanningScrollPresenter page)
-                    page.SetVerticalOffset(next);
+                {
+                    if (viewer == SettingsScroll || viewer == SkinScroll)
+                        page.PanWheel(next, motion.Finished);
+                    else
+                        page.SetVerticalOffset(next);
+                }
                 else if (motion.TrackPanel is { } panel)
                 {
                     panel.Display(Math.Clamp(next, 0, viewer.ScrollableHeight), motion.Finished);
@@ -10770,7 +11105,10 @@ public partial class MainWindow : Window
                     viewer.ScrollToVerticalOffset(Math.Clamp(next, 0, viewer.ScrollableHeight));
             }
             else
+            {
+                (viewer.Content as PanningScrollPresenter)?.CommitWheel();
                 motion.TrackPanel?.Stop();
+            }
             if (motion.Finished || !viewer.IsVisible)
                 _globalSmoothScrolls.Remove(viewer);
         }
@@ -10782,8 +11120,11 @@ public partial class MainWindow : Window
     {
         _wheelGeneration++;
         CompositionTarget.Rendering -= OnGlobalSmoothScrollRendering;
-        foreach (var motion in _globalSmoothScrolls.Values)
+        foreach (var (viewer, motion) in _globalSmoothScrolls)
+        {
+            (viewer.Content as PanningScrollPresenter)?.CommitWheel();
             motion.TrackPanel?.Stop();
+        }
         _globalSmoothScrolls.Clear();
         _lastWheelFrame = null;
     }
@@ -10792,6 +11133,7 @@ public partial class MainWindow : Window
     {
         if (_globalSmoothScrolls.Remove(viewer, out var motion))
         {
+            (viewer.Content as PanningScrollPresenter)?.CommitWheel();
             motion.TrackPanel?.Stop();
             if (_globalSmoothScrolls.Count == 0)
                 StopWheelScrolling();

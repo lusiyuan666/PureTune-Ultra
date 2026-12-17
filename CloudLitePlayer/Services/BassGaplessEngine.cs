@@ -383,7 +383,7 @@ public sealed class BassGaplessEngine : IDisposable
 
         try
         {
-            // 抗弱网网络缓冲配置：15 秒环形缓冲（~1-2MB 内存）抗住 Wi-Fi 抖动，10% 预缓冲（~1.5s）快速起播
+            // 网络预缓冲参数控制起播条件，不限制可定位网络流占用的总内存。
             Bass.Configure(Configuration.NetBufferLength, 15000);
             Bass.Configure(Configuration.NetPreBuffer, 10);
             Bass.Configure(Configuration.NetReadTimeOut, 30000);
@@ -469,14 +469,27 @@ public sealed class BassGaplessEngine : IDisposable
             Bass.ChannelSetAttribute(m, (ChannelAttribute)0x15002 /* BASS_ATTRIB_MIXER_VOL */, _isMuted ? 0f : _volume);
     }
 
-    private static int CreateDecodeStream(TrackItem track, string url, bool isLocalFile, out double durationSec, out Errors lastErr)
+    // BASS 2.4.18 duplicates this handle. The OS removes the temporary file
+    // when both the producer and the last decoder have released it.
+    [System.Runtime.InteropServices.DllImport("bass", EntryPoint = "BASS_StreamCreateFile")]
+    private static extern int OpenBufferedFile(int fileType, Microsoft.Win32.SafeHandles.SafeFileHandle file,
+        long offset, long length, BassFlags flags);
+
+    private static int CreateDecodeStream(TrackItem track, string url, bool isLocalFile, out double durationSec,
+        out Errors lastErr, FileStream? buffered = null)
     {
         Bass.CurrentDevice = 0;
         durationSec = track.DurationMs > 0 ? track.DurationMs / 1000.0 : 0;
         lastErr = Errors.OK;
 
         int handle;
-        if (isLocalFile)
+        if (buffered != null)
+        {
+            const int BassFileHandle = 4;
+            handle = OpenBufferedFile(BassFileHandle, buffered.SafeFileHandle, 0, 0,
+                BassFlags.Decode | BassFlags.Float | BassFlags.Prescan);
+        }
+        else if (isLocalFile)
         {
             handle = Bass.CreateStream(url, 0, 0, BassFlags.Decode | BassFlags.Float | BassFlags.Prescan);
         }
@@ -509,9 +522,10 @@ public sealed class BassGaplessEngine : IDisposable
     }
 
     /// <summary>
-    /// 后台预取下一首解码流（仅拉取文件头与开头约 200KB 缓冲即待命，零磁盘写入）。
+    /// 后台预取下一首，省内存模式下优先使用可定位的短期文件。
     /// </summary>
-    public async Task<bool> PreloadNextAsync(TrackItem track, string url, bool isLocalFile, CancellationToken ct, Func<bool>? isValid = null)
+    public async Task<bool> PreloadNextAsync(TrackItem track, string url, bool isLocalFile, CancellationToken ct,
+        Func<bool>? isValid = null, Func<CancellationToken, Task<FileStream?>>? prepare = null)
     {
         if (_disposed || string.IsNullOrEmpty(url))
             return false;
@@ -529,11 +543,20 @@ public sealed class BassGaplessEngine : IDisposable
         double newDur = 0;
         Errors err = Errors.OK;
 
-        await Task.Run(() =>
+        await Task.Run(async () =>
         {
             if (ct.IsCancellationRequested || _disposed) return;
+            using var buffered = !isLocalFile && prepare != null ? await prepare(ct).ConfigureAwait(false) : null;
+            lock (_lock)
+                if (ct.IsCancellationRequested || _disposed || generation != _preloadGeneration || isValid?.Invoke() == false) return;
             lock (_outputGate) if (_disposed || ct.IsCancellationRequested || !EnsureMixer()) return;
-            newHandle = CreateDecodeStream(track, url, isLocalFile, out newDur, out err);
+            if (buffered != null)
+            {
+                newHandle = CreateDecodeStream(track, url, true, out newDur, out err, buffered);
+                if (newHandle != 0) isLocalFile = true;
+            }
+            if (newHandle == 0 && !ct.IsCancellationRequested)
+                newHandle = CreateDecodeStream(track, url, isLocalFile, out newDur, out err);
         }, ct).ConfigureAwait(false);
 
         if (newHandle == 0)

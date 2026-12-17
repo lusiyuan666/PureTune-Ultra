@@ -163,6 +163,8 @@ public partial class MainWindow
         ShellAmbientGlassCurr.Visibility = ShellAmbientGlassPrev.Visibility =
             ambient ? Visibility.Visible : Visibility.Collapsed;
         LocalWallpaper.Visibility = image ? Visibility.Visible : Visibility.Collapsed;
+        ShellDitherLayer.Visibility = ambient || (image && Look.ImageBlur > 0)
+            ? Visibility.Visible : Visibility.Collapsed;
         UpdateFlowMotion();
         if (image)
         {
@@ -170,7 +172,7 @@ public partial class MainWindow
                 (IsCurrentThemeLight ? 2 - Look.ImageBrightness / 100d : Look.ImageBrightness / 100d), .14, .56);
             LocalWallpaper.Margin = new Thickness(-Look.ImageBlur);
             LocalWallpaper.Effect = Look.ImageBlur == 0 ? null :
-                new BlurEffect { Radius = Look.ImageBlur, RenderingBias = RenderingBias.Performance };
+                new BlurEffect { Radius = Look.ImageBlur, RenderingBias = RenderingBias.Quality };
             _ = LoadLocalWallpaperAsync();
         }
         else
@@ -239,29 +241,74 @@ public partial class MainWindow
         }
     }
 
-    private void StopFlowMotion()
+    private AnimationClock? _flowX, _flowY;
+
+    private (TimeSpan X, TimeSpan Y)? _hiddenFlowTime;
+
+    private void SetFlowPaused(bool paused)
     {
-        _flowKey = null;
+        if (paused)
+        {
+            if (_flowX == null || _flowY == null) return;
+            // These independent, infinitely repeating clocks reverse direction
+            // every half-cycle. Preserve the return leg as well as the position.
+            static TimeSpan Phase(AnimationClock clock)
+            {
+                var time = clock.CurrentTime ?? TimeSpan.Zero;
+                var duration = clock.Timeline.Duration.TimeSpan;
+                return clock.CurrentGlobalSpeed < 0 ? duration + (duration - time) : time;
+            }
+            _hiddenFlowTime = (Phase(_flowX), Phase(_flowY));
+            var held = (FlowDrift.X, FlowDrift.Y);
+            DetachFlowClocks();
+            (FlowDrift.X, FlowDrift.Y) = held;
+        }
+        else if (_hiddenFlowTime is { } phase)
+        {
+            _flowKey = null;
+            UpdateFlowMotion();
+            _flowX?.Controller?.SeekAlignedToLastTick(phase.X, TimeSeekOrigin.BeginTime);
+            _flowY?.Controller?.SeekAlignedToLastTick(phase.Y, TimeSeekOrigin.BeginTime);
+        }
+    }
+
+    private void DetachFlowClocks()
+    {
+        _flowX?.Controller?.Remove();
+        _flowY?.Controller?.Remove();
+        _flowX = _flowY = null;
         FlowDrift.BeginAnimation(TranslateTransform.XProperty, null);
         FlowDrift.BeginAnimation(TranslateTransform.YProperty, null);
+    }
+
+    private void StopFlowMotion()
+    {
+        DetachFlowClocks();
+        _flowKey = null;
+        _hiddenFlowTime = null;
+        FlowDrift.X = FlowDrift.Y = 0;
         FlowScale.ScaleX = FlowScale.ScaleY = 1;
     }
 
     private void UpdateFlowMotion()
     {
-        bool on = Look.Background is "Flow" or "Diffuse" && Look.Strength > 0 && Look.Motion &&
+        bool on = Look.Background is "Flow" or "Diffuse" or "Artwork" && Look.Strength > 0 && Look.Motion &&
             !_isInLowPowerBackground && !_settings.UltraLowMemoryMode && SystemParameters.ClientAreaAnimation &&
             !_isLyricsViewOpen;
         if (_flowKey == (on, Look.Speed)) return;
         StopFlowMotion();
         _flowKey = (on, Look.Speed);
         if (!on) return;
-        FlowScale.ScaleX = FlowScale.ScaleY = 1.12;
+        // Leave enough margin at the smallest supported window (920 x 600).
+        FlowScale.ScaleX = FlowScale.ScaleY = 1.16;
         DoubleAnimation Drift(double amount, double seconds) => new(-amount, amount, TimeSpan.FromSeconds(seconds * 100 / Look.Speed))
         {
             AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
         };
-        FlowDrift.BeginAnimation(TranslateTransform.XProperty, Drift(38, 12));
-        FlowDrift.BeginAnimation(TranslateTransform.YProperty, Drift(25, 16));
+        _flowX = Drift(59, 8).CreateClock();
+        _flowY = Drift(38, 11).CreateClock();
+        FlowDrift.ApplyAnimationClock(TranslateTransform.XProperty, _flowX);
+        FlowDrift.ApplyAnimationClock(TranslateTransform.YProperty, _flowY);
+        if (PlaybackVisualsSuspended) SetFlowPaused(true);
     }
 }

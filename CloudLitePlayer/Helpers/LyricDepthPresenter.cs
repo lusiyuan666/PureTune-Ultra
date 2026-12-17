@@ -94,7 +94,7 @@ public sealed class LyricDepthPresenter : Decorator
         }
         var blur = text.Effect as BlurEffect;
         double from = blur?.Radius ?? 0;
-        blur ??= new BlurEffect { Radius = 0, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
+        blur ??= new BlurEffect { Radius = 0, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality };
         text.Effect = blur;
         blur.BeginAnimation(BlurEffect.RadiusProperty, null);
         blur.Radius = to;

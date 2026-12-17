@@ -1084,6 +1084,17 @@ public sealed class QQMusicApiClient : IDisposable
         return list;
     }
 
+    internal async Task<long> ResolveSongNumberAsync(string songMid, long songId, CancellationToken ct)
+    {
+        if (songId is > 0 and <= uint.MaxValue && (string.IsNullOrEmpty(songMid) ||
+            (StableHash(songMid) != songId && StableHash(songMid) != -songId)))
+            return songId;
+        if (string.IsNullOrWhiteSpace(songMid)) return 0;
+        using var details = await PostPublicAsync("music.pf_song_detail_svr", "get_song_detail_yqq",
+            new Dictionary<string, object?> { ["song_mid"] = songMid, ["song_id"] = 0 }, ct).ConfigureAwait(false);
+        return TryPath(details.RootElement, out var info, "req_1", "data", "track_info") ? GetLong(info, "id") : 0;
+    }
+
     // ---------- 歌词 ----------
 
     /// <summary>
@@ -1101,19 +1112,9 @@ public sealed class QQMusicApiClient : IDisposable
         {
             // PlayLyricInfo needs the positive numeric song ID, including for translations.
             // Search suggestions and older queues may contain a synthetic hash instead of a QQ ID.
-            long resolvedSongId = songId is > 0 and <= uint.MaxValue && songId != Math.Abs(StableHash(songMid))
-                ? songId : 0;
-            if (resolvedSongId <= 0)
-            {
-                try
-                {
-                    using var detDoc = await PostPublicAsync("music.pf_song_detail_svr", "get_song_detail_yqq",
-                        new Dictionary<string, object?> { ["song_mid"] = songMid, ["song_id"] = 0 }, ct);
-                    if (TryPath(detDoc.RootElement, out var ti, "req_1", "data", "track_info"))
-                        resolvedSongId = GetLong(ti, "id");
-                }
-                catch when (!ct.IsCancellationRequested) { }
-            }
+            long resolvedSongId = 0;
+            try { resolvedSongId = await ResolveSongNumberAsync(songMid, songId, ct); }
+            catch when (!ct.IsCancellationRequested) { }
 
             List<LyricLine> parsed = [];
             if (resolvedSongId > 0)

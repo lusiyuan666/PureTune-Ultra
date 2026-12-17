@@ -45,7 +45,11 @@ public partial class MainWindow
     {
         if (!IsPlaybackCurrent(key)) return;
         _preloadedRecording = key;
-        _player.PreloadNextUrl(track, url, isLocalFile: local, isValid: () => IsPlaybackCurrent(key));
+        var prepare = !local && PlaybackVisualsSuspended && _settings.AutoBackgroundSaver &&
+                      _player.Duration - _player.Position > TimeSpan.FromSeconds(10)
+            ? BackgroundAudioBuffer.Prepare(url, _api) : null;
+        _player.PreloadNextUrl(track, url, isLocalFile: local, isValid: () => IsPlaybackCurrent(key),
+            prepare: prepare);
     }
 
     private void StartListening(PlaybackCacheKey key)
@@ -60,6 +64,9 @@ public partial class MainWindow
     private void ObserveListening(TrackItem track, TimeSpan position)
     {
         _listening.Observe(track.Source, track.Id, position, Stopwatch.GetElapsedTime(0).Ticks);
+        // 关闭界面节拍后仍由真实播放时钟保存断点，暂停、缓冲期间不写入。
+        if (PlaybackVisualsSuspended && (!IsDesktopLyricsEnabled || _isSilentStartup))
+            UpdatePlaybackCheckpoint(position);
         if (_listening.TakeStart() is { } start) SubmitListening(start);
     }
 

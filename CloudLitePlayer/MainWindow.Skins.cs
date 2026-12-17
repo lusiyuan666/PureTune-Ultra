@@ -224,7 +224,7 @@ public partial class MainWindow
                 }
                 dc.Pop();
             }
-            double shade = effect == "Artwork" || effect == "CinematicCover" ? .32 : .51;
+            double shade = AlbumBackdrops.IsAlbumEffect(effect) ? .32 : .51;
             dc.PushClip(new RectangleGeometry(surface,16,16));
             if (!lyrics)
             {
@@ -234,7 +234,7 @@ public partial class MainWindow
             Brush back = effect == "Solid" ? FreezeBrush(tone) : new LinearGradientBrush(
                 Mix(tone,cover,.46),Mix(tone,strong,shade),28);
             var preview = _albumBackdrops?.Select(lyrics ? effect : "CinematicCover", lyrics && light);
-            if ((effect is "Artwork" or "CinematicCover") && preview != null)
+            if (AlbumBackdrops.IsAlbumEffect(effect) && preview != null)
                 back = new ImageBrush(preview) { Stretch=Stretch.UniformToFill };
             else if (!lyrics && effect=="Image" && LocalWallpaper.Source != null && !_compareOriginal)
                 back = new ImageBrush(LocalWallpaper.Source) { Stretch=Stretch.UniformToFill };

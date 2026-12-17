@@ -5,7 +5,7 @@ namespace CloudLitePlayer.Services;
 
 /// <summary>
 /// BASS 浮点混音，独占优先跟随音源，共享跟随系统。相同输出格式的曲目使用无缝拼接。
-/// - 剩余 ~14 秒延迟请求下一首直链并预热解码流（约 200KB 缓冲，零磁盘写入）。
+/// - 剩余 ~14 秒延迟请求下一首直链并预热解码流。
 /// - 保留全部原有队列、淡出暂停、音质切换、后台低占用模式与诊断日志。
 /// </summary>
 public class AudioPlayerService : IDisposable
@@ -214,7 +214,8 @@ public class AudioPlayerService : IDisposable
                 }
 
                 _playWhenReady = IsPlaying = _engine.IsPlaying;
-                if (IsPlaying && !_uiUpdatesSuspended)
+                // 后台仍需低频时钟驱动听歌计时、断点保存、断流检测和下一首预取。
+                if (IsPlaying)
                     _timer?.Start();
 
                 PositionUpdated?.Invoke(TimeSpan.Zero, Duration);
@@ -323,7 +324,7 @@ public class AudioPlayerService : IDisposable
                 _lastPosAdvanceTickMs = Environment.TickCount64;
             }
 
-            // 剩余 <= 14s 按需延迟拿链 + 预热下一首解码句柄（防防盗链过期，内存增量 < 1MB）
+            // 剩余 <= 14s 按需延迟拿链 + 预热下一首解码句柄
             if (dur.TotalSeconds > 18 && CurrentTrack != null && _prefetchTriggeredForTrackId != CurrentTrack.Id)
             {
                 double remaining = (dur - pos).TotalSeconds;
@@ -451,7 +452,8 @@ public class AudioPlayerService : IDisposable
         if (track != null) PreloadNextUrl(track, url, isLocalFile);
     }
 
-    public void PreloadNextUrl(TrackItem track, string url, bool isLocalFile = false, Func<bool>? isValid = null)
+    public void PreloadNextUrl(TrackItem track, string url, bool isLocalFile = false, Func<bool>? isValid = null,
+        Func<CancellationToken, Task<System.IO.FileStream?>>? prepare = null)
     {
         if (string.IsNullOrEmpty(url) || isValid?.Invoke() == false)
             return;
@@ -467,7 +469,7 @@ public class AudioPlayerService : IDisposable
         async Task PreloadAsync()
         {
             // 同步进入引擎，先捕获预加载代次，再把原生开流移到后台。
-            try { await _engine.PreloadNextAsync(track, url, isLocalFile, ct, isValid); }
+            try { await _engine.PreloadNextAsync(track, url, isLocalFile, ct, isValid, prepare); }
             catch (OperationCanceledException) { }
         }
     }

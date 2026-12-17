@@ -91,50 +91,71 @@ public sealed class SmtcService : IDisposable
         catch { }
     }
 
+    // All display-updater commits run on the UI context, including after a stream write.
+    // Invalidate older writes before touching the shared Windows metadata.
+    private int _thumbnailVersion;
+
     public void UpdateMetadata(string title, string artist, string album)
     {
         if (_smtc == null || _disposed) return;
+        ++_thumbnailVersion;
         try
         {
             _smtc.IsEnabled = true;
             var updater = _smtc.DisplayUpdater;
             updater.Type = MediaPlaybackType.Music;
+            updater.Thumbnail = null;
             updater.MusicProperties.Title = title ?? string.Empty;
             updater.MusicProperties.Artist = artist ?? string.Empty;
             updater.MusicProperties.AlbumTitle = album ?? string.Empty;
             updater.Update();
+            ReplaceThumbnail(null);
         }
-        catch { }
+        catch (Exception ex) { DiagnosticLogger.Error("SMTC", $"Metadata update failed: {ex.HResult:X}"); }
     }
 
-    /// <summary>
-    /// 直接用内存 JPEG 流喂给 Win11/Win10 SMTC（比 CreateFromUri 100% 稳定，彻底解决 Win11 Win+A 媒体卡片无封面问题）。
-    /// </summary>
-    public async Task UpdateThumbnailAsync(byte[]? imageBytes)
+    public void ClearTrack()
     {
         if (_smtc == null || _disposed) return;
+        ++_thumbnailVersion;
         try
         {
+            _smtc.PlaybackStatus = MediaPlaybackStatus.Stopped;
             var updater = _smtc.DisplayUpdater;
-            if (imageBytes is { Length: > 0 })
-            {
-                var mem = new InMemoryRandomAccessStream();
-                await mem.WriteAsync(imageBytes.AsBuffer()).AsTask().ConfigureAwait(false);
-                mem.Seek(0);
-
-                var old = _thumbStream;
-                _thumbStream = mem;
-                updater.Thumbnail = RandomAccessStreamReference.CreateFromStream(mem);
-                updater.Update();
-                try { old?.Dispose(); } catch { }
-            }
-            else
-            {
-                updater.Thumbnail = null;
-                updater.Update();
-            }
+            updater.ClearAll();
+            updater.Update();
+            ReplaceThumbnail(null);
         }
-        catch { }
+        catch (Exception ex) { DiagnosticLogger.Error("SMTC", $"Metadata reset failed: {ex.HResult:X}"); }
+    }
+
+    private void ReplaceThumbnail(InMemoryRandomAccessStream? stream)
+    {
+        var previous = _thumbStream;
+        _thumbStream = stream;
+        try { previous?.Dispose(); } catch { }
+    }
+
+    public async Task UpdateThumbnailAsync(byte[] imageBytes, CancellationToken token)
+    {
+        if (_smtc == null || _disposed || token.IsCancellationRequested) return;
+        int version = ++_thumbnailVersion;
+        InMemoryRandomAccessStream? stream = null;
+        try
+        {
+            stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(imageBytes.AsBuffer()).AsTask(token);
+            if (_disposed || _smtc == null || version != _thumbnailVersion || token.IsCancellationRequested) return;
+            stream.Seek(0);
+            var updater = _smtc.DisplayUpdater;
+            updater.Thumbnail = RandomAccessStreamReference.CreateFromStream(stream);
+            updater.Update();
+            ReplaceThumbnail(stream);
+            stream = null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { DiagnosticLogger.Error("SMTC", $"Thumbnail update failed: {ex.HResult:X}"); }
+        finally { stream?.Dispose(); }
     }
 
     public void UpdateTimeline(TimeSpan position, TimeSpan duration)

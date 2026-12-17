@@ -83,6 +83,7 @@ public partial class App : Application
         {
             var playerWindow = new MainWindow();
             MainWindow = playerWindow;
+            playerWindow.PrepareUpdateRestart(e.Args);
             if (isBackgroundStartup)
                 playerWindow.StartInTray();
             else

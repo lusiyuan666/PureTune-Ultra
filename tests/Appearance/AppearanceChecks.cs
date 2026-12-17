@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using CloudLitePlayer.Services;
 using CloudLitePlayer.Models;
@@ -83,6 +84,18 @@ public partial class MainWindow
         AssertLook(viewer.VerticalOffset>0 && !_globalSmoothScrolls.ContainsKey(viewer), "wheel "+viewer.Name);
         timings.Sort();
         if(timings.Count>0) Console.WriteLine($"scroll {viewer.Name} frames={timings.Count} p95={timings[(int)(.95*timings.Count)]:F1} max={timings[^1]:F1}");
+        var page=(Helpers.PanningScrollPresenter)viewer.Content;
+        AssertLook(Math.Abs(page.VerticalOffset-viewer.VerticalOffset)<.01,"wheel offset stale");
+        AddWheelScroll(viewer,100,false);
+        pump(60);
+        CancelWheelScroll(viewer);
+        pump(65);
+        AssertLook(Math.Abs(page.VerticalOffset-viewer.VerticalOffset)<.01,"interrupted wheel offset");
+        var bar=(ScrollBar)viewer.Template.FindName("PART_VerticalScrollBar",viewer);
+        AssertLook(bar != null && Math.Abs(bar.Value-page.VerticalOffset)<.01,"thumb lost offset");
+        ScrollBar.ScrollToVerticalOffsetCommand.Execute(22d,bar!);
+        pump(75);
+        AssertLook(Math.Abs(page.VerticalOffset-22)<1 && Math.Abs(viewer.VerticalOffset-page.VerticalOffset)<.01,"drag");
         viewer.ScrollToTop();
         pump(50);
     }
@@ -149,6 +162,7 @@ public partial class MainWindow
         var disk=ReadDeviceHistory();
         AssertLook(disk.Count==100 && disk[0].Source==MusicSource.QQ && disk[1].IsLocal &&
             disk[2].Source==MusicSource.Netease && disk[3].Name==rows[^1].Name,"history dedup, cap or mixed source");
+        AssertLook(NavStatsBtn.TranslatePoint(new Point(),this).Y < NavLikedBtn.TranslatePoint(new Point(),this).Y, "recent before liked");
         click(NavStatsBtn);
         pump(350);
         AssertLook(RecentTabs.IsVisible && !ViewCategoryBadge.IsVisible && _allTracksInView.Count==100,"recent navigation");
@@ -163,7 +177,8 @@ public partial class MainWindow
         _actualQualitySource=_playingSource=MusicSource.QQ;
         _actualQualityTrackId=song.Id;
         UpdateQualityBadgeTexts();
-        AssertLook(MiniQualityDifference.IsVisible && Equals(BigQualityMark.Content,"SQ") &&
+        AssertLook(MiniQualityMark.Parent == MiniQualityBadge && BigQualityMark.Parent == BigQualityBadge &&
+            Equals(MiniQualityMark.Content,"SQ") && Equals(BigQualityMark.Content,"SQ") &&
             BigQualityBadge.ToolTip.ToString()!.Contains("实际播放"), "quality fallback");
         _actualTrackQuality=null;
         foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master})
@@ -197,6 +212,11 @@ public partial class MainWindow
         {
             var panel=FindDescendant<Helpers.TrackScrollPanel>(list)!;
             var sv=panel.ScrollOwner!;
+            var width = sv.ViewportWidth;
+            var scrollBar = (ScrollBar)sv.Template.FindName("PART_VerticalScrollBar", sv);
+            var scrollTrack = (Track)scrollBar.Template.FindName("PART_Track", scrollBar);
+            AssertLook(scrollBar.IsVisible && scrollTrack.IsHitTestVisible &&
+                       scrollTrack.Thumb.ActualHeight > 0 && scrollTrack.Opacity == 0, "idle scrollbar visibility");
             double max=0;
             foreach(double step in new[]{110.4,220.8,110.4,-110.4,33.12,-55.2})
             {
@@ -221,6 +241,7 @@ public partial class MainWindow
             }
             Console.WriteLine($"scroll {list.Name} drift={max:F5} dpi={VisualTreeHelper.GetDpi(panel).DpiScaleY}");
             AssertLook(max<.01,"list moved at rest");
+            AssertLook(scrollTrack.Opacity == 0 && Math.Abs(width - sv.ViewportWidth) < .01, "idle scrollbar layout shift");
         }
         CheckScroll(TracksListBox);
         _player.SetQueueAndSelect(rows,song);
@@ -242,6 +263,13 @@ public partial class MainWindow
         click(SettingsBtn);
         pump(330);
         CheckPanelScroll(SettingsScroll,pump);
+        AssertLook(BackgroundSaverBox.IsChecked==true && _settings.AutoBackgroundSaver,"background saver default");
+        foreach(bool enabled in new[]{false,true})
+        {
+            BackgroundSaverBox.IsChecked=enabled;
+            BackgroundSaverBox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            AssertLook(_settings.AutoBackgroundSaver==enabled, "background saver toggle");
+        }
         var oldFade=_settings.PauseFadeMs;
         foreach (var opt in new[]{FadeOpt400,FadeOpt0,FadeOpt650,FadeOpt1000})
         {
@@ -308,7 +336,9 @@ public partial class MainWindow
         shot("settings");
         click(SkinLyricsTab);pump(80);
         click(ClassicLyricsButton);pump(80);
-        AssertLook(Ink()==Colors.White && !LyricsAreLight && IsCoverBlurBackdrop,"classic");
+        AssertLook(Ink()==Colors.White && !LyricsAreLight && Look.LyricsBackdrop=="Classic" &&
+                Look.Valid() && Look.Background==before.Background && Look.Mode==before.Mode, "classic");
+            AssertLook(ClassicLyricsButton.ActualWidth>0 && ClassicLyricsButton.IsVisible,"classic choice visible");
         AssertLook(SettingsGlassClip.Rect.Size==SettingsGlassClipHost.RenderSize,"resize after tab switch");
         shot("skin-lyrics");
         click(LyricsLightChoice);click(LyricsFlowChoice);click(BlackLyricInk);pump(80);
@@ -392,6 +422,74 @@ public partial class MainWindow
         Console.WriteLine("PASS skin tabs, ink, backdrop separation, cover switch, cancel, apply, migration");
     }
 
+    private void CheckBackdropPipeline(Action<int> pump)
+    {
+        foreach (double scale in new[]{1d, 1.25, 1.5, 1.75, 2d})
+        {
+            var tile = BackdropDither.ScreenBrush(new DpiScale(scale,scale));
+            AssertLook(tile.IsFrozen && Math.Abs(tile.Viewport.Width*scale - BackdropDither.Size)<.001 &&
+                Math.Abs(tile.Viewport.Height*scale - BackdropDither.Size)<.001, "physical dither scale");
+        }
+        for (int y=0; y<BackdropDither.Size; y++)
+        for (int x=0; x<BackdropDither.Size; x+=4)
+        {
+            double row=0, col=0;
+            for (int i=0;i<4;i++)
+            {
+                row+=BackdropDither.Threshold(x+i,y);
+                col+=BackdropDither.Threshold(y,x+i);
+            }
+            AssertLook(row==2 && col==2, "dither drift");
+        }
+        AssertLook(LyricsDitherLayer.Background is ImageBrush && !LyricsDitherLayer.IsHitTestVisible,
+            "stationary dither missing");
+        AssertLook(VisualTreeHelper.GetParent(LyricsMeshPrevImage)==AlbumMotionPlane &&
+            VisualTreeHelper.GetParent(LyricsMeshImage1)==AlbumMotionPlane, "crossfade motion mismatch");
+
+        // Advance the production storyboard without an audio device or a network connection.
+        var motion = (Storyboard)Resources["AmbientGlowStoryboard"];
+        motion.Begin(this,true);
+        try
+        {
+            var previous=Mesh1Translate.X;
+            double travel=0;
+            for(int i=0;i<240;i++)
+            {
+                motion.SeekAlignedToLastTick(this,TimeSpan.FromSeconds(i*.125),TimeSeekOrigin.BeginTime);
+                if(i>0) travel+=Math.Abs(Mesh1Translate.X-previous);
+                previous=Mesh1Translate.X;
+                AssertLook(Math.Abs(previous)<MinWidth*(Mesh1Scale.ScaleX-1)/2 &&
+                    Math.Abs(Mesh1Translate.Y)<MinHeight*(Mesh1Scale.ScaleY-1)/2, "exposed album edge");
+            }
+            AssertLook(travel>200 && Math.Abs(Blob4Translate.X)>1, "stationary layer");
+            var other = _albumBackdrops!.Select("Artwork", false)!;
+            ApplyLyricsMeshWithCrossfade(other);
+            pump(Look.Transition+120);
+            AssertLook(ReferenceEquals(LyricsMeshPrevImage.Source, other) && LyricsMeshImage1.Opacity==0 &&
+                LyricsMeshPrevImage.Opacity==1, "crossfade did not settle");
+            double Position() => LyricsMeshPrevImage.TranslatePoint(new Point(0,0),LyricsMeshLayer).X;
+            motion.SeekAlignedToLastTick(this,TimeSpan.FromSeconds(4),TimeSeekOrigin.BeginTime);
+            double left=Position();
+            motion.SeekAlignedToLastTick(this,TimeSpan.FromSeconds(12),TimeSeekOrigin.BeginTime);
+            double offset=Math.Abs(left-Position());
+            AssertLook(offset>68,"visible layer lost motion");
+            motion.Pause(this);
+            pump(50);
+            double frozen=Position();
+            pump(100);
+            AssertLook(Math.Abs(frozen-Position())<.01,"ambient pause");
+            motion.Resume(this);
+            motion.SeekAlignedToLastTick(this,TimeSpan.FromSeconds(16),TimeSeekOrigin.BeginTime);
+            AssertLook(Math.Abs(frozen-Position())>20,"ambient resume");
+            Console.WriteLine($"PASS visible background after crossfade: {offset:F1} DIP, 240 positions, pause/resume, 5 DPI scales");
+        }
+        finally
+        {
+            motion.Remove(this);
+            ApplyLyricsMeshWithCrossfade(SelectedBackdrop,false);
+        }
+    }
+
     private void CheckAlbumLayers(Action<string> shot, Action<int> pump, Func<FrameworkElement,Color> sample)
     {
         static BitmapSource Album(bool ramp)
@@ -444,11 +542,20 @@ public partial class MainWindow
         _wordClock.Sync(3350,false);
         RefreshLyricDepth();
         SetAlbum(Album(false));
-        foreach(var bg in new[]{"CinematicCover","Artwork"})
+        foreach(var bg in new[]{"Classic","CinematicCover","Artwork"})
         {
             ChangeLook(saved with { LyricsBackdrop=bg, LyricsMode="Dark", LyricsHighlight="White" });
             pump(220);
             AssertLook(LyricsMeshLayer.IsVisible && ReferenceEquals(LyricsMeshImage1.Source,SelectedBackdrop),"correct image "+bg);
+            if (bg=="Classic")
+            {
+                AssertLook(SelectedBackdrop is { IsFrozen:true, PixelWidth:512, PixelHeight:512 } &&
+                    SelectedBackdrop != _albumBackdrops?.Select("CinematicCover",false),"legacy texture");
+                SetAlbum(Album(false));
+                AssertLook(SelectedBackdrop?.PixelWidth==512,"classic after switching cover");
+                CheckBackdropPipeline(pump);
+                Console.WriteLine("PASS classic lyrics texture, preview, cover changes and independent home theme");
+            }
             shot("album-"+bg);
         }
         ChangeLook(saved with { LyricsBackdrop="Artwork", LyricsMode="Light", LyricsHighlight="Cover" });
@@ -479,9 +586,10 @@ public partial class MainWindow
         ImmersiveBackdropHost.Height=1080;
         pump(100);
         SetAlbum(Album(true));
-        foreach(var bg in new[]{"CinematicCover","Artwork"})
+        foreach(var bg in new[]{"Classic","CinematicCover","Artwork"})
         foreach(var tone in new[]{"Dark","Light"})
         {
+            if (bg=="Classic" && tone=="Light") continue;
             ChangeLook(saved with { LyricsBackdrop=bg, LyricsMode=tone });
             pump(210);
             int width=(int)ImmersiveBackdropHost.ActualWidth, height=(int)ImmersiveBackdropHost.ActualHeight;
@@ -596,10 +704,12 @@ public partial class MainWindow
             UpdateTopBarCompactLayout();
             UpdateFullscreenProportions();
             Pump(70);
+            var playerHostSlot = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(TopPlayerBarHost);
+            AssertLook(TopPlayerBarHost.ActualWidth <= playerHostSlot.Width + 1, "player pill clipped by layout slot");
             Point At(FrameworkElement b) => b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),NormalPlayerControls);
             foreach(var c in new FrameworkElement[]{MiniCoverImage,MiniTitleText,CurrentTimeText,TotalTimeText,LyricsEntry})
                 AssertLook(IsLyricsEntry(At(c)),c.Name+" must open lyrics");
-            foreach(var c in new FrameworkElement[]{PlayPauseBtn,MiniProgressTrack,MuteBtn,MiniExclusiveButton,MiniQualityBadge,MiniAddBtn,QueueBtn})
+            foreach(var c in new FrameworkElement[]{PlayPauseBtn,MiniProgressTrack,MuteBtn,MiniExclusiveButton,MiniQualityBadge,MiniAddBtn,MiniCommentsButton,QueueBtn})
                 AssertLook(!IsLyricsEntry(At(c)),c.Name+" forbidden");
             AssertLook(MiniProgressTrack.ActualWidth>=160 && MiniTransport.ActualWidth+MiniActions.ActualWidth+LyricsEntry.ActualWidth<=NormalPlayerControls.ActualWidth+1,"control overlap");
             Click(MuteBtn);
@@ -635,6 +745,9 @@ public partial class MainWindow
         {
             ChangeLook(normal with { Mode=m,Glass=g,Background=bg, Accent="Cover", Blur=80, Rim=130, Tint="Cover" });
             AssertLook((ShellAmbientSurfaceHost.Visibility==Visibility.Visible)==(bg!="Solid"),"glass coupled to background");
+            AssertLook((ShellDitherLayer.Visibility==Visibility.Visible)==(bg!="Solid"),"shell dither "+bg);
+            AssertLook((Visibility)FindResource("GlassDitherVisibility")== (g=="Off"? Visibility.Collapsed : Visibility.Visible), "glass dither "+g);
+            AssertLook(FlowDrift.HasAnimatedProperties==(SystemParameters.ClientAreaAnimation && (bg is "Diffuse" or "Flow" or "Artwork")), "home motion "+bg);
         }
         _settings.WallpaperPath=Path.Combine(dir,"settings.png");
         ChangeLook(normal with { Background="Image" });
@@ -746,8 +859,14 @@ public partial class MainWindow
         AssertLook(((SolidColorBrush)FindResource("LyricHighlight")).Color==FromHex("#0057AD"),"literal hex");
         var homeLook=Look;
         Click(ClassicLyricsButton);
-        var classic=homeLook with { LyricsMode="Dark", LyricsBackdrop="CinematicCover", LyricsHighlight="White" };
+        var classic=homeLook with { LyricsMode="Dark", LyricsBackdrop="Classic", LyricsHighlight="White" };
         AssertLook(Look==classic && ((SolidColorBrush)FindResource("LyricHighlight")).Color==Colors.White,"restore only classic lyric appearance");
+        Click(DefaultLyricsButton);
+        AssertLook(Look==(classic with { LyricsBackdrop="CinematicCover" }),"modern soft preset still available");
+        Click(ClassicLyricsButton);
+        var stored = System.Text.Json.JsonSerializer.Deserialize<AppearanceProfile>(
+            System.Text.Json.JsonSerializer.Serialize(Look));
+        AssertLook(stored==classic && stored.Valid() && stored.Independent(true)==classic,"classic persisted");
         foreach(var skin in new[]{"PureBlack","Porcelain","DynamicLight"})
         {
             ApplyThemePreset(skin);

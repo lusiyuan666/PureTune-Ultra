@@ -104,7 +104,7 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             _lyricAlignmentQueued = false;
-            if (_isLyricsViewOpen && _activeLyricIndex >= 0 && !_browsingLyrics)
+            if (_isLyricsViewOpen && !PlaybackVisualsSuspended && _activeLyricIndex >= 0 && !_browsingLyrics)
             {
                 ScrollLyricToCenter(_activeLyricIndex);
                 PrepareNextLyric(_activeLyricIndex);

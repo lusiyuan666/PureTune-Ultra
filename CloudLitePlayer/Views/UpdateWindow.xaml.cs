@@ -25,7 +25,7 @@ public partial class UpdateWindow : Window
         Notes.Text = item.Notes;
         Skip.IsEnabled = !item.Force;
         Status.Text = offer.RequiresManual ? $"本次更新最低需要 v{item.MinVersion}，请在发布页下载完整安装包。" :
-            "更新将保留曲库和设置，自动保存播放进度并重启播放器。";
+            "更新会保留曲库和设置。重启后，播放中的歌曲会续播，已暂停的歌曲保持暂停。";
         Install.IsEnabled = !offer.RequiresManual;
         Closing += (_, e) =>
         {

@@ -1,6 +1,6 @@
 # PureTune Ultra
 
-> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **源码 v1.2.25**
+> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **源码 v1.2.31**
 >
 > 原作 [i-han9 / PureTune](https://github.com/i-han9/PureTune)　·　Ultra 维护 [@lusiyuan666](https://github.com/lusiyuan666)
 
@@ -9,6 +9,8 @@ PureTune Ultra 支持 **QQ 音乐、网易云音乐和本地音乐**。在歌词
 [**下载 Windows x64 安装包**](https://github.com/lusiyuan666/PureTune-Ultra/releases/latest) · [相对原版的改动](#相比原版) · [问题修复](#问题修复) · [从源码构建](#从源码构建) · [完整更新日志](CHANGELOG.md)
 
 ---
+
+**v1.2.31**　主播放栏和歌词页都能看 QQ 音乐与网易云音乐的歌曲评论。新增经典歌词背景和「游戏与后台省内存」选项。优化高刷新率屏幕上的窗口拖动，修复后台换歌后任务栏仍显示旧信息的问题。
 
 ## 界面预览
 

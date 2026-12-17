@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 
 namespace CloudLitePlayer.Services;
 
-/// <summary>Frozen textures for the two lyric backdrops, generated once on the artwork worker.</summary>
+/// <summary>Frozen textures for the lyric backdrops, generated once on the artwork worker.</summary>
 internal sealed class AlbumBackdrops
 {
     private const int Side = 256;
@@ -18,12 +18,13 @@ internal sealed class AlbumBackdrops
 
     public BitmapSource? Select(string effect, bool light) => effect switch
     {
+        "Classic" => light ? _soft.Light : Classic ?? _soft.Dark,
         "CinematicCover" => light ? _soft.Light : _soft.Dark,
         "Artwork" => light ? _artwork.Light : _artwork.Dark,
         _ => null
     };
 
-    public static AlbumBackdrops? Create(BitmapSource source, CancellationToken token)
+    public static AlbumBackdrops? Create(BitmapSource source, CancellationToken token, bool classic = false)
     {
         const int count = Side * Side;
         var pixels = ArrayPool<Vector3>.Shared.Rent(count);
@@ -48,7 +49,9 @@ internal sealed class AlbumBackdrops
             var artwork = Render(pixels, false, bytes, token);
             Blur(pixels, scratch, 18);
             GradeSoft(pixels);
-            return new AlbumBackdrops(Render(pixels, true, bytes, token), artwork);
+            var result = new AlbumBackdrops(Render(pixels, true, bytes, token), artwork);
+            if (classic) result.PrepareClassic(source, token);
+            return result;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or
             NotSupportedException or System.Runtime.InteropServices.COMException)
@@ -73,19 +76,88 @@ internal sealed class AlbumBackdrops
     }
 
     // Sliding box filter. Transposing as we write lets both passes read contiguous rows.
-    private static void Pass(Vector3[] src, Vector3[] dest, int r)
+    private static void Pass(Vector3[] src, Vector3[] dest, int r, int side = Side)
     {
         float k = 1f / (2*r+1);
-        for (int y=0; y<Side; ++y)
+        for (int y=0; y<side; ++y)
         {
-            int row = y*Side;
+            int row = y*side;
             var sum = src[row]*(r+1);
             for (int x=1; x<=r; ++x) sum += src[row+x];
-            for (int x=0; x<Side; ++x)
+            for (int x=0; x<side; ++x)
             {
-                dest[x*Side+y] = sum*k;
-                sum += src[row+Math.Min(x+r+1,Side-1)] - src[row+Math.Max(x-r,0)];
+                dest[x*side+y] = sum*k;
+                sum += src[row+Math.Min(x+r+1,side-1)] - src[row+Math.Max(x-r,0)];
             }
+        }
+    }
+
+    // i-han9/PureTune v1.1.0 CinematicCover: full cover, 3 x radius 12, grade after upscaling.
+    // Preserve fractional levels between passes and dither only on final conversion.
+    private const int LegacySide = 160, LegacyOutput = 512;
+    internal BitmapSource? Classic { get; private set; }
+    internal static bool IsAlbumEffect(string effect) => effect is "Classic" or "CinematicCover" or "Artwork";
+
+    internal void PrepareClassic(BitmapSource cover, CancellationToken token)
+    {
+        if (Classic != null) return;
+        token.ThrowIfCancellationRequested();
+        var scaled = new TransformedBitmap(cover, new ScaleTransform(
+            (double)LegacySide/cover.PixelWidth, (double)LegacySide/cover.PixelHeight));
+        var src = new FormatConvertedBitmap(scaled, PixelFormats.Bgra32, null, 0);
+        int count = LegacySide * LegacySide;
+        var pixels = ArrayPool<Vector3>.Shared.Rent(count);
+        var scratch = ArrayPool<Vector3>.Shared.Rent(count);
+        var bytes = ArrayPool<byte>.Shared.Rent(LegacyOutput * LegacyOutput * 4);
+        try
+        {
+            src.CopyPixels(bytes, LegacySide*4, 0);
+            for (int i=0; i<count; ++i) pixels[i] = new(bytes[4*i], bytes[4*i+1], bytes[4*i+2]);
+            for (int pass=0; pass<3; ++pass)
+            {
+                Pass(pixels, scratch, 12, LegacySide);
+                Pass(scratch, pixels, 12, LegacySide);
+            }
+
+            var weights = new Vector3(.114f,.587f,.299f);
+            double total = 0;
+            for (int i=0; i<count; i+=4) total += Vector3.Dot(pixels[i], weights);
+            float keep = 1 - Math.Clamp(.22f + (float)(total*4/(count*255))*.36f, .22f, .55f);
+            var floor = new Vector3(12,7,6);
+            const float scale = (LegacySide-1f)/(LegacyOutput-1);
+            static float Curve(float c) => MathF.Pow(Math.Clamp(c/255,0,1),1.15f)*255;
+            for (int y=0; y<LegacyOutput; ++y)
+            {
+                if ((y & 15)==0) token.ThrowIfCancellationRequested();
+                float sy = y*scale, dy = (y/(LegacyOutput-1f)-.5f)*1.38f;
+                int top = Math.Min((int)sy,LegacySide-2);
+                for (int x=0; x<LegacyOutput; ++x)
+                {
+                    float sx = x*scale, dx = (x/(LegacyOutput-1f)-.5f)*1.38f;
+                    int left = Math.Min((int)sx, LegacySide-2);
+                    int i = top*LegacySide + left;
+                    var a = Vector3.Lerp(pixels[i],pixels[i+1],sx-left);
+                    var b = Vector3.Lerp(pixels[i+LegacySide],pixels[i+LegacySide+1],sx-left);
+                    var c = Vector3.Lerp(a,b,sy-top);
+                    c = new(Curve(c.X), Curve(c.Y), Curve(c.Z));
+                    var gray = new Vector3(Vector3.Dot(c,weights));
+                    c = Vector3.Clamp(gray+(c-gray)*1.42f,Vector3.Zero,new Vector3(255));
+                    c = Vector3.Lerp(floor,c,keep*(1-.26f*Math.Min(1,dx*dx+dy*dy)));
+                    c = Vector3.Min(c + new Vector3(BackdropDither.Threshold(x,y)), new Vector3(255));
+                    int p = (y*LegacyOutput+x)*4;
+                    bytes[p]=(byte)c.X; bytes[p+1]=(byte)c.Y; bytes[p+2]=(byte)c.Z; bytes[p+3]=255;
+                }
+            }
+            var result = BitmapSource.Create(LegacyOutput,LegacyOutput,96,96,PixelFormats.Bgra32,
+                null,bytes,LegacyOutput*4);
+            result.Freeze();
+            Classic = result;
+        }
+        finally
+        {
+            ArrayPool<Vector3>.Shared.Return(pixels);
+            ArrayPool<Vector3>.Shared.Return(scratch);
+            ArrayPool<byte>.Shared.Return(bytes);
         }
     }
 
@@ -136,9 +208,7 @@ internal sealed class AlbumBackdrops
                     int p=y*Output+x;
                     // A fixed, shared threshold for all channels avoids tinted noise
                     // and does not shimmer when changing songs or moving the window.
-                    uint hash=unchecked((uint)p*747796405u+2891336453u);
-                    hash=unchecked(((hash >> (int)((hash >> 28)+4))^hash)*277803737u);
-                    float d=(hash >> 16)*(1f/65536);
+                    float d=BackdropDither.Threshold(x,y);
                     var rgb=Vector3.Lerp(a,b,fy)*gain+bias+new Vector3(d);
                     bytes[4*p]=(byte)Math.Clamp(rgb.X,0,255);
                     bytes[4*p+1]=(byte)Math.Clamp(rgb.Y,0,255);

@@ -46,8 +46,38 @@ public sealed class PanningScrollPresenter : Decorator, IScrollInfo
         return viewport;
     }
 
+    private ScrollBar? _deferredBar;
+
+    // A hidden settings thumb has no per-frame work. Pan the content directly,
+    // then publish the last offset before the user sees or grabs the thumb.
+    internal void PanWheel(double offset, bool finished)
+    {
+        if (!finished && _deferredBar == null && ScrollOwner is { } owner &&
+            owner.Template?.FindName("PART_VerticalScrollBar", owner) is ScrollBar bar &&
+            !bar.IsMouseOver && !bar.IsMouseCaptureWithin)
+        {
+            _deferredBar = bar;
+            bar.MouseEnter += OnBarEnter;
+        }
+        if (finished || _deferredBar == null)
+            SetVerticalOffset(offset);
+        else
+            _pan.Y = -Math.Clamp(offset, 0, ExtentHeight - ViewportHeight);
+    }
+
+    private void OnBarEnter(object sender, System.Windows.Input.MouseEventArgs e) => CommitWheel();
+
+    internal void CommitWheel()
+    {
+        if (_deferredBar == null) return;
+        _deferredBar.MouseEnter -= OnBarEnter;
+        _deferredBar = null;
+        ScrollOwner?.InvalidateScrollInfo();
+    }
+
     public void SetVerticalOffset(double offset)
     {
+        CommitWheel();
         if (double.IsNaN(offset)) throw new ArgumentOutOfRangeException(nameof(offset));
         double next = Math.Clamp(offset, 0, ExtentHeight - ViewportHeight);
         if (next == VerticalOffset) return;

@@ -60,9 +60,8 @@ Section "PureTune"                        ; 安装入口
   File "build\Provision.exe"              ; 仅为新建受保护目录提权
   File "build\LICENSE.txt"                ; 完整许可文本
   WriteUninstaller "$PLUGINSDIR\uninstall.exe" ; 交给事务层原子安装
-  SetCompress off                         ; 主程序已经压缩，无需二次压缩
+  SetCompress auto                        ; 仅在安装包压缩，运行时程序集可直接映射
   File "build\PureTune.exe"               ; 带标准和兼容引擎的自包含程序
-  SetCompress auto                        ; 恢复默认 LZMA 策略
   IfErrors failed                         ; 临时磁盘满时退出
   ExecWait '"$PLUGINSDIR\SetupHost.exe" --install $0' $1 ; 交互或静默安装
   IfErrors failed                         ; 助手启动失败

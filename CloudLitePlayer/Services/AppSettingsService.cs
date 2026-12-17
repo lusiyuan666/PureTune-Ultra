@@ -52,6 +52,7 @@ public class AppSettings
     public bool AutoHideImmersiveControls { get; set; } = true;
     public bool AutoHideOnLyricsPage { get; set; } = true;
     public bool AutoHideOnCoverFocusPage { get; set; } = true;
+    public bool AutoBackgroundSaver { get; set; } = true;
     public bool UltraLowMemoryMode { get; set; } = false;
     // 0 = 垂直同步（自动匹配显示器原生刷新率），或固定档位 30 / 60 / 120
     public int TargetFps { get; set; } = 0;
@@ -66,6 +67,20 @@ public class AppSettings
     public bool IsMuted { get; set; } = false;
     public SavedTrackSnapshot? LastTrack { get; set; }
     public double LastPositionSeconds { get; set; } = 0;
+    // Written in the same atomic snapshot as the song and position. Only the
+    // matching updater restart may consume it. Normal launches never autoplay.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UpdateResumeId { get; set; }
+
+    internal bool TakeUpdateResume(string[] args)
+    {
+        string? id = UpdateResumeId;
+        UpdateResumeId = null;
+        int index = Array.IndexOf(args, "--after-update");
+        return LastTrack != null && Guid.TryParseExact(id, "N", out _) &&
+               index >= 0 && index + 1 < args.Length && args[index + 1] == id;
+    }
+
     // A paused device can return zero after the output has been released. Retain
     // the last saved timestamp only for the same song and a nonzero displayed position.
     internal void RememberTrack(TrackItem current, double seconds, bool playing, bool showingProgress)

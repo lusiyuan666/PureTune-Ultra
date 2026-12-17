@@ -1,0 +1,563 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Windows;
+using System.Windows.Threading;
+using CloudLitePlayer.Models;
+using CloudLitePlayer.Services;
+
+namespace CloudLitePlayer;
+
+internal static class BackgroundChecks
+{
+    private sealed class TestApp : App { protected override void OnStartup(StartupEventArgs e) { } }
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try
+        {
+            var dir = AppPaths.DataDirectory;
+            if (args.Length < 2 || args[0] != "--data-dir" ||
+                !Path.GetFullPath(args[1]).Equals(dir, StringComparison.OrdinalIgnoreCase) || Directory.Exists(dir))
+                throw new InvalidOperationException("Isolated --data-dir required");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "settings.json"),
+                """
+                {
+                    "AutoCheckUpdates": false, "AutoMatchLocalLyrics": false,
+                    "Appearance": { "Glass": "High", "LyricsBackdrop": "CinematicCover" },
+                    "GlassIntensity": "High", "GlassQualityUserCustomized": true,
+                    "EnableAmbientMotion": true, "EnableLyricsVisualizer": true,
+                    "ExclusiveOutput": false, "DesktopLyricsOnMinimize": false
+                }
+                """);
+            var app = new TestApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.InitializeComponent();
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+            new MainWindow().CheckBackground(dir);
+            return 0;
+        }
+        catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+    }
+}
+public partial class MainWindow
+{
+    // No tray icon, global hotkeys, media registration or automatic sign-in in this build.
+    protected override void OnSourceInitialized(EventArgs e) { }
+    internal void CheckBackground(string dir)
+    {
+        try { RunPlaybackChecks(dir); }
+        finally
+        {
+            _fullscreenWatchTimer.Stop();
+            _player.Dispose();
+        }
+    }
+
+    private void RunPlaybackChecks(string dir)
+    {
+        Loaded -= MainWindow_Loaded;
+        _fullscreenWatchTimer.Stop();
+        ShowActivated = false;
+        ShowInTaskbar = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Top = Left = -16000;
+        Width = 1160;
+        Height = 740;
+        // Inject synthetic word timing and keep platform APIs out of the offline test.
+        _player.TrackChanged -= OnTrackChanged;
+        Show();
+        void Pump(int ms)
+        {
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(ms) };
+            timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+            timer.Start();
+            Dispatcher.PushFrame(frame);
+        }
+        Pump(350);
+        string wav = Path.Combine(dir, "silence.wav");
+        using (var w = new BinaryWriter(File.Create(wav)))
+        {
+            int size = 44100 * 2 * 2 * 100;
+            w.Write("RIFF"u8);
+            w.Write(36 + size);
+            w.Write("WAVEfmt "u8);
+            w.Write(16);
+            w.Write((short)1);
+            w.Write((short)2);
+            w.Write(44100);
+            w.Write(176400);
+            w.Write((short)4);
+            w.Write((short)16);
+            w.Write("data"u8);
+            w.Write(size);
+            w.BaseStream.SetLength(44 + size);
+        }
+        var track = new TrackItem { Source = MusicSource.Local, Id = 252, Name = "Offline playback", LocalFilePath = wav, DurationMs = 100000 };
+        _player.SetQueueAndSelect(new[] { track }, track);
+        var devices = BassOutput.ListDevices();
+        Console.WriteLine($"Output choices: {devices.Count}");
+        _player.OutputFallback += s => Console.WriteLine("Output: " + s);
+        _player.StreamPlaybackFailed += (t, e) => Console.WriteLine("Playback: " + e);
+        bool ok = false;
+        Check(devices.Count > 0, "No shared-mode audio output available");
+        foreach (var dev in devices.Skip(1).Reverse().Concat(devices.Take(1)))
+        {
+            _player.RestoreOutputPreference(false, dev.Id);
+            var loading = _player.PlayUrlAsync(track, wav, true);
+            var deadline = Stopwatch.StartNew();
+            while (!loading.IsCompleted && deadline.ElapsedMilliseconds < 6000) Pump(30);
+            if (loading.IsCompleted && loading.GetAwaiter().GetResult()) { ok = true; break; }
+            Pump(100);
+        }
+        if (!ok) throw new InvalidOperationException("Playback failed");
+        int visual = 0, clock = 0;
+        _player.PositionUpdated += (_, _) => visual++;
+        _player.ListeningTick += (_, _) => clock++;
+        void LoadSample()
+        {
+            _lyrics = Enumerable.Range(0, 80).Select(i => new LyricLine
+            {
+                Time = TimeSpan.FromMilliseconds(i * 1100),
+                Text = "轻风吹过远方山林",
+                Words = Enumerable.Range(0, 8).Select(j => new LyricWord(j, 1, i * 1100 + j * 125, 125)).ToList()
+            }).ToList();
+            _lyricsBound = false;
+        }
+        LoadSample();
+        OpenLyricsView_Click(this, new RoutedEventArgs());
+        Pump(1200);
+        void Cover(nint win) { ObserveForegroundCover(win); ObserveForegroundCover(win); }
+        // CPU is expressed as a percentage of one logical processor. Performance counters are informational.
+        void Measure(string phase, int ms)
+        {
+            int vi = visual, li = clock;
+            var t0 = _player.Position.TotalSeconds;
+            using var pr = Process.GetCurrentProcess();
+            var a = pr.TotalProcessorTime;
+            var alloc = GC.GetTotalAllocatedBytes(false);
+            var watch = Stopwatch.StartNew();
+            Pump(ms);
+            pr.Refresh();
+            var elapsed = watch.Elapsed.TotalSeconds;
+            var progress = _player.Position.TotalSeconds - t0;
+            double core = (pr.TotalProcessorTime - a).TotalSeconds * 100 / elapsed;
+            double allocated = (GC.GetTotalAllocatedBytes(false) - alloc) / 1024 / elapsed;
+            Console.WriteLine($"{phase} s={elapsed:F2} audio={progress:F2} core%={core:F2} allocKiB/s={allocated:F0} " +
+                $"ticks={visual - vi} listen={clock - li} pos={_lastProgressSecond} wsMiB={pr.WorkingSet64 / 1048576} " +
+                $"privateCommitMiB={pr.PrivateMemorySize64 / 1048576} handles={pr.HandleCount} rhythm={_rhythmTimer?.IsEnabled}");
+            if (Math.Abs(progress - elapsed) > 0.65 || li == clock) throw new InvalidOperationException($"Audio or listening stalled ({phase}, elapsed={elapsed:F2}, audio={progress:F2}, ticks={clock - li})");
+        }
+        static void Check(bool pass, string message)
+        {
+            if (!pass) throw new InvalidOperationException(message);
+        }
+        void AssertFrozen(string phase, int ms)
+        {
+            var before = visual;
+            int second = _lastProgressSecond;
+            Measure(phase, ms);
+            Check(before == visual && _lastProgressSecond == second && !CanFollowLyrics &&
+                _rhythmTimer?.IsEnabled != true && !AnimatePlaybackBars, "Active hidden rendering " + phase);
+        }
+        void AssertAligned()
+        {
+            Check(_player.IsPlaying && !PlaybackVisualsSuspended && _lyricsBound && CanFollowLyrics &&
+                _rhythmTimer?.IsEnabled == true && AnimatePlaybackBars &&
+                Math.Abs(_player.Position.TotalSeconds - _lastProgressSecond) < 1.4 &&
+                Math.Abs(FindActiveLyric(_player.Position) - _activeLyricIndex) <= 1,
+                $"Lost state after resume (playing={_player.IsPlaying}, clock={CanFollowLyrics}, audio={_player.Position.TotalSeconds:F2}, UI={_lastProgressSecond}, lyric={_activeLyricIndex})");
+        }
+        // A transient overlay and switching between different windows must not freeze the UI.
+        var otherMonitor = new RECT { Left = -1920, Top = 0, Right = 0, Bottom = 1080 };
+        var sameMonitor = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+        Check(!FullyCovers(otherMonitor, sameMonitor) &&
+            !FullyCovers(sameMonitor, new RECT { Left = 1, Top = 0, Right = 1920, Bottom = 1080 }) &&
+            FullyCovers(sameMonitor, sameMonitor), "False positive on partial or secondary display");
+        Check(TryGetVisibleBounds(new System.Windows.Interop.WindowInteropHelper(this).Handle, out _),
+            "No visible window bounds");
+        AssertAligned();
+        ObserveForegroundCover(11);
+        ObserveForegroundCover(12);
+        AssertAligned();
+        ObserveForegroundCover(0);
+        Measure("lyrics", 1500);
+        var saved = _settings.LastPositionSeconds;
+        Cover(22);
+        Check(_backgroundTrim?.IsEnabled == true, "Missing delayed trim");
+        Cover(0);
+        Check(!_backgroundTrim!.IsEnabled && _lastBackgroundCollection == 0, "Transient cover triggered trimming");
+        Cover(22);
+        AssertFrozen("covered", 6600);
+        Check(_hiddenAmbientTime.HasValue, "Ambient animation clock still attached");
+        double heldX = Blob1Translate.X;
+        int renders = 0;
+        void CountRenders(object? sender, DispatcherHookEventArgs e)
+        {
+            if (e.Operation.Priority == DispatcherPriority.Render) renders++;
+        }
+        Dispatcher.Hooks.OperationStarted += CountRenders;
+        try { Pump(700); }
+        finally { Dispatcher.Hooks.OperationStarted -= CountRenders; }
+        Check(renders < 25 && Blob1Translate.X == heldX, $"Background rendering continued ({renders})");
+        Console.WriteLine($"PASS ambient clock detached ({renders} render dispatches)");
+        Check(_backgroundTrim is { IsEnabled: true } && _backgroundTrim.Interval > TimeSpan.FromSeconds(5),
+            "No follow-up check while covered");
+        Check(CanCompactBackground(), $"No sustained saver (on={_settings.AutoBackgroundSaver}, " +
+            $"loaded={_player.IsCurrentTrackLoaded}, exclusive={_player.ExclusiveActive}, fading={_player.IsFadingOut}, " +
+            $"moving={_inSizeMove}, pos={_player.Position}, duration={_player.Duration})");
+        _settings.AutoBackgroundSaver = false;
+        Check(!CanCompactBackground(), "Disabled background saver ignored");
+        _settings.AutoBackgroundSaver = true;
+        var previousTrim = _lastBackgroundCollection;
+        TrimAfterInactivity(null, EventArgs.Empty);
+        Check(_lastBackgroundCollection == previousTrim, "Repeated collection during cooldown");
+        // Simulate pressure after a quick return to the foreground. Move the
+        // test clock near the end of cooldown instead of sleeping for 30 s.
+        var pressure = new byte[32 * 1024 * 1024];
+        _lastBackgroundCollection = Environment.TickCount64 - 28500;
+        var duringCooldown = _lastBackgroundCollection;
+        TrimAfterInactivity(null, EventArgs.Empty);
+        Check(_lastBackgroundCollection == duringCooldown && _backgroundTrim.IsEnabled &&
+            _backgroundTrim.Interval <= TimeSpan.FromSeconds(2), "Missed retry at end of cooldown");
+        var retryClock = Stopwatch.StartNew();
+        while (_lastBackgroundCollection == duringCooldown && retryClock.ElapsedMilliseconds < 4500) Pump(50);
+        GC.KeepAlive(pressure);
+        Check(_lastBackgroundCollection > duringCooldown, "No collection after delayed retry");
+        Console.WriteLine("PASS sustained background reclaim after cooldown");
+        Check(_settings.LastPositionSeconds > saved && _settings.LastTrack?.Id == track.Id, "Lost checkpoint");
+        Check(ImmersiveLyricsLayer.IsVisible && !CanFollowLyrics, "Surface discarded");
+        Cover(0);
+        Check(!_backgroundTrim.IsEnabled && !_hiddenAmbientTime.HasValue, "Background state survived foreground restore");
+        Check(Math.Abs(Blob1Translate.X - heldX) < 2, $"Ambient position jumped on resume ({heldX} to {Blob1Translate.X})");
+        Pump(450);
+        Check(Blob1Translate.X != heldX, "Ambient motion failed to resume");
+        AssertAligned();
+
+        _player.PauseFadeMs = 0;
+        Cover(22);
+        _player.TogglePlayPause();
+        Pump(200);
+        _player.Seek(TimeSpan.FromSeconds(31));
+        Pump(300);
+        Cover(0);
+        Pump(400);
+        Check(!_player.IsPlaying && _lastProgressSecond is >= 30 and <= 32 && !AnimatePlaybackBars, "Pause/seek restore");
+        _player.TogglePlayPause();
+        Pump(800);
+        AssertAligned();
+        Console.WriteLine("PASS transient cover, frozen window, position save, pause and seek");
+
+        Cover(22);
+        WindowState = WindowState.Minimized;
+        Pump(450);
+        Check(!_fullscreenWatchTimer.IsEnabled && _isInLowPowerBackground && !_coverAnimationsSuspended,
+            "Minimize during coverage");
+        AssertFrozen("minimized", 2200);
+        LoadSample();
+        _lyricsReleased = false;
+        WindowState = WindowState.Normal;
+        Pump(600);
+        _fullscreenWatchTimer.Stop();
+        AssertAligned();
+        for (int i = 0; i < 12; i++)
+        {
+            Cover(22);
+            Pump(90);
+            Check(!CanFollowLyrics && !_rhythmTimer!.IsEnabled, "Clock still running");
+            Cover(0);
+            Pump(130);
+            AssertAligned();
+        }
+        Console.WriteLine("PASS minimize-under-cover and 12 restore cycles");
+
+        // Exercise the real desktop lyric window off screen using this test's private settings.
+        _desktopLyricsWindow = new DesktopLyricsWindow
+        {
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            IsHitTestVisible = false,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Top = -16000,
+            Left = -16000,
+            Opacity = 0
+        };
+        _desktopLyricsWindow.Show();
+        _settings.DesktopLyricsOnMinimize = true;
+        SyncDesktopLyricsContent(reloadList: true);
+        _isHiddenToTray = true;
+        Hide();
+        UpdateLowPowerBackgroundState();
+        Pump(300);
+        var mainBefore = _lastProgressSecond;
+        int index = _desktopLyricIndex;
+        Measure("desktop", 2550);
+        Check(_desktopLyricIndex > index && _lastProgressSecond == mainBefore && !CanFollowLyrics,
+            "Desktop lyrics must advance without main UI updates");
+        SetDesktopLyricsEnabled(false, false);
+        Pump(250);
+        AssertFrozen("tray", 2200);
+        _isHiddenToTray = false;
+        Show();
+        UpdateLowPowerBackgroundState();
+        Pump(600);
+        _fullscreenWatchTimer.Stop();
+        AssertAligned();
+        _desktopLyricsWindow.Close();
+        Console.WriteLine("PASS desktop and tray");
+
+        Cover(22);
+        _settings.AutoMatchLocalLyrics = false;
+        var song = new TrackItem
+        {
+            Source = MusicSource.Local,
+            Id = 253,
+            Name = "Background change",
+            LocalFilePath = wav,
+            DurationMs = 100000
+        };
+        File.WriteAllText(Path.ChangeExtension(wav, ".lrc"), "[00:00.00]First line\n[00:02.00]Second line\n[00:10.00]Final line");
+        _player.SetQueueAndSelect(new[] { track, song }, song);
+        OnTrackChanged(song);
+        Check(Title.Contains(song.Name) && TaskbarItemInfo.Description.Contains(song.Name),
+            "Background song selection did not update shell metadata");
+        var art = LoadArtworkAndAmbientAsync(song, CancellationToken.None);
+        var lyrics = LoadLyricsAsync(song, CancellationToken.None);
+        var switching = _player.PlayUrlAsync(song, wav, true);
+        var wait = Stopwatch.StartNew();
+        while (!switching.IsCompleted && wait.ElapsedMilliseconds < 6000) Pump(25);
+        Check(switching.IsCompletedSuccessfully && switching.Result && art.IsCompletedSuccessfully &&
+            lyrics.IsCompletedSuccessfully && _artworkDeferred && _lyricsReleased && !_lyricsBound,
+            "Unexpected hidden song work");
+        Pump(1000);
+        Cover(0);
+        wait.Restart();
+        while ((!_lyricsBound || _lyrics.Count < 3 || _albumBackdrops == null) && wait.ElapsedMilliseconds < 5000) Pump(50);
+        Pump(400);
+        AssertAligned();
+        Check(!_artworkDeferred && !_lyricsReleased && _lyrics.Count == 3 &&
+            _lyrics[0].Text == "First line" && _albumBackdrops != null && BigCoverImage.Source != null &&
+            _player.CurrentTrack?.Id == song.Id, "Failed deferred local artwork/lyrics");
+        Console.WriteLine("PASS second track, deferred cover and offline lyrics");
+        _settings.EnableCoverRhythm = false;
+        _settings.EnableLyricsVisualizer = false;
+        _settings.Appearance = Look with { LyricsBackdrop = "Solid" };
+        ApplyLyricsBackgroundStyleVisuals();
+        Pump(100);
+        Check(_rhythmTimer?.IsEnabled != true, "Unused spectrum sampler running on a solid background");
+        _settings.EnableLyricsVisualizer = true;
+        _settings.Appearance = Look with { LyricsBackdrop = "CinematicCover" };
+        ApplyLyricsBackgroundStyleVisuals();
+        Pump(100);
+        Check(_rhythmTimer?.IsEnabled == true, "Spectrum clock did not restart with the visualizer");
+        Console.WriteLine("PASS static background and visualizer restart");
+        // Real button handlers, isolated fixture songs, no platform requests.
+        void Click(System.Windows.Controls.Button b) =>
+            b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Click(CoverCommentsButton);
+        Pump(510);
+        Check(CoverComments != null && CoverCommentsHost.IsVisible && !CoverQueueContent.IsVisible &&
+              CoverComments.Message.Text.Contains("本地") && !CoverComments.HotButton.IsEnabled,
+              "Local song should not request platform comments");
+        Click(CoverQueueButton);
+        Pump(100);
+        Check(CoverComments == null && CoverQueueList.IsVisible && _coverQueueOpen,
+              "Comment to queue did not switch in place");
+        Click(CoverCommentsButton);
+        Click(CoverPanelClose);
+        Pump(430);
+        Check(!_coverQueueOpen && CoverComments == null && CoverQueuePanel.Visibility == Visibility.Collapsed,
+              "Cover comments retained after close");
+        Console.WriteLine("PASS cover comments, local isolation and switch to queue");
+        CloseLyricsView_Click(this, new RoutedEventArgs());
+        _settings.Appearance = Look with { Motion = true, Background = "Flow" };
+        UpdateFlowMotion();
+        Pump(1000);
+        Cover(42);
+        Pump(250);
+        double heldFlow = FlowDrift.X;
+        AssertFrozen("home-covered", 2200);
+        if (SystemParameters.ClientAreaAnimation) Check(_flowX == null && _flowY == null && _hiddenFlowTime != null, "Flow still active");
+        Cover(0);
+        Check(Math.Abs(FlowDrift.X - heldFlow) < 2, "Flow position jumped on resume");
+        Pump(350);
+        if (SystemParameters.ClientAreaAnimation) Check(_flowX?.IsPaused == false && _flowY?.IsPaused == false, "Failed to resume flow");
+        Console.WriteLine("PASS home motion");
+
+        var rows = Enumerable.Range(0, 560).Select(i => new TrackItem
+        {
+            Source = MusicSource.Local, Id = 1000 + i, LocalFilePath = wav, Name = "Row " + i, DurationMs = 100000
+        }).ToArray();
+        rows[320] = song;
+        _player.SetQueueAndSelect(rows, song);
+        QueueListBox.ItemsSource = null;
+        _queueRowsDirty = true;
+        PrepareQueueView();
+        Check(_queueFillTimer?.IsEnabled == true, "Long queue did not start staged warmup");
+        Pump(55);
+        SetQueueOpen(true);
+        Pump(750);
+        Check(_queueFillTimer == null && double.IsPositiveInfinity(QueueListBox.MaxHeight) &&
+              QueueListBox.Items.Count == rows.Length && QueueListBox.SelectedItem == song &&
+              QueueOverlay.Visibility == Visibility.Visible, "Opening during warmup left an incomplete queue");
+        var snapshot = QueueListBox.ItemsSource;
+        _player.SetQueueAndSelect(rows, song);
+        _queueRowsDirty = true;
+        RefreshQueueList();
+        Check(ReferenceEquals(snapshot, QueueListBox.ItemsSource), "Same queue rebuilt its rows");
+        (rows[0], rows[1]) = (rows[1], rows[0]);
+        _player.SetQueueAndSelect(rows, song);
+        _queueRowsDirty = true;
+        RefreshQueueList();
+        Check(ReferenceEquals(rows[0], QueueListBox.Items[0]), "Reordered queue kept stale metadata");
+        SetQueueOpen(false);
+        Pump(65);
+        SetQueueOpen(true);
+        Pump(80);
+        SetQueueOpen(false);
+        Pump(750);
+        Check(!_isQueueOpen && QueueScene.Visual == null && QueuePanel.CacheMode == null &&
+              QueueOverlay.Visibility != Visibility.Visible, "Queue retained its live scene after rapid reversal");
+        Console.WriteLine("PASS interrupted warmup, row reuse, reorder and rapid queue reversal");
+
+        Click(MiniCommentsButton);
+        Pump(700);
+        Check(MainComments?.IsVisible == true && !QueueContent.IsVisible, "Home comments did not open");
+        Click(QueueBtn);
+        Check(MainComments == null && QueueContent.IsVisible && _isQueueOpen, "Home queue did not return");
+        Click(MiniCommentsButton);
+        Click(MiniCommentsButton);
+        Pump(700);
+        Check(MainComments == null && !_isQueueOpen && QueueScene.Visual == null, "Closed comments retained scene");
+
+        using var qqJson = System.Text.Json.JsonDocument.Parse("""
+            {"code":0,"topid":42,"morecomment":1,"hot_comment":{"commentlist":[{"commentid":"5","nick":"A","rootcommentcontent":"a &amp; b"}]},
+             "comment":{"commenttotal":33,"commentlist":[{"commentid":"6","nick":"A","time":1700000000,
+             "rootcommentcontent":"original","middlecommentcontent":[{"replynick":"B","subcommentcontent":"reply"}]}]}}
+            """);
+        using var netJson = System.Text.Json.JsonDocument.Parse("""
+            {"code":200,"comments":[{"commentId":6,"user":{"nickname":"C"},"content":"new","time":1700000000000,"likedCount":123},
+            {"commentId":6,"content":"duplicate"}],"more":false,"total":1}
+            """);
+        var a = SongComments.Parse(qqJson.RootElement, true, 42, 0);
+        var b = SongComments.Parse(netJson.RootElement, false, 42, 0);
+        Check(a.Hot.Single().Text == "a & b" && a.Latest.Single() is { Text: "reply", Author: "B", Quote: "original" }
+              && a.More && b.Latest.Single() is { Likes: 123, Text: "new" } && !b.More &&
+              a.Latest[0].Time == b.Latest[0].Time, "Comment field mapping or time mismatch");
+        try { SongComments.Parse(qqJson.RootElement, true, 43, 0); throw new Exception("Wrong song accepted"); }
+        catch (InvalidDataException) { }
+
+        var late = new TaskCompletionSource<SongCommentPage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken oldToken = default;
+        var panel = new Views.SongCommentsView((item, page, token) =>
+        {
+            if (item.Source != MusicSource.QQ) return Task.FromResult(b);
+            oldToken = token;
+            return late.Task;
+        }, false);
+        var qqTrack = new TrackItem { Source = MusicSource.QQ, Id = -42 };
+        var netTrack = new TrackItem { Source = MusicSource.Netease, Id = 42 };
+        panel.ChangeSong(qqTrack, false);
+        Pump(230);
+        panel.ChangeSong(netTrack, false);
+        Pump(230);
+        late.SetResult(a);
+        Pump(80);
+        Check(oldToken.IsCancellationRequested && ReferenceEquals(panel.Rows.ItemsSource, b.Latest),
+              "Slow QQ response replaced new NetEase comments");
+        int calls = 0;
+        var retry = new Views.SongCommentsView((item, page, token) => ++calls == 1
+            ? Task.FromException<SongCommentPage>(new System.Net.Http.HttpRequestException())
+            : Task.FromResult(page == 0 ? a : b), true);
+        retry.ChangeSong(qqTrack, true);
+        Pump(190);
+        Check(calls == 0, "Hidden comments requested data");
+        retry.Resume();
+        Pump(240);
+        Check(retry.Retry.Visibility == Visibility.Visible, "No comment retry");
+        Click(retry.Retry);
+        Pump(240);
+        Check(ReferenceEquals(retry.Rows.ItemsSource, a.Hot), "Retry did not show hot comments");
+        Click(retry.LatestButton);
+        Click(retry.Next);
+        Pump(240);
+        Check(ReferenceEquals(retry.Rows.ItemsSource, b.Latest) && !retry.Next.IsEnabled && calls == 3,
+              "Pagination failed");
+        Click(retry.Prev);
+        Check(ReferenceEquals(retry.Rows.ItemsSource, a.Latest) && calls == 3, "First page not reused");
+        Console.WriteLine("PASS home comments, parsing, cancellation, deferral, retry and pagination");
+
+        _player.TrackChanged += OnTrackChanged;
+        _player.SetQueueAndSelect(new[] { song, track }, song);
+        int gaplessCount = 0;
+        _player.GaplessTrackAdvanced += _ => gaplessCount++;
+        Cover(22);
+        static HttpResponseMessage Audio(Stream body) => new(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StreamContent(body)
+        };
+        static bool HasBuffer() => Directory.Exists(AppPaths.AudioTempDirectory) &&
+            Directory.EnumerateFiles(AppPaths.AudioTempDirectory, "background-*.tmp").Any();
+
+        Check(BackgroundAudioBuffer.Prepare("https://qq.com.invalid/x", _api) == null &&
+              BackgroundAudioBuffer.Prepare("file:///X:/song.wav", _api) == null &&
+              BackgroundAudioBuffer.Prepare("https://ws.stream.qqmusic.qq.com/test", _api) != null,
+              "Unexpected background audio host policy");
+        foreach (long length in new[] { 0L, 4096L, 150L * 1024 * 1024 })
+        {
+            var invalid = Audio(new MemoryStream(new byte[2048]));
+            invalid.Content.Headers.ContentLength = length;
+            var read = BackgroundAudioBuffer.TryOpenAsync(_ => Task.FromResult(invalid), CancellationToken.None);
+            Check(read.GetAwaiter().GetResult() == null && !HasBuffer(), "Invalid response kept a temp file");
+        }
+        using (var cancel = new CancellationTokenSource())
+        {
+            var canceled = BackgroundAudioBuffer.TryOpenAsync(_ =>
+            {
+                cancel.Cancel();
+                return Task.FromResult(Audio(new MemoryStream(new byte[8192])));
+            }, cancel.Token);
+            try { canceled.GetAwaiter().GetResult(); throw new Exception("Cancellation ignored"); }
+            catch (OperationCanceledException) { }
+            Check(!HasBuffer(), "Cancelled prefetch left a file");
+        }
+        Console.WriteLine("PASS rejected truncated, oversized and cancelled audio buffers");
+        _player.Seek(TimeSpan.FromSeconds(96));
+        _player.PreloadNextUrl(track, "https://audio.invalid/next", prepare: ct =>
+            BackgroundAudioBuffer.TryOpenAsync(_ => Task.FromResult(Audio(File.OpenRead(wav))), ct));
+        wait.Restart();
+        while (!_player.HasPreloadedTrack(track) && wait.ElapsedMilliseconds < 2600) Pump(35);
+        Check(_player.HasPreloadedTrack(track) && HasBuffer(), "BASS did not retain temporary file handle");
+        wait.Restart();
+        while (gaplessCount == 0 && wait.ElapsedMilliseconds < 8000) Pump(40);
+        Check(gaplessCount == 1 && _player.CurrentTrack?.Id == track.Id && _player.IsPlaying, "No gapless transition");
+        Check(Title.Contains(track.Name) && TaskbarItemInfo.Description.Contains(track.Name) &&
+            MiniTitleText.Text == track.Name && BigTitleText.Text == track.Name, "Stale title after gapless switch");
+        AssertFrozen("gapless", 2550);
+        Cover(0);
+        Pump(600);
+        Check(_lastProgressSecond is >= 1 and <= 6 && _player.IsPlaying, "Bad display after gapless advance");
+        _player.Seek(TimeSpan.FromSeconds(45));
+        Pump(450);
+        Check(_player.Position.TotalSeconds is >= 44 and <= 47 && _player.IsPlaying, "Seek on buffered song failed");
+        _player.StopImmediatelyForSwitch();
+        wait.Restart();
+        while (HasBuffer() && wait.ElapsedMilliseconds < 2000) Pump(40);
+        Check(!HasBuffer(), "Decoder left a temporary file after release");
+        Console.WriteLine("PASS buffered gapless advance, seek and temp file cleanup");
+        var corrected = new TrackItem { Id = track.Id, Source = track.Source, Name = "Corrected title",
+            Artists = "New artist", LocalFilePath = wav, DurationMs = track.DurationMs };
+        OnTrackChanged(corrected);
+        int version = _artworkGeneration;
+        OnTrackChanged(corrected);
+        Check(Title.Contains(corrected.Name) && TaskbarItemInfo.Description.Contains(corrected.Artists) &&
+            BigTitleText.Text == corrected.Name && MiniTitleText.Text == corrected.Name && version == _artworkGeneration,
+            "Same lyric key suppressed metadata or invalidated current art twice");
+        ResetEmptyQueue();
+        Check(Title == BuildInfo.Product && TaskbarItemInfo.Description == BuildInfo.Product &&
+            TaskbarItemInfo.ThumbButtonInfos.All(b => !b.IsEnabled), "Queue reset retained media metadata");
+        Console.WriteLine("PASS taskbar metadata, gapless playback, refreshed tags and queue reset");
+        Console.WriteLine("PASS isolated playback");
+    }
+}

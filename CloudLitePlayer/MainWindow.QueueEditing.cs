@@ -198,9 +198,8 @@ public partial class MainWindow
         MiniArtistPlaceholder.Visibility = Visibility.Visible;
         MiniArtistsControl.ItemsSource = null;
         SetImmersiveTrackCredits(new TrackItem());
-        _taskbarPreview.SetTrack(new TrackItem { Name = "未播放音乐" });
+        PublishNowPlaying(null);
         if (_isLyricsViewOpen) CloseLyricsView_Click(this, new RoutedEventArgs());
-        Title = "PureTune";
         SaveStartupCache();
         UpdateBigLikeVisual(null);
         CurrentTimeText.Text = "00:00";

@@ -1866,6 +1866,9 @@ public class NeteaseApiClient : IDisposable
         _ => false
     };
 
+    internal Task<HttpResponseMessage> OpenAudioResponseAsync(Uri uri, CancellationToken ct) =>
+        _audioPolicy.GetAsync(_audioHttp, uri, ct);
+
     public async Task<string?> DownloadAudioToTempFileAsync(string url, long songId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();

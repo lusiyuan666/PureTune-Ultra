@@ -15,11 +15,20 @@ public partial class MainWindow
     private CacheMode? _leftColumnCache;
 
     private void CoverQueue_Click(object sender, RoutedEventArgs e) =>
-        SetCoverQueue(!_coverQueueOpen, animate: true);
+        SetCoverQueue(!_coverQueueOpen || CoverComments != null, animate: true);
 
-    private void SetCoverQueue(bool open, bool animate)
+    private void SetCoverQueue(bool open, bool animate, bool comments = false)
     {
-        if (_coverQueueOpen == open) return;
+        if (_coverQueueOpen == open)
+        {
+            if (open && comments != (CoverComments != null))
+            {
+                EndBatchForNavigation();
+                SetCoverPanelMode(comments);
+                RefreshCoverQueue(queueChanged: true);
+            }
+            return;
+        }
         EndBatchForNavigation();
         _coverQueueOpen = open;
         int generation = ++_coverQueueGeneration;
@@ -31,15 +40,18 @@ public partial class MainWindow
             if (ImmersiveLeftColumn.CacheMode != null)
                 _leftColumnCache = ImmersiveLeftColumn.CacheMode;
             ImmersiveLeftColumn.CacheMode = null;
+            SetCoverPanelMode(comments);
             CoverQueuePanel.Visibility = Visibility.Visible;
             RefreshCoverQueue(queueChanged: true);
         }
         ImmersiveTrackInfoPanel.IsHitTestVisible = !open;
         Tween(ImmersiveTrackInfoPanel, OpacityProperty, open ? 0 : 1);
         CoverQueuePanel.IsHitTestVisible = open;
-        CoverQueueButton.ToolTip = open ? "收起播放列表" : "展开播放列表";
-        CoverQueueButton.Background = open ? BrushGlassPillOnBg : Brushes.Transparent;
-        BigCoverContainer.ToolTip = open ? "收起播放列表" : "点击放大居中封面 / 切换歌词显示";
+        if (!open)
+        {
+            CoverComments?.Cancel();
+            CoverQueueButton.Background = CoverCommentsButton.Background = Brushes.Transparent;
+        }
         SyncCoverQueueSize();
         Tween(CoverQueueScale, ScaleTransform.ScaleXProperty, open ? 0.19 : 1);
         Tween(CoverQueueScale, ScaleTransform.ScaleYProperty, open ? 0.19 : 1);
@@ -50,6 +62,7 @@ public partial class MainWindow
         {
             if (generation != _coverQueueGeneration || _coverQueueOpen) return;
             CoverQueuePanel.Visibility = Visibility.Collapsed;
+            SetCoverPanelMode(false);
             CoverQueueList.ItemsSource = null;
             ImmersiveLeftColumn.CacheMode = _leftColumnCache;
             _leftColumnCache = null;
@@ -87,7 +100,7 @@ public partial class MainWindow
 
     private void RefreshCoverQueue(bool queueChanged = false)
     {
-        if (!_coverQueueOpen) return;
+        if (!_coverQueueOpen || CoverComments != null) return;
         var current = _player.CurrentTrack;
         bool scrollToCurrent = !ReferenceEquals(CoverQueueList.SelectedItem, current)
             || !ReferenceEquals(CoverQueueList.ItemsSource, _player.Queue);

@@ -59,7 +59,7 @@ public sealed record AppearanceProfile
         Transparency is >= 0 and <= 85 && Blur is >= 0 and <= 150 && Rim is >= 0 and <= 150 &&
         Tint is "Neutral" or "Cover" or "Accent" &&
         LyricsMode is "Light" or "Dark" or "Follow" &&
-        LyricsBackdrop is "Follow" or "CinematicCover" or "DominantBlur" or "Solid" or "Artwork" &&
+        LyricsBackdrop is "Follow" or "Classic" or "CinematicCover" or "DominantBlur" or "Solid" or "Artwork" &&
         Hex(CustomLyricColor) &&
         (LyricsHighlight is "White" or "Black" or "Auto" or "Accent" or "Cover" || Hex(LyricsHighlight));
 

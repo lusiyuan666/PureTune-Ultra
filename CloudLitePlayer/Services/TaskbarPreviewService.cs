@@ -9,6 +9,7 @@ namespace CloudLitePlayer.Services;
 internal sealed class TaskbarPreviewService : IDisposable
 {
     private readonly Window _window;
+    private readonly MinimizedTrackPreview _preview;
     private readonly TaskbarItemInfo _itemInfo;
     private readonly ThumbButtonInfo _previous;
     private readonly ThumbButtonInfo _playPause;
@@ -20,6 +21,7 @@ internal sealed class TaskbarPreviewService : IDisposable
     public TaskbarPreviewService(Window window, Action previous, Action playPause, Action next)
     {
         _window = window;
+        _preview = new(window);
         _playIcon = CreateButtonImage("IconPlayGeometry");
         _pauseIcon = CreateButtonImage("IconPauseGeometry");
         _previous = CreateButton("上一首", CreateButtonImage("IconPrevGeometry"), previous);
@@ -70,12 +72,15 @@ internal sealed class TaskbarPreviewService : IDisposable
         return image;
     }
 
-    public void SetTrack(TrackItem track)
+    public void SetTrack(TrackItem? track)
     {
         if (_disposed) return;
-        _itemInfo.Description = $"{track.Name} — {track.Artists} | PureTune";
-        _previous.IsEnabled = _playPause.IsEnabled = _next.IsEnabled = true;
+        _itemInfo.Description = track == null ? BuildInfo.Product : $"{track.Name} — {track.Artists} | {BuildInfo.Product}";
+        _previous.IsEnabled = _playPause.IsEnabled = _next.IsEnabled = track != null;
+        _preview.Change(track?.Name ?? "未播放音乐", track?.Artists ?? "");
     }
+
+    public void SetArtwork(byte[] jpeg) => _preview.SetArtwork(jpeg);
 
     public void SetPlaying(bool playing)
     {
@@ -90,6 +95,7 @@ internal sealed class TaskbarPreviewService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _preview.Dispose();
         _window.Closed -= OnClosed;
         if (ReferenceEquals(_window.TaskbarItemInfo, _itemInfo)) _window.TaskbarItemInfo = null;
     }

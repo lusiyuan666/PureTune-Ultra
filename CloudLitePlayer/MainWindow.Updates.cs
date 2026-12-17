@@ -7,9 +7,27 @@ namespace CloudLitePlayer;
 public partial class MainWindow
 {
     private readonly CancellationTokenSource _updateLifetime = new();
+    private readonly UpdateFeed _updateFeed = new(UpdateFeed.Client);
     private Task? _checkingUpdates;
     private UpdateOffer? _pendingUpdate;
     private bool _updatesReady;
+    private string? _updateExitId;
+    private bool _resumeAfterUpdate;
+
+    internal void PrepareUpdateRestart(string[] args)
+    {
+        if (_settings.UpdateResumeId == null) return;
+        _resumeAfterUpdate = _settings.TakeUpdateResume(args);
+        AppSettingsService.Save(_settings);
+    }
+
+    private void ExitForUpdate(string key)
+    {
+        if (_isReallyExiting) return;
+        _updateExitId = key;
+        ExitFromTray();
+    }
+
     private bool _showUpdateResult;
 
     private void InitializeUpdates()
@@ -92,7 +110,7 @@ public partial class MainWindow
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
             limit.CancelAfter(TimeSpan.FromSeconds(20));
-            var result = await Task.Run(() => new UpdateFeed(UpdateFeed.Client).CheckAsync(channel, limit.Token), limit.Token);
+            var result = await Task.Run(() => _updateFeed.CheckAsync(channel, limit.Token), limit.Token);
             token.ThrowIfCancellationRequested();
             bool show = result.Offer != null && (_showUpdateResult || !UpdateConfig.Skipped(result.Offer));
             _pendingUpdate = result.Offer;
@@ -136,7 +154,7 @@ public partial class MainWindow
     {
         if (_pendingUpdate == null || !ViewUpdateButton.IsEnabled) return;
         ViewUpdateButton.IsEnabled = false;
-        try { await UpdateSession.OpenAsync(_pendingUpdate, ExitFromTray, _updateLifetime.Token); }
+        try { await UpdateSession.OpenAsync(_pendingUpdate, ExitForUpdate, _updateLifetime.Token); }
         catch (Exception ex)
         {
             UpdateStateLabel.Text = "无法打开更新窗口 · " + UpdateFeed.Explain(ex);

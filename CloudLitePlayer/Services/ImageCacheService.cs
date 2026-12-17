@@ -30,6 +30,9 @@ public sealed class ImageCacheService : IDisposable
     private readonly LinkedList<(string Key, BitmapImage Image)> _largeLru = new();
     // Keep a gallery-sized working set, bounded even for unusually tall artwork.
     private const int MaxLargeEntries = 72;
+    private bool _background;
+    private const int BackgroundThumbCount = 32;
+    private const long BackgroundThumbBytes = 1024 * 1024;
     private const long LargeBudget = 30L * 1024 * 1024;
     private long _largeBytes;
     private static long BitmapBytes(BitmapImage image) =>
@@ -212,7 +215,9 @@ public sealed class ImageCacheService : IDisposable
             {
                 var map = isSmall ? _smallMap : _largeMap;
                 var lru = isSmall ? _smallLru : _largeLru;
-                int limit = isSmall ? MaxSmallEntries : MaxLargeEntries;
+                // In-flight decodes can finish after the window was hidden. Return the image
+                // to its consumer without repopulating the foreground cover cache.
+                if (_background && !isSmall) return bmp;
 
                 if (!map.ContainsKey(cacheKey))
                 {
@@ -220,14 +225,7 @@ public sealed class ImageCacheService : IDisposable
                     map[cacheKey] = node;
                     if (isSmall) _smallBytes += BitmapBytes(bmp);
                     else _largeBytes += BitmapBytes(bmp);
-                    while (lru.Count > limit || (isSmall ? _smallBytes > SmallBudget : _largeBytes > LargeBudget) && lru.Count > 0)
-                    {
-                        var last = lru.Last!;
-                        if (isSmall) _smallBytes -= BitmapBytes(last.Value.Image);
-                        else _largeBytes -= BitmapBytes(last.Value.Image);
-                        map.Remove(last.Value.Key);
-                        lru.RemoveLast();
-                    }
+                    TrimPool(isSmall);
                 }
             }
             return bmp;
@@ -239,6 +237,37 @@ public sealed class ImageCacheService : IDisposable
         finally
         {
             _inFlight.TryRemove(cacheKey, out _);
+        }
+    }
+
+    // Called under _lock. UI elements own their visible bitmaps independently.
+    private void TrimPool(bool small)
+    {
+        var map = small ? _smallMap : _largeMap;
+        var list = small ? _smallLru : _largeLru;
+        int limit = small ? (_background ? BackgroundThumbCount : MaxSmallEntries) : MaxLargeEntries;
+        long budget = small ? (_background ? BackgroundThumbBytes : SmallBudget) : LargeBudget;
+        while (list.Last is { } last && (list.Count > limit || (small ? _smallBytes : _largeBytes) > budget))
+        {
+            if (small) _smallBytes -= BitmapBytes(last.Value.Image);
+            else _largeBytes -= BitmapBytes(last.Value.Image);
+            map.Remove(last.Value.Key);
+            list.RemoveLast();
+        }
+    }
+
+    internal long SetBackgroundBudget(bool background)
+    {
+        lock (_lock)
+        {
+            _background = background;
+            if (!background) return 0;
+            long before = _smallBytes + _largeBytes;
+            TrimPool(true);
+            _largeMap.Clear();
+            _largeLru.Clear();
+            _largeBytes = 0;
+            return before - _smallBytes;
         }
     }
 
@@ -368,7 +397,11 @@ public sealed class ImageCacheService : IDisposable
             bmp.DecodePixelWidth = decodeSize;
         }
         ms.Position = 0;
-        bmp.StreamSource = ms;
+        // BitmapImage keeps StreamSource even with OnLoad. Disposing BufferedStream
+        // releases its reference to the encoded byte array. Mapped artwork already
+        // has a buffered stream owned by the caller.
+        using var source = ms is MemoryStream ? new BufferedStream(ms) : null;
+        bmp.StreamSource = source ?? ms;
         bmp.EndInit();
         bmp.Freeze();
         return bmp;

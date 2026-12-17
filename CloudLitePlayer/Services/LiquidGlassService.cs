@@ -44,7 +44,7 @@ public static class LiquidGlassService
         BoxBlur3PassFloat(baseFloat, w, h, radius: 8);
         float saturation = artworkOnly ? 1f : isLightTheme ? (isStrong ? 1.56f : 1.40f) : (isStrong ? 1.36f : 1.22f);
         return UpscaleGradeAndDither(baseFloat, w, h, isLightTheme, saturation * saturationScale,
-            maxLumDark: 0.36f, brightnessBoost: isLightTheme ? 0.06f : -0.02f, isStrong, ditherSeed: 303u);
+            maxLumDark: 0.36f, brightnessBoost: isLightTheme ? 0.06f : -0.02f, isStrong);
     }
 
     private static void BuildAmbientBaseFromCoverFloat(
@@ -215,16 +215,6 @@ public static class LiquidGlassService
         }
     }
 
-    private static float Hash01(uint n)
-    {
-        n = (n ^ 61u) ^ (n >> 16);
-        n *= 9u;
-        n ^= n >> 4;
-        n *= 0x27d4eb2du;
-        n ^= n >> 15;
-        return (n & 0x00FFFFFFu) * (1.0f / 16777216.0f);
-    }
-
     private static BitmapSource UpscaleGradeAndDither(
         float[] src,
         int sw,
@@ -233,8 +223,7 @@ public static class LiquidGlassService
         float saturation,
         float maxLumDark,
         float brightnessBoost,
-        bool isStrong,
-        uint ditherSeed)
+        bool isStrong)
     {
         const int dw = SnapshotWidth;
         const int dh = SnapshotHeight;
@@ -244,7 +233,6 @@ public static class LiquidGlassService
 
         float scaleX = (sw - 1) / (float)(dw - 1);
         float scaleY = (sh - 1) / (float)(dh - 1);
-        const float ditherAmp = 0.75f / 255.0f; // 量化前 ±0.75/255 三角分布抖动
 
         for (int y = 0; y < dh; y++)
         {
@@ -306,16 +294,12 @@ public static class LiquidGlassService
                     }
                 }
 
-                // 量化前三角分布抖动（TPDF: u1 + u2 - 1 ∈ [-1, 1]），按 R/G/B 独立通道施加 ±0.75/255 再四舍五入
-                uint hBase = (uint)(x * 374761393 + y * 668265263) ^ (ditherSeed * 2246822519u);
-                float triR = (Hash01(hBase) + Hash01(hBase ^ 0x9E3779B9u) - 1.0f) * ditherAmp;
-                float triG = (Hash01(hBase + 17u) + Hash01((hBase + 17u) ^ 0x85EBCA6Bu) - 1.0f) * ditherAmp;
-                float triB = (Hash01(hBase + 31u) + Hash01((hBase + 31u) ^ 0xC2B2AE35u) - 1.0f) * ditherAmp;
-
+                // Quantize the three floating channels together to keep neutral colours neutral.
+                float d = BackdropDither.Threshold(x, y);
                 int di = outRow + x * 4;
-                outBuf[di] = (byte)Math.Clamp((int)MathF.Round((b + triB) * 255.0f), 0, 255);
-                outBuf[di + 1] = (byte)Math.Clamp((int)MathF.Round((g + triG) * 255.0f), 0, 255);
-                outBuf[di + 2] = (byte)Math.Clamp((int)MathF.Round((r + triR) * 255.0f), 0, 255);
+                outBuf[di] = (byte)Math.Clamp(b * 255f + d, 0, 255);
+                outBuf[di + 1] = (byte)Math.Clamp(g * 255f + d, 0, 255);
+                outBuf[di + 2] = (byte)Math.Clamp(r * 255f + d, 0, 255);
                 outBuf[di + 3] = 255;
             }
         }

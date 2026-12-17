@@ -49,6 +49,20 @@ internal static class UpdateChecks
         settings.RememberTrack(song, 43, true, true);
         settings.RememberTrack(new TrackItem { Id = 42, Source = MusicSource.Netease }, 0, false, true);
         Require(settings.LastPositionSeconds == 0);
+        var id = Guid.NewGuid().ToString("N");
+        settings.UpdateResumeId = id;
+        string[] restart = ["--data-dir", "data", "--after-update", id];
+        var saved = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!;
+        Require(saved.TakeUpdateResume(restart) && !saved.TakeUpdateResume(restart));
+        Require(!settings.TakeUpdateResume([]) && !settings.TakeUpdateResume(restart));
+        settings.UpdateResumeId = id;
+        Require(!settings.TakeUpdateResume(["--after-update", Guid.NewGuid().ToString("N")]));
+        settings.UpdateResumeId = id;
+        Require(!settings.TakeUpdateResume(["--after-update"]));
+        settings.UpdateResumeId = id;
+        settings.LastTrack = null;
+        Require(!settings.TakeUpdateResume(restart));
+        Console.WriteLine("PASS one-use update resume, normal launches, wrong session and missing track");
         var bytes = Encoding.UTF8.GetBytes("PureTune Ultra");
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
         var item = new UpdateItem("1.2.10", "stable", now, "版本测试",
@@ -108,6 +122,48 @@ internal static class UpdateChecks
         // No production keys or live network are needed to test both endpoints.
         using var fixture = typeof(UpdateChecks).Assembly.GetManifestResourceStream("stable-1.2.17.json")!;
         var real = JsonSerializer.Deserialize<SignedFeed>(fixture)!;
+        // Use a real signed manifest and simulate responses at the HTTP boundary.
+        int requests = 0, tagReads = 0;
+        bool useTag = true, wrongHost = false, advanced = false;
+        var testNow = DateTimeOffset.UtcNow.AddHours(-5);
+        using var limited = new HttpClient(new Stub(req =>
+        {
+            var uri = req.RequestUri!;
+            if (uri.Host == "github.com")
+            {
+                tagReads++;
+                Require(uri.AbsoluteUri == UpdateConfig.Releases + "/latest");
+                if (!useTag) throw new HttpRequestException("redirect blocked");
+                string tag = advanced ? "9.9.9" : "1.2.17";
+                var url = wrongHost ? "https://example.org/releases/tag/v9.9.9" : UpdateConfig.Releases + "/tag/v" + tag;
+                return new(HttpStatusCode.Found) { Headers = { Location = new Uri(url) } };
+            }
+            if (uri.Host == "api.github.com")
+            {
+                requests++;
+                var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+                response.Headers.Date = testNow;
+                response.Headers.Add("X-RateLimit-Remaining","0");
+                response.Headers.Add("X-RateLimit-Reset",testNow.AddMinutes(32).ToUnixTimeSeconds().ToString());
+                return response;
+            }
+            Require(uri.Host == "raw.githubusercontent.com");
+            if (uri.AbsolutePath.Contains("beta")) return new(HttpStatusCode.NotFound);
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(uri.AbsolutePath.EndsWith(".sig") ? real.Proof : real.Payload) };
+        }));
+        var throttled = new UpdateFeed(limited);
+        Require((await throttled.CheckAsync("stable",default)).Version=="1.2.17" && requests==0 && tagReads==1);
+        wrongHost = true;
+        Require((await throttled.CheckAsync("stable",default)).Version=="1.2.17" && requests==1);
+        useTag = false;
+        Require((await throttled.CheckAsync("stable",default)).Version=="1.2.17" && requests==1);
+        Require((await throttled.CheckAsync("beta",default)).Version=="1.2.17" && requests==1);
+        useTag = true;
+        wrongHost = false;
+        advanced = true;
+        await Reject<UpdateError>(() => throttled.CheckAsync("stable",default));
+        Require(requests==1);
+        Console.WriteLine("PASS latest redirect without REST, foreign tag rejection, HTTP 403 cooldown and stale manifest protection");
         var rawBlocked = true;
         var betaBlocked = false;
         var corrupt = false;

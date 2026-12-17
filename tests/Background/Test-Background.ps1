@@ -1,0 +1,20 @@
+# Requires the Windows .NET 10 desktop SDK and one shared-mode audio output.
+# All settings, generated silence, lyrics and compiler outputs stay in a fresh test directory.
+[CmdletBinding()]
+param([string] $OutputDirectory = [IO.Path]::GetTempPath())
+$ErrorActionPreference = 'Stop'
+if ($env:PURETUNE_LAUNCHER -or $env:PURETUNE_DATA) {
+    throw 'Run the background checks outside the player launcher.'
+}
+
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
+$project = Join-Path $repo 'CloudLitePlayer\CloudLitePlayer.csproj'
+$targets = Join-Path $PSScriptRoot 'BackgroundChecks.targets'
+$run = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) ('PureTune-Background-' + [guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($run) | Out-Null
+dotnet build $project -c Release --artifacts-path "$run\build" -p:NuGetAudit=false -v:q `
+    "-p:CustomBeforeMicrosoftCommonTargets=$targets" -p:OutputType=Exe -p:DisableWinExeOutputInference=true
+if ($LASTEXITCODE -ne 0) { throw 'Background checks failed to build.' }
+& "$run\build\bin\CloudLitePlayer\release\PureTune.exe" --data-dir "$run\player" /NOLAUNCH
+if ($LASTEXITCODE -ne 0) { throw "Background checks failed ($LASTEXITCODE) in $run" }
+Write-Output "Isolated test directory $run"

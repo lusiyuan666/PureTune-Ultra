@@ -35,7 +35,7 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    internal static async Task OpenAsync(UpdateOffer offer, Action shutdown, CancellationToken lifetime)
+    internal static async Task OpenAsync(UpdateOffer offer, Action<string> shutdown, CancellationToken lifetime)
     {
         if (EventWaitHandle.TryOpenExisting(Wake, out var existing))
         {
@@ -68,7 +68,7 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
             var worker = Process.Start(start) ?? throw new UpdateError("无法启动更新进程。");
             var reg = ThreadPool.RegisterWaitForSingleObject(exit, (_, _) =>
             {
-                if (!lifetime.IsCancellationRequested) dispatcher.BeginInvoke(shutdown);
+                if (!lifetime.IsCancellationRequested) dispatcher.BeginInvoke(() => shutdown(key));
             }, null, Timeout.Infinite, true);
             _ = ObserveWorkerAsync(worker, reg, exit, key);
         }
@@ -246,6 +246,8 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
         var launch = new ProcessStartInfo(Launcher) { UseShellExecute = false, WorkingDirectory = installDir };
         launch.ArgumentList.Add("--data-dir");
         launch.ArgumentList.Add(AppPaths.DataDirectory);
+        launch.ArgumentList.Add("--after-update");
+        launch.ArgumentList.Add(id);
         if (Process.Start(launch) is not { } process) throw new UpdateError("请手动启动播放器。");
         process.Dispose();
     }

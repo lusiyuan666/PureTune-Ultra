@@ -135,7 +135,7 @@ public partial class MainWindow
     private double _lyricTrackDurationMs;
 
     private bool CanFollowLyrics => _isLyricsViewOpen && _lyricsBound && !_isCoverFocusMode &&
-        !_isInLowPowerBackground && _pendingResumeTrack == null && _player.IsPlaying &&
+        !PlaybackVisualsSuspended && _pendingResumeTrack == null && _player.IsPlaying &&
         WindowState != WindowState.Minimized && _lyrics.Count > 0;
 
     private void ScheduleLyricCheck(TimeSpan position, int index)

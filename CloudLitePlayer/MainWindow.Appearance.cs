@@ -99,7 +99,7 @@ public partial class MainWindow
             GlassAdjust.IsEnabled = p.Glass != "Off";
             ImageOptions.Visibility = WallpaperRow.Visibility = p.Background == "Image" ? Visibility.Visible : Visibility.Collapsed;
             ColorOptions.Visibility = p.Background is "Diffuse" or "Flow" or "Artwork" ? Visibility.Visible : Visibility.Collapsed;
-            MotionOptions.Visibility = p.Background is "Flow" or "Diffuse" ? Visibility.Visible : Visibility.Collapsed;
+            MotionOptions.Visibility = p.Background is "Flow" or "Diffuse" or "Artwork" ? Visibility.Visible : Visibility.Collapsed;
             WallpaperLabel.Text = string.IsNullOrWhiteSpace(SkinWallpaper) ? NoPicture : Path.GetFileName(SkinWallpaper);
             TuneSpeed.IsEnabled = p.Motion;
             TuneSpeed.Value = p.Speed;
@@ -163,7 +163,7 @@ public partial class MainWindow
         if (_skinDraft == null) AppSettingsService.SaveAsync(_settings);
     }
 
-    private void RestoreClassicLyrics(object sender, RoutedEventArgs e) => ChangeLook(Look with
+    private void RestoreDefaultLyrics(object sender, RoutedEventArgs e) => ChangeLook(Look with
     {
         LyricsMode = DefaultLook.LyricsMode,
         LyricsBackdrop = DefaultLook.LyricsBackdrop,
@@ -189,7 +189,12 @@ public partial class MainWindow
                 Motion = value == "Flow" || Look.Motion,
                 Strength = Look.Strength == 0 && value is ("Artwork" or "Flow" or "Diffuse") ? 60 : Look.Strength },
             "Tint" => Look with { Tint = value },
-            "LyricsMode" => Look with { LyricsMode = value },
+            "LyricsMode" => Look with { LyricsMode = value,
+                LyricsBackdrop = value == "Light" && Look.LyricsBackdrop == "Classic" ? "CinematicCover" : Look.LyricsBackdrop },
+            "LyricsBackdrop" when value == "Classic" => Look with
+            {
+                LyricsMode = "Dark", LyricsBackdrop = "Classic", LyricsHighlight = "White"
+            },
             "LyricsBackdrop" => Look with { LyricsBackdrop = value },
             "LyricsHighlight" => Look with { LyricsHighlight = value },
             _ => Look
