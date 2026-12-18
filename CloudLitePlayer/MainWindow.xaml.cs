@@ -399,6 +399,7 @@ public partial class MainWindow : Window
 
         InitializeUpdates();
         Loaded += MainWindow_Loaded;
+        ContentRendered += AfterInitialLayout;
         LocationChanged += (_, _) => { if (!_inSizeMove) RefreshCurrentMonitorHz(); };
         DpiChanged += (_, args) =>
         {
@@ -664,8 +665,23 @@ public partial class MainWindow : Window
         DiscoverGreetingText.Text = string.IsNullOrWhiteSpace(nickname) ? $"{hello}，音乐探索者" : $"{hello}，{nickname}";
     }
 
+    private void AfterInitialLayout(object? sender, EventArgs e)
+    {
+        ContentRendered -= AfterInitialLayout;
+        // Initial WPF template expansion leaves short-lived objects in Gen0.
+        // Retire them once at idle, outside playback and interactive animations.
+        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            if (_monitorRefreshHz >= 120 && !_isSilentStartup && IsVisible && !_isReallyExiting &&
+                !_inSizeMove && !_isLyricsViewOpen && !_isSidebarAnimating && !_player.IsPlaying &&
+                GC.CollectionCount(0) == 0 && GC.GetTotalAllocatedBytes(false) >= 12 * 1024 * 1024)
+                GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: false);
+        }));
+    }
+
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        Loaded -= MainWindow_Loaded;
         StartUpdateTimer();
         RefreshCurrentMonitorHz(force: true);
         RestoreLastPlaybackState();
@@ -7669,6 +7685,7 @@ public partial class MainWindow : Window
     private void RestoreFromTray()
     {
         if (_isReallyExiting) return;
+        ResumeGameGraphics();
         if (_isSilentStartup && _pendingResumeTrack != null && !_player.IsPlaying)
             _lyricsReleased = true;
         _isSilentStartup = false;
@@ -7728,6 +7745,35 @@ public partial class MainWindow : Window
     private int _moveX, _moveY;
     private IntPtr _moveHandle;
     private long _lastNativeMove;
+    // Count distinct WPF render ticks, not input messages. No allocations,
+    // synchronous logging or screen capture on the move path.
+    private long _moveFirstTick, _moveLastTick, _moveWorstGap;
+    private int _moveIntervals, _moveLongGaps;
+    private void TrackMoveFrame()
+    {
+        long tick = Stopwatch.GetTimestamp();
+        if (_moveLastTick == 0) _moveFirstTick = tick;
+        else
+        {
+            long gap = tick - _moveLastTick;
+            _moveWorstGap = Math.Max(_moveWorstGap, gap);
+            if (gap * _monitorRefreshHz > Stopwatch.Frequency * 2) _moveLongGaps++;
+            _moveIntervals++;
+        }
+        _moveLastTick = tick;
+    }
+
+    private void EndMoveSample()
+    {
+        var elapsed = Stopwatch.GetElapsedTime(_moveFirstTick, _moveLastTick).TotalSeconds;
+        if (_moveIntervals >= 8 && elapsed >= .15)
+        {
+            string summary = FormattableString.Invariant($"lyrics={_isLyricsViewOpen} hz={_monitorRefreshHz} duration={elapsed:F3} renderHz={_moveIntervals / elapsed:F1} frames={_moveIntervals} overTwo={_moveLongGaps} maxMs={_moveWorstGap * 1000d / Stopwatch.Frequency:F2}");
+            Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => DiagnosticLogger.Info("Move", summary)));
+        }
+        _moveFirstTick = _moveLastTick = _moveWorstGap = 0;
+        _moveIntervals = _moveLongGaps = 0;
+    }
     private static readonly int MoveFlagsOffset = Marshal.OffsetOf<WindowPlacementChange>(nameof(WindowPlacementChange.Flags)).ToInt32();
 
     private void PaceShellMove(IntPtr data, WindowPlacementChange pos)
@@ -7747,6 +7793,12 @@ public partial class MainWindow : Window
         double spacing = FastForeground && (_monitorRefreshHz >= 120 ||
             (AllowsTransparency && _isLyricsViewOpen && _wordClock.IsRendering))
             ? (_pendingMove ? 1000d : 500d) : (_pendingMove ? 1500d : 850d);
+        // A layered move synchronizes the composition channel. Replaying an early
+        // sample and then the last one in the same frame can cost two vblanks.
+        // At high refresh, retain just the newest target until the next render.
+        // Keep the native first move and a fallback if rendering stalls.
+        if (AllowsTransparency && _monitorRefreshHz >= 120 && _isLyricsViewOpen)
+            spacing = 2000d;
         if (_lastNativeMove == 0 || elapsed >= spacing / _monitorRefreshHz)
         {
             _pendingMove = false;
@@ -7770,7 +7822,8 @@ public partial class MainWindow : Window
         {
             _lastNativeMove = Stopwatch.GetTimestamp();
             const uint NoSizeOrActivationOrZOrder = 0x01 | 0x04 | 0x10;
-            if (_moveHandle != IntPtr.Zero)
+            if (_moveHandle != IntPtr.Zero && (!GetWindowRect(_moveHandle, out var current) ||
+                current.Left != _moveX || current.Top != _moveY))
                 SetWindowPos(_moveHandle, IntPtr.Zero, _moveX, _moveY, 0, 0, NoSizeOrActivationOrZOrder);
         }
         finally { _applyingMove = false; }
@@ -7786,6 +7839,7 @@ public partial class MainWindow : Window
         }
         if (e is not RenderingEventArgs frame || frame.RenderingTime == _lastMoveFrame) return;
         _lastMoveFrame = frame.RenderingTime;
+        TrackMoveFrame();
         ApplyPendingMove();
         // Animated lyrics already supply a render clock. Avoid requesting
         // another full layered transfer just to repaint the progress bar.
@@ -7804,6 +7858,7 @@ public partial class MainWindow : Window
         _dragMonitor = IntPtr.Zero;
         if (!_moveFramesActive) return;
         CompositionTarget.Rendering -= OnShellMoveFrame;
+        EndMoveSample();
         _moveFramesActive = false;
         _lastMoveFrame = null;
     }
@@ -7914,7 +7969,8 @@ public partial class MainWindow : Window
                 IsSameMonitorMove(hwnd, lParam, out var pos))
             {
                 PaceShellMove(lParam, pos);
-                if (AllowsTransparency) return IntPtr.Zero;
+                // Only actual translations need to synchronize the layered origin.
+                if (AllowsTransparency && !_pendingMove) return IntPtr.Zero;
                 handled = true;
                 return DefaultWindowProc(hwnd, msg, wParam, lParam);
             }
@@ -8095,6 +8151,7 @@ public partial class MainWindow : Window
         if (sustained == _coverAnimationsSuspended)
             return;
 
+        if (!sustained && !_isInLowPowerBackground) ResumeGameGraphics();
         _coverAnimationsSuspended = sustained;
         // 截图结束时焦点可能回到其他程序。即使没有鼠标或激活事件也要恢复。
         _fullscreenWatchTimer.Interval = sustained ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(2);
@@ -8342,6 +8399,7 @@ public partial class MainWindow : Window
         if (shouldSleep == _isInLowPowerBackground)
             return;
 
+        if (!shouldSleep) ResumeGameGraphics();
         _isInLowPowerBackground = shouldSleep;
         bool showDesktopLyrics = DesktopLyricsActive;
 

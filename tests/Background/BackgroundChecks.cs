@@ -206,6 +206,15 @@ public partial class MainWindow
               AllowResidentRelease(true, false, 18000, 200000, bigSet, false, true, false),
             "Sustained quiet background should be eligible");
         Console.WriteLine("PASS sustained idle guards, visible, audio, desktop lyrics and cooldown");
+        Check(CanParkGraphics(true, false, true, 8000, true, false, false) &&
+              CanParkGraphics(false, true, true, 8000, true, false, false) &&
+              !CanParkGraphics(false, false, true, 60000, true, false, false) &&
+              !CanParkGraphics(true, false, false, 60000, true, false, false) &&
+              !CanParkGraphics(true, false, true, 7999, true, false, false) &&
+              !CanParkGraphics(true, false, true, 9000, false, false, false) &&
+              !CanParkGraphics(true, false, true, 9000, true, true, false) &&
+              !CanParkGraphics(false, true, true, 9000, true, false, true),
+              "Graphics must never park on a visible window, brief overlay or unsafe audio");
         Check(_settings.Profile == PowerProfile.Adaptive && new AppSettings().Profile == PowerProfile.Adaptive
             && PerformancePolicy.Parse(null, true, true) == PowerProfile.Game
             && PerformancePolicy.Parse("", false, false) == PowerProfile.Extreme
@@ -234,7 +243,26 @@ public partial class MainWindow
         PerformancePolicy.Select(_settings, PowerProfile.Game);
         Cover(22);
         Check(_idleProbe?.IsEnabled == true && _deepIdle && !DetectingGames, "manual deep mode");
-        Cover(0);
+        var target = ((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this)).CompositionTarget!;
+        var mode = target.RenderMode;
+        int reloaded = 0;
+        RoutedEventHandler countLoads = (_, _) => ++reloaded;
+        Loaded += countLoads;
+        for (int i = 0; i < 3; i++)
+        {
+            if (i != 0) Cover(22);
+            ParkGameGraphics();
+            ParkGameGraphics();
+            Pump(100);
+            Check(IsLoaded && ReferenceEquals(target.RootVisual, this) && _player.IsPlaying, "Lost window or audio on park");
+            Cover(0);
+            Pump(160);
+            Check(_parkedTarget == null && target.RenderMode == mode && ReferenceEquals(target.RootVisual, this)
+                && IsLoaded && reloaded == 0, "Graphics did not recover cleanly");
+            AssertAligned();
+        }
+        Loaded -= countLoads;
+        Console.WriteLine("PASS game graphics guards, reentry, original mode, lyric alignment and no duplicate startup");
         PerformancePolicy.Select(_settings, PowerProfile.Adaptive);
         _settings.DetectFullscreenGames = false;
         Check(!DetectingGames, "detection disabled");

@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
+using System.Windows.Interop;
+using System.Windows.Media;
 using CloudLitePlayer.Services;
 
 namespace CloudLitePlayer;
@@ -18,6 +20,78 @@ public partial class MainWindow
     [DllImport("kernel32.dll", EntryPoint = "K32EmptyWorkingSet")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ReleaseIdlePages(IntPtr process);
+
+    // Only the main HWND can park. Keep HwndSource, the window tree, taskbar
+    // integration and every playback/lyric clock alive for immediate recovery.
+    private HwndTarget? _parkedTarget;
+    private long _parkedAt;
+    private bool _parkSampled;
+
+    internal static bool CanParkGraphics(bool hidden, bool covered, bool deep,
+        long quietMs, bool audioSafe, bool desktopLyrics, bool interacting) =>
+        deep && (hidden || covered) && quietMs >= 8000 && audioSafe && !desktopLyrics && !interacting;
+
+    private static void RebindTarget(HwndTarget target, RenderMode mode)
+    {
+        // Changing the mode alone leaves compositor textures attached. Rebind
+        // synchronously, without pumping messages or detaching HwndSource.RootVisual
+        // (the latter would unload/reload controls and repeat startup handlers).
+        var root = target.RootVisual;
+        target.RenderMode = mode;
+        try { target.RootVisual = null; }
+        finally { target.RootVisual = root; }
+    }
+
+    private void ParkGameGraphics()
+    {
+        if (_parkedTarget != null || !PlaybackVisualsSuspended || _isReallyExiting ||
+            RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly || RenderCapability.Tier == 0 ||
+            PresentationSource.FromVisual(this) is not HwndSource source ||
+            source.IsDisposed || source.CompositionTarget is not { RenderMode: RenderMode.Default } target ||
+            !ReferenceEquals(target.RootVisual, this)) return;
+        try
+        {
+            _parkedTarget = target;
+            _parkedAt = Environment.TickCount64;
+            _parkSampled = false;
+            RebindTarget(target, RenderMode.SoftwareOnly);
+            LogGameCommit("park");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException or ArgumentException)
+        {
+            DiagnosticLogger.Warn("Idle", $"Graphics park skipped ({ex.GetType().Name})");
+            ResumeGameGraphics();
+        }
+    }
+
+    private void ResumeGameGraphics()
+    {
+        if (_parkedTarget is not { } target) return;
+        _parkedTarget = null;
+        if (PresentationSource.FromVisual(this) is not HwndSource { IsDisposed: false } source ||
+            !ReferenceEquals(source.CompositionTarget, target)) return;
+        try
+        {
+            RebindTarget(target, RenderMode.Default);
+            InvalidateVisual();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException or ArgumentException)
+        {
+            DiagnosticLogger.Warn("Idle", $"Graphics restore ({ex.GetType().Name})");
+            if (!source.IsDisposed && target.RenderMode != RenderMode.Default)
+                InvalidateVisual();
+        }
+    }
+
+    private static void LogGameCommit(string stage)
+    {
+        try
+        {
+            using var self = System.Diagnostics.Process.GetCurrentProcess();
+            DiagnosticLogger.Info("Idle", $"Graphics {stage} privateMiB={self.PrivateMemorySize64 / IdleMiB} managedMiB={GC.GetTotalMemory(false) / IdleMiB}");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
 
     private bool _gameDetected;
     private bool _matchedProgram;
@@ -132,6 +206,7 @@ public partial class MainWindow
 
     private void StopIdleProbe()
     {
+        ResumeGameGraphics();
         _idleProbe?.Stop();
         _fullscreenCandidate = IntPtr.Zero;
         _quietSince = _fullscreenSince = 0;
@@ -185,7 +260,8 @@ public partial class MainWindow
             ScheduleBackgroundTrim(200);
             return;
         }
-        if (_residentAttempted || DesktopLyricsActive || _inSizeMove || _isSilentStartup) return;
+        if (!deep || DesktopLyricsActive) ResumeGameGraphics();
+        if (DesktopLyricsActive || _inSizeMove || _isSilentStartup) return;
         bool covered = _coverAnimationsSuspended && deep &&
             _lastCoveringWindow != IntPtr.Zero && GetCoveringWindow() == _lastCoveringWindow;
         var elapsed = now - _quietSince;
@@ -195,7 +271,22 @@ public partial class MainWindow
         bool safe = CanCompactBackground() && !_player.ExclusiveActive &&
                     (!_player.IsPlaying || (_player.Position.TotalSeconds >= 6 &&
                         (_player.Duration - _player.Position).TotalSeconds >= 8));
-        if (!AllowResidentRelease(_isInLowPowerBackground, covered, elapsed,
+        // Private commit and working-set eviction have independent lifetimes.
+        // A recent trim must not block parking again after an Alt+Tab cycle.
+        if (CanParkGraphics(_isInLowPowerBackground, covered && !IsActive, deep,
+                elapsed, safe, DesktopLyricsActive, _inSizeMove))
+            ParkGameGraphics();
+        if (_parkedTarget != null)
+        {
+            // Let the render thread retire the old textures before trimming.
+            if (now - _parkedAt < 4500) return;
+            if (!_parkSampled)
+            {
+                _parkSampled = true;
+                LogGameCommit("asleep");
+            }
+        }
+        if (_residentAttempted || !AllowResidentRelease(_isInLowPowerBackground, covered, elapsed,
                 _lastResidentTrim == 0 ? long.MaxValue : now - _lastResidentTrim,
                 Environment.WorkingSet, deep, safe, DesktopLyricsActive)) return;
 
@@ -208,6 +299,6 @@ public partial class MainWindow
         bool ok = ReleaseIdlePages(new IntPtr(-1));
         DiagnosticLogger.Info("Idle", $"One-shot resident trim ok={ok} fullscreen={fullscreen} hidden={_isInLowPowerBackground} beforeMiB={before / IdleMiB}");
         if (!ok) _residentAttempted = false;
-        if (ok && !DetectingGames) _idleProbe.Stop();
+        if (ok && !DetectingGames && (!deep || _parkSampled)) _idleProbe.Stop();
     }
 }
