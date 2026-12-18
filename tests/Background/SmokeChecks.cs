@@ -176,6 +176,9 @@ public partial class MainWindow
         UpdateQualityPopupForSource(MusicSource.Netease);
         Expect(QualOptSky.Visibility == Visibility.Visible && QualOptDolby.Visibility == Visibility.Visible &&
             !Equals(OptMarkSky.Content,OptMarkSpatial.Content) && !Equals(OptMarkSky.Content,OptMarkDolby.Content), "missing distinct tiers");
+        Expect(QualOptStandard.ToolTip != null && QualOptHigher.ToolTip != null &&
+               !string.IsNullOrWhiteSpace(QualBadgeTextStandard.Text) &&
+               !string.IsNullOrWhiteSpace(QualBadgeTextHigher.Text), "basic quality tier status missing");
         UpdateQualityPopupForSource(MusicSource.QQ);
         Expect(QualOptSky.Visibility == Visibility.Collapsed && QualOptDolby.Visibility == Visibility.Collapsed, "QQ tier leak");
         for (int k=0; k<80; k++)

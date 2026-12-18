@@ -1384,6 +1384,7 @@ public sealed class QQMusicApiClient : IDisposable
                 AudioQuality.HiRes when meta.SizeHires >= 0 => meta.SizeHires > 0,
                 AudioQuality.Lossless => meta.SizeFlac > 0,
                 AudioQuality.ExHigh => meta.Size320 > 0 || meta.Size192Ogg > 0,
+                AudioQuality.Standard when meta.Size128 > 0 => true,
                 _ => null
             };
         }

@@ -6224,7 +6224,12 @@
                         <Grid Width="242">
                             <ContentControl x:Name="OptMarkHigher" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
                             <StackPanel Margin="42,0,16,0">
-                                <TextBlock x:Name="QualTitleHigher" Text="较高" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="QualTitleHigher" Text="较高" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
+                                    <Border x:Name="QualBadgeHigher" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="QualBadgeTextHigher" Text="" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
+                                    </Border>
+                                </StackPanel>
                                 <TextBlock x:Name="QualSubHigher" Text="192kbps 清晰流畅" FontSize="10.5" Foreground="#80FFFFFF"/>
                             </StackPanel>
                             <TextBlock x:Name="CheckHigher" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
@@ -6237,7 +6242,12 @@
                         <Grid Width="242">
                             <ContentControl x:Name="OptMarkStandard" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
                             <StackPanel Margin="42,0,16,0">
-                                <TextBlock x:Name="QualTitleStandard" Text="标准" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="QualTitleStandard" Text="标准" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
+                                    <Border x:Name="QualBadgeStandard" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="QualBadgeTextStandard" Text="" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
+                                    </Border>
+                                </StackPanel>
                                 <TextBlock x:Name="QualSubStandard" Text="128kbps 流畅省流" FontSize="10.5" Foreground="#80FFFFFF"/>
                             </StackPanel>
                             <TextBlock x:Name="CheckStandard" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"

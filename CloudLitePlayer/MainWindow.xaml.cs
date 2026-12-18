@@ -7163,7 +7163,6 @@ public partial class MainWindow : Window
         OptMarkDolby.Content = QualitySymbol(AudioQuality.Dolby, source);
         CheckSky.Visibility = activeQ == AudioQuality.Sky ? Visibility.Visible : Visibility.Collapsed;
         CheckDolby.Visibility = activeQ == AudioQuality.Dolby ? Visibility.Visible : Visibility.Collapsed;
-        QualOptSky.Opacity = QualOptDolby.Opacity = HasMembershipForQuality(source, AudioQuality.Sky) ? 1 : 0.62;
         OptMarkSpatial.Content = QualitySymbol(AudioQuality.Spatial, source);
         OptMarkMaster.Content = QualitySymbol(AudioQuality.Master, source);
         var record = _player.CurrentTrack;
@@ -7306,6 +7305,10 @@ public partial class MainWindow : Window
         Describe(QualOptHiRes, QualBadgeTextHiRes, AudioQuality.HiRes);
         Describe(QualOptLossless, QualBadgeTextLossless, AudioQuality.Lossless);
         Describe(QualOptExHigh, QualBadgeTextExHigh, AudioQuality.ExHigh);
+        QualBadgeStandard.Background = QualBadgeHigher.Background = accentBg;
+        QualBadgeTextStandard.Foreground = QualBadgeTextHigher.Foreground = accent;
+        Describe(QualOptStandard, QualBadgeTextStandard, AudioQuality.Standard);
+        if (!isQQ) Describe(QualOptHigher, QualBadgeTextHigher, AudioQuality.Higher);
     }
 
     private void ProgressTrack_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

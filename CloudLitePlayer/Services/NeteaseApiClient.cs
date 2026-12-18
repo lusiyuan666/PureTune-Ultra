@@ -2088,6 +2088,7 @@ public class NeteaseApiClient : IDisposable
         if (Has("hr")) mask |= 1 << (int)AudioQuality.HiRes;
         if (Has("h")) mask |= 1 << (int)AudioQuality.ExHigh;
         if (Has("m")) mask |= 1 << (int)AudioQuality.Higher;
+        if (Has("l")) mask |= 1 << (int)AudioQuality.Standard;
         return mask;
     }
 
