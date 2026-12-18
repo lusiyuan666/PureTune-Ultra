@@ -10,6 +10,7 @@ public sealed class LyricWordClock
     internal KaraokeText.Prepared? Next { get; set; }
     private KaraokeText? _target;
     private bool _running, _subscribed;
+    internal bool IsRendering => _subscribed;
     private double _position, _lastSample;
     private long _anchor;
 

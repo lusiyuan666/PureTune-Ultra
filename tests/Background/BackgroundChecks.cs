@@ -193,10 +193,25 @@ public partial class MainWindow
         ObserveForegroundCover(0);
         Measure("lyrics", 1500);
         var saved = _settings.LastPositionSeconds;
+        const long bigSet = 320L * 1024 * 1024;
+        Check(!AllowResidentRelease(false, false, 40000, 200000, bigSet, true, true, false) &&
+            !AllowResidentRelease(true, false, 14999, 200000, bigSet, true, true, false) &&
+            !AllowResidentRelease(true, false, 34000, 200000, bigSet, false, true, false) &&
+            !AllowResidentRelease(true, false, 40000, 179999, bigSet, true, true, false) &&
+            !AllowResidentRelease(true, false, 40000, 200000, bigSet, true, false, false) &&
+            !AllowResidentRelease(true, false, 40000, 200000, bigSet, true, true, true) &&
+            !AllowResidentRelease(true, false, 40000, 200000, 92L * 1024 * 1024, true, true, false),
+            "Unsafe working-set release");
+        Check(AllowResidentRelease(false, true, 15000, 200000, bigSet, true, true, false) &&
+              AllowResidentRelease(true, false, 35000, 200000, bigSet, false, true, false),
+            "Sustained quiet background should be eligible");
+        Console.WriteLine("PASS sustained idle guards, visible, audio, desktop lyrics and cooldown");
         Cover(22);
+        Check(_idleProbe?.IsEnabled == true, "Missing late fullscreen check");
         Check(_backgroundTrim?.IsEnabled == true, "Missing delayed trim");
         Cover(0);
-        Check(!_backgroundTrim!.IsEnabled && _lastBackgroundCollection == 0, "Transient cover triggered trimming");
+        Check(!_backgroundTrim!.IsEnabled && _lastBackgroundCollection == 0 && !_idleProbe!.IsEnabled &&
+            !_deepIdle && !_residentAttempted, "Transient cover triggered trimming");
         Cover(22);
         AssertFrozen("covered", 6600);
         Check(_hiddenAmbientTime.HasValue, "Ambient animation clock still attached");

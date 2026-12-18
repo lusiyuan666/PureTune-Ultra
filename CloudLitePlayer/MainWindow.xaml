@@ -4361,20 +4361,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="本机歌单与曲库管理" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="侧栏可新建本机歌单，混排双平台歌曲和本地文件。本地曲库支持 AAC、Opus、WMA，可以监听新歌、重新定位文件或更换封面。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
-
-                                    <TextBlock Text="网易云音乐云盘" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="滚动加载后续歌曲。优先播放云盘原件，匹配歌词时保留手动选择。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
-
-                                    <TextBlock Text="歌词与外观" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="新增六套预设，歌词可选自动、仅真实逐字或纯逐行。音质菜单可锁定当前音源。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
-
-                                    <TextBlock Text="恢复官方歌单顺序" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="在歌单页或设置中按平台顺序恢复本机排序，保留跨平台歌曲，云端歌单不变。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
-
                                     <TextBlock Text="游戏与后台" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="设置中可选流畅优先、均衡或游戏极省。可查看资源与更新诊断，单独指定下一首的临时缓冲目录。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,12"/>
+                                    <TextBlock Text="均衡模式可在播放器最小化或被完全遮挡后识别全屏场景。游戏极省会更早清理闲置内存。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
+                                    <TextBlock Text="封面与列表" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="后台减少封面缓存占用，恢复时按需加载。快速切换窗口时保留画面。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
+                                    <TextBlock Text="窗口拖动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="减少播放逐字歌词时的重复重绘，保留玻璃与动态背景。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -5401,7 +5395,7 @@
                         <Grid Margin="0,0,0,12">
                                         <StackPanel Margin="0,0,150,0">
                                 <TextBlock Text="游戏与后台省内存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="完全遮挡后再节能。极省会释放更多缓存，恢复时可能需要重新加载图片。"
+                                            <TextBlock Text="均衡模式会识别全屏场景。长时间最小化后释放闲置内存，游戏极省会更早清理。"
                                                        TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource GlassDetailText}"/>
                                         </StackPanel>
                                         <ComboBox x:Name="PowerMode" SelectionChanged="BackgroundSaver_Click" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120">

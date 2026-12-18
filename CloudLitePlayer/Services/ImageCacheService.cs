@@ -30,7 +30,7 @@ public sealed class ImageCacheService : IDisposable
     private readonly LinkedList<(string Key, BitmapImage Image)> _largeLru = new();
     // Keep a gallery-sized working set, bounded even for unusually tall artwork.
     private const int MaxLargeEntries = 72;
-    private bool _background;
+    private bool _background, _noRetention;
     private const int BackgroundThumbCount = 32;
     private const long BackgroundThumbBytes = 1024 * 1024;
     private const long LargeBudget = 30L * 1024 * 1024;
@@ -231,7 +231,7 @@ public sealed class ImageCacheService : IDisposable
                 var lru = isSmall ? _smallLru : _largeLru;
                 // In-flight decodes can finish after the window was hidden. Return the image
                 // to its consumer without repopulating the foreground cover cache.
-                if (_background && !isSmall) return bmp;
+                if (_noRetention || (_background && !isSmall)) return bmp;
 
                 if (!map.ContainsKey(cacheKey))
                 {
@@ -275,6 +275,7 @@ public sealed class ImageCacheService : IDisposable
         lock (_lock)
         {
             _background = background;
+            _noRetention = background && deep;
             if (!background) return 0;
             long before = _smallBytes + _largeBytes;
             if (deep) { _smallMap.Clear(); _smallLru.Clear(); _smallBytes = 0; _artByContent.Clear(); }
@@ -379,6 +380,7 @@ public sealed class ImageCacheService : IDisposable
         var picture = DecodeBitmap(stream, size);
         lock (_lock)
         {
+            if (_noRetention) return picture;
             if (_artByContent.Count >= 256) _artByContent.Clear();
             _artByContent[key] = new WeakReference<BitmapImage>(picture);
         }

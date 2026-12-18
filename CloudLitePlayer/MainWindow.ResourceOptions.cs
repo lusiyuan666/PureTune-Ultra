@@ -25,12 +25,6 @@ public partial class MainWindow
 
     [DllImport("shell32.dll")]
     private static extern int SHQueryUserNotificationState(out int state);
-    private bool GameForeground()
-    {
-        // Windows QUNS_RUNNING_D3D_FULL_SCREEN is only a hint. Never suspend a visible monitor on this signal alone.
-        return !IsActive && SHQueryUserNotificationState(out int state) == 0 && state == 3;
-    }
-
     private static string BufferInfo(string directory)
     {
         var drive = new DriveInfo(Path.GetPathRoot(directory)!);

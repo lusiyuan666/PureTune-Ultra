@@ -7603,12 +7603,14 @@ public partial class MainWindow : Window
     // Keep the latest destination, never queue a backlog of dispatcher operations.
     private bool _pendingMove, _applyingMove;
     private int _moveX, _moveY;
+    private IntPtr _moveHandle;
     private long _lastNativeMove;
     private static readonly int MoveFlagsOffset = Marshal.OffsetOf<WindowPlacementChange>(nameof(WindowPlacementChange.Flags)).ToInt32();
 
     private void PaceShellMove(IntPtr data, WindowPlacementChange pos)
     {
         if (_applyingMove || _settings.TargetFps != 0 || _monitorRefreshHz < 60) return;
+        _moveHandle = pos.Window;
         long now = Stopwatch.GetTimestamp();
         double elapsed = Stopwatch.GetElapsedTime(_lastNativeMove, now).TotalMilliseconds;
         if (!_moveFramesActive)
@@ -7640,7 +7642,8 @@ public partial class MainWindow : Window
         {
             _lastNativeMove = Stopwatch.GetTimestamp();
             const uint NoSizeOrActivationOrZOrder = 0x01 | 0x04 | 0x10;
-            SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, _moveX, _moveY, 0, 0, NoSizeOrActivationOrZOrder);
+            if (_moveHandle != IntPtr.Zero)
+                SetWindowPos(_moveHandle, IntPtr.Zero, _moveX, _moveY, 0, 0, NoSizeOrActivationOrZOrder);
         }
         finally { _applyingMove = false; }
     }
@@ -7656,6 +7659,9 @@ public partial class MainWindow : Window
         if (e is not RenderingEventArgs frame || frame.RenderingTime == _lastMoveFrame) return;
         _lastMoveFrame = frame.RenderingTime;
         ApplyPendingMove();
+        // Animated lyrics already supply a render clock. Avoid requesting
+        // another full layered transfer just to repaint the progress bar.
+        if (AllowsTransparency && _isLyricsViewOpen && _player.IsPlaying && _wordClock.IsRendering) return;
         // A static page otherwise alternates between idle and presenting. Invalidate
         // only the thin progress drawing, never the glass scene or the layout.
         var fill = _isLyricsViewOpen ? BigProgressFill : MiniProgressFill;
@@ -7666,6 +7672,7 @@ public partial class MainWindow : Window
     {
         _pendingMove = false;
         _lastNativeMove = 0;
+        _moveHandle = IntPtr.Zero;
         if (!_moveFramesActive) return;
         CompositionTarget.Rendering -= OnShellMoveFrame;
         _moveFramesActive = false;
@@ -7759,6 +7766,10 @@ public partial class MainWindow : Window
             }
         }
 
+        // A replayed, already validated move still goes through WPF's layered
+        // origin synchronization, without probing both monitors a second time.
+        if (msg == WM_WINDOWPOSCHANGING && _movingWindow && _applyingMove && AllowsTransparency)
+            return IntPtr.Zero;
         if (msg == WM_WINDOWPOSCHANGING && _movingWindow)
         {
             if (!_isInLowPowerBackground && !IsLyricsFullscreen && WindowState == WindowState.Normal &&
@@ -7988,7 +7999,8 @@ public partial class MainWindow : Window
     // while the decoder changes tracks, or during low-latency exclusive playback.
     private bool CanCompactBackground()
     {
-        if (!_settings.AutoBackgroundSaver || _player.IsFadingOut || _inSizeMove)
+        if (!_settings.AutoBackgroundSaver || _player.IsFadingOut || _inSizeMove ||
+            IsDesktopLyricsEnabled && _player.IsPlaying)
             return false;
         if (!_player.IsPlaying) return true;
         if (!_player.IsCurrentTrackLoaded || _player.ExclusiveActive) return false;
@@ -8001,17 +8013,26 @@ public partial class MainWindow : Window
     {
         _backgroundTrim?.Stop();
         if (!PlaybackVisualsSuspended || _isReallyExiting) return;
-        bool deep = _settings.AutoBackgroundSaver && (_settings.DeepSaver || GameForeground());
+        bool deep = _settings.AutoBackgroundSaver && (_settings.DeepSaver || _deepIdle);
         long released = _imageCache.SetBackgroundBudget(true, deep);
         if (_settings.AutoBackgroundSaver)
         {
+            _pendingImageRelease = Math.Max(_pendingImageRelease, released);
             _playlistMemoryCache.Clear();
             SetPanelCache(false);
             // A covered window can be uncovered at any time. Keep its last
             // frame intact and detach artwork only when truly hidden.
             if (_isInLowPowerBackground)
             {
-                long detached = AsyncImage.SuspendArtwork(deep);
+                long detached = AsyncImage.SuspendArtwork(deep || Environment.TickCount64 - _quietSince >= 15000);
+                // Drop keys retaining decoded art, without touching visible
+                // controls or the minimized taskbar thumbnail.
+                _backgroundKey = null;
+                // Keep the existing mini preview for the first restored frame,
+                // unless the current track changed while hidden.
+                _lastCoverSourceForGlass = _artworkDeferred ? null :
+                    MiniCoverImage.Source as System.Windows.Media.Imaging.BitmapSource;
+                _pendingClassic = null;
                 // Both owners may refer to the same bitmap. Let WPF process
                 // the changed brushes before collecting their native surfaces.
                 _pendingImageRelease = Math.Max(_pendingImageRelease, Math.Max(detached, released));
@@ -8020,8 +8041,8 @@ public partial class MainWindow : Window
                     ScheduleBackgroundTrim(450);
                     return;
                 }
-                released = _pendingImageRelease;
             }
+            released = _pendingImageRelease;
         }
         if ((_isInLowPowerBackground || _settings.AutoBackgroundSaver) &&
             !_isQueueOpen && !BatchActive && QueueOverlay.Visibility != Visibility.Visible &&
@@ -8084,7 +8105,8 @@ public partial class MainWindow : Window
 
     private void SuspendPlaybackVisuals()
     {
-        ScheduleBackgroundTrim(_settings.DeepSaver || (_settings.AutoBackgroundSaver && GameForeground()) ? 2500 : 5000);
+        StartIdleProbe();
+        ScheduleBackgroundTrim(_deepIdle ? 2500 : 5000);
         VisibleComments?.Suspend();
         AnimatePlaybackBars = false;
         _player.SetBackgroundMode(true, keepLyricTicks: IsDesktopLyricsEnabled && !_isSilentStartup);
@@ -8103,6 +8125,7 @@ public partial class MainWindow : Window
     private void ResumePlaybackVisuals()
     {
         _backgroundTrim?.Stop();
+        StopIdleProbe();
         _pendingImageRelease = 0;
         _imageCache.SetBackgroundBudget(false);
         AsyncImage.ResumeArtwork();
@@ -8218,6 +8241,7 @@ public partial class MainWindow : Window
                 _desktopLyricsWindow.EnsureTopmostNoActivate();
             UpdateFullscreenProportions();
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateGlassBackdropRects);
+            if (_artworkDeferred) _lastCoverSourceForGlass = null;
             UpdateBackgroundLayer(force: true);
             ResumeAmbientMotion();
             _fullscreenWatchTimer.Start();
@@ -9755,6 +9779,7 @@ public partial class MainWindow : Window
         _queueWarmup?.Stop();
         EndQueueFill();
         _fullscreenWatchTimer.Stop();
+        StopIdleProbe();
         _backgroundTrim?.Stop();
         VisibleComments?.Cancel();
         _orderDecision?.TrySetResult(false);
