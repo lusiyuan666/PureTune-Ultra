@@ -980,6 +980,52 @@ public partial class MainWindow
         }
         AssertLook(MainShellGrid.IsVisible && !_isLyricsViewOpen && !ImmersiveLyricsLayer.IsVisible && !VolumeCard.IsVisible,"transition");
         Console.WriteLine("PASS rapid switching and animated close");
+
+        _lyrics = Enumerable.Range(0,350).Select(i => new LyricLine
+        {
+            Time=TimeSpan.FromSeconds(i*2),
+            Text=i%4==0 ? "测试长句换行后的定位，手动跳到歌曲中部以后仍然保持在高亮位置" : $"测试第 {i} 行",
+            Translation="Translation", ShowTranslation=i%3==0
+        }).ToList();
+        _lyricsBound = false;
+        OpenLyricsView_Click(this,new RoutedEventArgs());
+        Pump(680);
+        foreach (int index in new[]{62,292,0,349,148,5})
+        {
+            _activeLyricIndex=index;
+            RefreshLyricDepth();
+            ScrollLyricToCenter(index);
+            Pump(850);
+            var target=LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) as FrameworkElement;
+            AssertLook(target != null && VisualTreeHelper.GetChildrenCount(_lyricRows)<100,"bounded lyric viewport");
+            double y=target!.TranslatePoint(new Point(),LyricsScrollViewer).Y+target.ActualHeight/2;
+            AssertLook(Math.Abs(y-LyricsScrollViewer.ViewportHeight*Helpers.LyricFollowMotion.FocusHeight)<2,
+                $"seek alignment {index} at {y:F2}");
+        }
+        InterruptLyricFollow();
+        BeginLyricBrowse();
+        LyricsScrollViewer.ScrollToVerticalOffset(1700);
+        Pump(240);
+        AssertLook(_browsingLyrics && LyricsScrollViewer.VerticalOffset>1000,"manual scroll overrides auto alignment");
+        CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(480);
+        AssertLook(LyricsItemsControl.ItemsSource==null,"closing releases virtualized cues");
+        Console.WriteLine("PASS 350 variable-height lyric lines, first/last, seeks and manual scrolling");
+        SettingsBtn_Click(SettingsBtn,new RoutedEventArgs()); Pump(480);
+        foreach(var picker in new[]{PresentationMode,LaunchChoice,SweepMode})
+        {
+            picker.BringIntoView(); Pump(60);
+            var popup=picker.Template.FindName("PART_Popup",picker) as Popup;
+            AssertLook(popup!=null && picker.Style==FindResource("PreferencePicker"),picker.Name+" template");
+            if(!picker.IsEnabled) continue;
+            picker.IsDropDownOpen=true; Pump(230);
+            AssertLook(popup!.IsOpen && picker.Items.Count==3,picker.Name+" menu");
+            picker.IsDropDownOpen=false; Pump(80);
+        }
+        foreach(var toggle in new[]{ResumeLogin,AllowDirectBox,DirectOnce})
+            AssertLook(toggle.Template.FindName("Caption",toggle) is TextBlock label && label.Text==(string)toggle.Content &&
+                       toggle.Template.FindName("Track",toggle) is Border, toggle.Name+" labeled switch");
+        CloseSettingsPanel(); Pump(400);
+        Console.WriteLine("PASS shared preference pickers and labeled switches");
         AppSettingsService.Save(_settings);
         AssertLook(AppSettingsService.Load().Appearance==Look,"persistence");
         Console.WriteLine("PASS lyrics modes, inline volume, exclusive placement, persistence");

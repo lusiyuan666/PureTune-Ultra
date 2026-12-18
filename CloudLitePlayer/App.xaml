@@ -131,7 +131,14 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="CheckBox">
-                            <Border x:Name="Track" Width="40" Height="22" CornerRadius="11"
+                            <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="Caption" Text="{TemplateBinding Content}" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" Foreground="{TemplateBinding Foreground}" Margin="0,0,12,0"/>
+                            <Border x:Name="Track" Grid.Column="1" VerticalAlignment="Center" Width="40" Height="22" CornerRadius="11"
                                     Background="{DynamicResource ThemeTrackBgBrush}">
                                 <Border x:Name="Knob" Width="18" Height="18" CornerRadius="9"
                                         Background="#FFFFFFFF" HorizontalAlignment="Left" Margin="2,0,2,0">
@@ -140,7 +147,21 @@
                                     </Border.Effect>
                                 </Border>
                             </Border>
-                            <ControlTemplate.Triggers>
+                                <Border x:Name="Ring" Grid.Column="1" Width="46" Height="28" Margin="-3"
+                                    BorderThickness="1" CornerRadius="14" Visibility="Hidden"
+                                    BorderBrush="{DynamicResource ThemeAccentBrush}" IsHitTestVisible="False"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="HasContent" Value="False">
+                                <Setter TargetName="Caption" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Ring" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Caption" Property="Opacity" Value="0.55"/>
+                                <Setter TargetName="Track" Property="Opacity" Value="0.55"/>
+                            </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
                                     <Setter TargetName="Track" Property="Background" Value="{DynamicResource ThemeAccentBrush}"/>
                                     <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>

@@ -1,0 +1,64 @@
+using System.Windows;
+using System.Windows.Threading;
+
+namespace CloudLitePlayer;
+
+public partial class MainWindow
+{
+    private DispatcherTimer? _viewWarmup;
+    private bool _lyricsLayoutReady, _preferencesLayoutReady;
+
+    // Realize only the viewport. Do not open the panel, start its animations or query devices/accounts.
+    private void QueueViewWarmup()
+    {
+        if (_settings.UltraLowMemoryMode || _isReallyExiting || PlaybackVisualsSuspended) return;
+        if (_lyricsLayoutReady && _preferencesLayoutReady && (_lyricsBound || _lyrics.Count == 0)) return;
+        if (_viewWarmup == null)
+        {
+            _viewWarmup = new DispatcherTimer(DispatcherPriority.ApplicationIdle)
+                { Interval = TimeSpan.FromMilliseconds(730) };
+            _viewWarmup.Tick += WarmNextView;
+        }
+        if (!_viewWarmup.IsEnabled) _viewWarmup.Start();
+    }
+
+    private void WarmNextView(object? sender, EventArgs e)
+    {
+        _viewWarmup?.Stop();
+        if (_settings.UltraLowMemoryMode || _isReallyExiting || !IsVisible || PlaybackVisualsSuspended ||
+            _isLyricsViewOpen || _isSettingsOpen || _isQueueOpen) return;
+        if (_inSizeMove || _isSidebarAnimating || _globalSmoothScrolls.Count != 0 ||
+            ImmersiveLyricsLayer.Visibility == Visibility.Visible || SettingsOverlay.Visibility == Visibility.Visible)
+        {
+            QueueViewWarmup();
+            return;
+        }
+        FrameworkElement layer;
+        if (!_lyricsLayoutReady || (!_lyricsBound && _lyrics.Count > 0))
+        {
+            layer = ImmersiveLyricsLayer;
+            _lyricsLayoutReady = true;
+            if (!_lyricsBound && _lyrics.Count > 0) BindLyricsToVisualTree();
+        }
+        else if (!_preferencesLayoutReady)
+        {
+            layer = SettingsOverlay;
+            _preferencesLayoutReady = true;
+        }
+        else return;
+        layer.Visibility = Visibility.Hidden;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            // An input event can win the race. Never collapse a newly opened view.
+            if (layer.Visibility == Visibility.Hidden) layer.Visibility = Visibility.Collapsed;
+            QueueViewWarmup();
+        }));
+    }
+
+    private void DropHiddenLyrics()
+    {
+        if (_isLyricsViewOpen || ImmersiveLyricsLayer.Visibility == Visibility.Visible) return;
+        if (LyricsItemsControl.ItemsSource != null) LyricsItemsControl.ItemsSource = null;
+        _lyricsBound = false;
+    }
+}

@@ -32,6 +32,143 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <!-- Shared, read-only preference pickers. Keep ComboBox semantics and native keyboard navigation. -->
+        <Style x:Key="PreferenceItem" TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Row" MinHeight="31" CornerRadius="10" Padding="10,5" Background="Transparent">
+                            <Grid>
+                                <ContentPresenter Margin="0,0,20,0" VerticalAlignment="Center"/>
+                                <Path x:Name="Check" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                      Data="M1,6 L5,10 12,2" Stroke="{DynamicResource ThemeAccentBrush}"
+                                      StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" Visibility="Hidden"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource ThemeAccentSoftBrush}"/>
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource ThemeHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Row" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PreferencePicker" TargetType="ComboBox">
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource PreferenceItem}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid x:Name="Surface">
+                            <Border x:Name="Plate" Background="{DynamicResource ThemeSurfaceBrush}" CornerRadius="13"
+                                    BorderThickness="1" BorderBrush="{DynamicResource ThemeBorderBrush}"/>
+                            <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
+                                          IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border Background="Transparent" CornerRadius="13"/>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter Margin="12,4,31,4" VerticalAlignment="Center" IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"/>
+                            <Path x:Name="Chevron" Data="M1,1 L5,5 9,1" Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False" Margin="0,0,12,0"
+                                  RenderTransformOrigin="0.5,0.5"/>
+                            <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
+                                   AllowsTransparency="True" PopupAnimation="Fade" Focusable="False" VerticalOffset="4">
+                                <Border MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                                        Background="{DynamicResource ThemeSettingsBgBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
+                                        CornerRadius="15" BorderThickness="1" Padding="4" TextElement.Foreground="{DynamicResource ThemeTextPrimary}">
+                                    <ScrollViewer CanContentScroll="True" MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Plate" Property="Background" Value="{DynamicResource ThemeHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource ThemeAccentBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsDropDownOpen" Value="True">
+                                <Setter TargetName="Plate" Property="Background" Value="{DynamicResource ThemeAccentSoftBrush}"/>
+                                <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource ThemeAccentBrush}"/>
+                                <Setter TargetName="Chevron" Property="RenderTransform">
+                                    <Setter.Value><RotateTransform Angle="180"/></Setter.Value>
+                                </Setter>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.47"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PreferenceDisclosure" TargetType="Expander">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <StackPanel>
+                            <ToggleButton Cursor="Hand" HorizontalContentAlignment="Left" Foreground="{TemplateBinding Foreground}"
+                                          Content="{TemplateBinding Header}" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Head" Background="{DynamicResource ThemeSurfaceBrush}" CornerRadius="11" Padding="10,7">
+                                            <DockPanel>
+                                                <Path x:Name="Arrow" DockPanel.Dock="Right" VerticalAlignment="Center" Stroke="{TemplateBinding Foreground}"
+                                                      Data="M1,1 L5,5 9,1" StrokeThickness="1.4" RenderTransformOrigin=".5,.5"/>
+                                                <ContentPresenter VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Head" Property="Background" Value="{DynamicResource ThemeHoverBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Arrow" Property="RenderTransform">
+                                                    <Setter.Value><RotateTransform Angle="180"/></Setter.Value>
+                                                </Setter>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="Details" Visibility="Collapsed"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="Details" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Geometry x:Key="CommentBubble">M6,3 H18 Q22,3 22,7 V14 Q22,18 18,18 H11 L5,22 V18 Q2,17 2,14 V7 Q2,3 6,3 Z M7,9 H17 M7,13 H13</Geometry>
         <Style x:Key="FrostFinish" TargetType="Border">
             <Setter Property="IsHitTestVisible" Value="False"/>
@@ -4015,7 +4152,14 @@
                         <TranslateTransform x:Name="ImmersiveLyricsTranslate" X="0"/>
                     </Grid.RenderTransform>
                     <!-- Give the edge mask a full viewport to paint, including the empty intro/outro spacers. -->
-                    <ScrollViewer x:Name="LyricsScrollViewer" Grid.Row="1" Background="Transparent"
+                    <helpers:LyricItems x:Name="LyricsItemsControl" Grid.Row="1"
+                                  TextOptions.TextFormattingMode="Ideal" TextOptions.TextHintingMode="Animated"
+                                  SnapsToDevicePixels="False" VirtualizingPanel.IsVirtualizing="True"
+                                  VirtualizingPanel.VirtualizationMode="Standard" VirtualizingPanel.ScrollUnit="Pixel"
+                                  VirtualizingPanel.CacheLength="0.65,0.85" VirtualizingPanel.CacheLengthUnit="Page">
+                                <ItemsControl.Template>
+                                    <ControlTemplate TargetType="helpers:LyricItems">
+                                        <ScrollViewer x:Name="Viewport" CanContentScroll="True" Background="Transparent"
                                   VerticalScrollBarVisibility="Hidden"
                                   HorizontalScrollBarVisibility="Disabled"
                                   SizeChanged="LyricsViewport_SizeChanged"
@@ -4024,10 +4168,10 @@
                                   PreviewMouseLeftButtonUp="LyricsDragEnd"
                                   LostMouseCapture="LyricsDragLost"
                                   PreviewMouseWheel="LyricsScrollViewer_PreviewMouseWheel">
-                        <StackPanel x:Name="LyricsContentPanel">
-                            <Border x:Name="LyricsTopSpacer" Height="220"/>
-                            <ItemsControl x:Name="LyricsItemsControl" TextOptions.TextFormattingMode="Ideal"
-                                          TextOptions.TextHintingMode="Animated" SnapsToDevicePixels="False">
+                                            <VirtualizingStackPanel x:Name="Rows" IsItemsHost="True"/>
+                                        </ScrollViewer>
+                                    </ControlTemplate>
+                                </ItemsControl.Template>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <DataTemplate.Resources>
@@ -4087,10 +4231,7 @@
                                         </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <Border x:Name="LyricsBottomSpacer" Height="260"/>
-                        </StackPanel>
-                    </ScrollViewer>
+                            </helpers:LyricItems>
 
                     <!-- Reveal the same backdrop over the two feathered strips; the central lyrics draw directly. -->
                     <Grid Grid.Row="1" IsHitTestVisible="False">
@@ -4363,14 +4504,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="游戏后台内存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="游戏时，播放器持续被全屏覆盖或最小化后会释放绘图资源。切回窗口时恢复原有玻璃与动画。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="歌词页展开更轻快" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="只加载当前画面附近的歌词。跳到歌曲中段或最后一句时，按实际行高对齐高亮位置。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="音质与歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="网易云新增环绕声和臻音全景，可查看实际音质。按 F11 进入全屏歌词，逐字或逐行可按歌曲记忆。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="统一的偏好设置" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="窗口呈现、启动方式和歌词显示使用同款圆角菜单。代理回退与自动续播改用滑动开关。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="性能与网络" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="高刷新率屏幕下，拖动歌词窗口时合并重复位置请求，松手时保留最后一次移动。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="高分屏窗口显示" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="缩放达到 150% 时，自动模式优先使用标准窗口。保留原来的玻璃和动画，也可手动选择分层窗口。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -4936,11 +5077,11 @@
                                             <TextBlock Text="登录 Windows 后启动" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                             <TextBlock Text="自动续播可独立设置，普通双击仍保持原有行为" FontSize="11" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <ComboBox x:Name="LaunchChoice" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120" SelectionChanged="StartupBackground_Changed">
+                                        <ComboBox x:Name="LaunchChoice" Style="{StaticResource PreferencePicker}" AutomationProperties.Name="登录 Windows 后启动" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120" SelectionChanged="StartupBackground_Changed">
                                     <ComboBoxItem Content="关闭"/><ComboBoxItem Content="驻留托盘"/><ComboBoxItem Content="显示窗口"/>
                                 </ComboBox>
                                     </Grid>
-                                    <CheckBox x:Name="ResumeLogin" Content="登录 Windows 后自动续播" Foreground="{DynamicResource ThemeTextPrimary}" Click="ResumeLogin_Click" Margin="0,8,0,0"/>
+                                    <CheckBox x:Name="ResumeLogin" Style="{StaticResource MinimalToggleSwitchStyle}" FontSize="12.5" Content="登录 Windows 后自动续播" Foreground="{DynamicResource ThemeTextPrimary}" Click="ResumeLogin_Click" Margin="0,8,0,0"/>
                             <TextBlock x:Name="StartupStatusText" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,9,0,0" FontSize="11"
                                                Foreground="{DynamicResource ThemeAccentBrush}"/>
                                 </StackPanel>
@@ -5063,11 +5204,11 @@
                                                   Style="{StaticResource MinimalToggleSwitchStyle}" Checked="AutoMatchLocalLyrics_Changed" Unchecked="AutoMatchLocalLyrics_Changed"/>
                                     </Grid>
                                     <Grid Margin="0,0,0,10">
-                                        <StackPanel VerticalAlignment="Center">
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,142,0">
                                             <TextBlock Text="歌词显示方式" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="全局默认，单曲可在歌词页单独设置" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
+                                            <TextBlock Text="全局默认，单曲可在歌词页单独设置" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
                                         </StackPanel>
-                                        <ComboBox x:Name="SweepMode" HorizontalAlignment="Right" Width="132" SelectionChanged="EstimateLyricSweep_Changed">
+                                        <ComboBox x:Name="SweepMode" Style="{StaticResource PreferencePicker}" AutomationProperties.Name="歌词显示方式" HorizontalAlignment="Right" Width="132" SelectionChanged="EstimateLyricSweep_Changed">
                                 <ComboBoxItem Content="自动"/><ComboBoxItem Content="仅真实逐字"/><ComboBoxItem Content="纯逐行"/>
                             </ComboBox>
                                     </Grid>
@@ -5384,8 +5525,8 @@
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
-                                    <CheckBox x:Name="AllowDirectBox" Content="代理连接失败时，允许部分只读查询及封面直连一次" Margin="0,0,0,14" Foreground="{DynamicResource ThemeTextPrimary}" Click="AllowDirect_Click" ToolTip="必须使用代理的网络请保持关闭。不会重试登录、歌单修改或播放上报。"/>
-                                    <CheckBox x:Name="DirectOnce" Content="仅本次运行允许上述只读回退" Margin="0,0,0,10" Foreground="{DynamicResource ThemeTextPrimary}" Click="DirectOnce_Click"/>
+                                    <CheckBox x:Name="AllowDirectBox" Style="{StaticResource MinimalToggleSwitchStyle}" FontSize="12.5" Content="代理连接失败时，允许部分只读查询及封面直连一次" Margin="0,0,0,14" Foreground="{DynamicResource ThemeTextPrimary}" Click="AllowDirect_Click" ToolTip="必须使用代理的网络请保持关闭。不会重试登录、歌单修改或播放上报。"/>
+                                    <CheckBox x:Name="DirectOnce" Style="{StaticResource MinimalToggleSwitchStyle}" FontSize="12.5" Content="仅本次运行允许上述只读回退" Margin="0,0,0,10" Foreground="{DynamicResource ThemeTextPrimary}" Click="DirectOnce_Click"/>
                                     <DockPanel Margin="0,0,0,14">
                                         <Button x:Name="NetworkTest" Content="网络诊断" DockPanel.Dock="Right" VerticalAlignment="Top"
                                                 Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
@@ -5398,7 +5539,7 @@
                                 <TextBlock Text="窗口呈现方式" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                 <TextBlock x:Name="PresentationStatus" TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource GlassDetailText}"/>
                             </StackPanel>
-                            <ComboBox x:Name="PresentationMode" SelectionChanged="PresentationMode_Changed" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120">
+                            <ComboBox x:Name="PresentationMode" Style="{StaticResource PreferencePicker}" AutomationProperties.Name="窗口呈现方式" SelectionChanged="PresentationMode_Changed" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120">
                                 <ComboBoxItem Content="自动"/><ComboBoxItem Content="标准窗口"/><ComboBoxItem Content="分层窗口"/>
                             </ComboBox>
                         </Grid>
@@ -5587,12 +5728,14 @@
                                                 Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                 Style="{StaticResource IconButtonStyle}" Click="SettingsQQAuth_Click"/>
                                     </Grid>
-                                    <Expander Header="高级：手动粘贴 QQ 音乐 Cookie" FontSize="11.5" Foreground="{DynamicResource GlassDetailText}">
+                                    <Expander Style="{StaticResource PreferenceDisclosure}" Header="高级 · 手动粘贴 QQ 音乐 Cookie" FontSize="11.5" Foreground="{DynamicResource GlassDetailText}">
                                         <StackPanel Margin="0,8,0,0">
+                                            <Border CornerRadius="11" Background="{DynamicResource ThemeSurfaceBrush}" Padding="2" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
                                             <TextBox x:Name="QQCookieBox" Height="30" FontSize="11.5" Padding="8,0" VerticalContentAlignment="Center"
-                                                     Background="{DynamicResource ThemeSettingsBgBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
-                                                     BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1"
+                                                     Background="Transparent" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                     BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="0"
                                                      CaretBrush="{DynamicResource ThemeAccentBrush}"/>
+                                        </Border>
                                             <Button Content="保存 Cookie" HorizontalAlignment="Right" Margin="0,8,0,0" Padding="12,5" FontSize="11.5"
                                                     Background="{DynamicResource ThemeAccentBrush}" Foreground="{DynamicResource ThemeAccentInk}"
                                                     Style="{StaticResource IconButtonStyle}" Click="QQSaveCookie_Click"/>

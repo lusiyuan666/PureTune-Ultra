@@ -189,6 +189,7 @@ public partial class MainWindow
         _wordClock.Stop();
         _lyrics = [];
         _lyricsBound = false;
+        DropHiddenLyrics();
         MiniTitleText.Text = BigTitleText.Text = "未播放音乐";
         // A restore operation may still have an uncancellable image request in flight.
         ++_artworkGeneration;

@@ -12,6 +12,21 @@ internal sealed class LyricFollowMotion
     private readonly Dictionary<FrameworkElement, TranslateTransform> _moving = [];
     private FrameworkElement? _anchor;
     private int _anchorIndex = -1;
+    private int _corrections;
+
+    // The pixel extent is an estimate until wrapped translations near a seek have been measured.
+    // Correct the layout offset without re-starting the per-line animation or fighting a user scroll.
+    internal void CorrectEstimate(ItemsControl items, ScrollViewer viewer)
+    {
+        if (_corrections <= 0 || _anchor == null || !_anchor.IsVisible ||
+            items.ItemContainerGenerator.ContainerFromIndex(_anchorIndex) != _anchor) return;
+        _corrections--;
+        double y = _anchor.TranslatePoint(new Point(), viewer).Y;
+        if (_moving.TryGetValue(_anchor, out var shift)) y -= shift.Y;
+        double error = y + _anchor.ActualHeight / 2 - viewer.ViewportHeight * FocusHeight;
+        if (Math.Abs(error) > 0.9)
+            viewer.ScrollToVerticalOffset(Math.Clamp(viewer.VerticalOffset + error, 0, viewer.ScrollableHeight));
+    }
 
     private static KeySpline CreateSpline()
     {
@@ -49,6 +64,7 @@ internal sealed class LyricFollowMotion
         Clear();
         _anchor = anchor;
         _anchorIndex = index;
+        _corrections = 6;
 
         // A distant seek still lands near the new cue instead of traversing the song.
         double limit = Math.Min(220, viewer.ViewportHeight * 0.35);

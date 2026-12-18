@@ -142,6 +142,9 @@ internal static class QueueChecks
     {
         CheckAdvance().GetAwaiter().GetResult();
         Require(CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false) &&
+            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false,dpiScale:1.5) &&
+            CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false,dpiScale:1.25) &&
+            CloudLitePlayer.MainWindow.UseLayeredWindow("Layered",160,2,false,false,false,dpiScale:2) &&
             !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",60,2,false,false,false) &&
             !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,true,false,false) &&
             !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,true,false) &&

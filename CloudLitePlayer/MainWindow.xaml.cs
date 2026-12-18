@@ -234,10 +234,22 @@ public partial class MainWindow : Window
         RenderOptions.SetClearTypeHint(this, lowDpi ? ClearTypeHint.Auto : ClearTypeHint.Enabled);
     }
 
+    private readonly ScrollViewer LyricsScrollViewer;
+    private readonly VirtualizingStackPanel _lyricRows;
+
     public MainWindow()
     {
         AsyncImage.CacheService = _imageCache;
         InitializeComponent();
+        LyricsItemsControl.ApplyTemplate();
+        LyricsScrollViewer = (ScrollViewer)LyricsItemsControl.Template.FindName("Viewport", LyricsItemsControl);
+        _lyricRows = (VirtualizingStackPanel)LyricsItemsControl.Template.FindName("Rows", LyricsItemsControl);
+        LyricsScrollViewer.ScrollChanged += (_, e) =>
+        {
+            if (e.OriginalSource == LyricsScrollViewer && _isLyricsViewOpen && !_browsingLyrics &&
+                !_isCoverFocusMode && !PlaybackVisualsSuspended && _lyricsBound)
+                _lyricFollow.CorrectEstimate(LyricsItemsControl, LyricsScrollViewer);
+        };
         ConfigurePresentation();
         ApplyPlayerFonts();
         // The queue samples the viewport in window coordinates. Move only its
@@ -668,6 +680,7 @@ public partial class MainWindow : Window
     private void AfterInitialLayout(object? sender, EventArgs e)
     {
         ContentRendered -= AfterInitialLayout;
+        QueueViewWarmup();
         // Initial WPF template expansion leaves short-lived objects in Gen0.
         // Retire them once at idle, outside playback and interactive animations.
         Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
@@ -5933,6 +5946,7 @@ public partial class MainWindow : Window
         CancelLyricCue();
         _wordClock.Stop();
         _activeLyricIndex = -1;
+        DropHiddenLyrics();
         SetLyricSweep(_rawSweep, _player.CurrentTrack?.DurationMs ?? 0);
         _lyricsBound = false;
         if (_isLyricsViewOpen && !PlaybackVisualsSuspended)
@@ -5964,7 +5978,9 @@ public partial class MainWindow : Window
             line.ShowTranslation = _settings.ShowLyricsTranslation;
             line.ShowRomanization = _settings.ShowLyricsRomanization;
         }
+        DropHiddenLyrics();
         SetLyricSweep(lines, track.DurationMs);
+        QueueViewWarmup();
         _lyricsBound = false;
         _activeLyricIndex = -1;
         UpdateLyricsTranslationVisual();
@@ -6086,6 +6102,7 @@ public partial class MainWindow : Window
         _rawSweep = [];
         _lyricTimingTrackKey = timingKey;
         RefreshSweepChoice();
+        DropHiddenLyrics();
         SetLyricsTarget(track);
         LyricTimingSource.Text = "正在获取歌词…";
         CancelLyricCue();
@@ -6426,6 +6443,25 @@ public partial class MainWindow : Window
             double nextCueMs = (_lyrics[index + 1].Time - _lyrics[index].Time).TotalMilliseconds;
             maxDuration = (int)Math.Clamp(nextCueMs * 0.74, 150, maxDuration);
         }
+        if (!LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
+        if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement { ActualHeight: > 0 })
+        {
+            // A seek may land far outside the realized viewport. Let the panel measure the target before centering.
+            if (!LyricsScrollViewer.IsLoaded) return;
+            InterruptLyricFollow();
+            _lyricRows.BringIndexIntoViewPublic(index);
+            if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement { ActualHeight: > 0 })
+            {
+                // Only retry once after layout. A collapsed view or an empty cue cannot start a dispatcher loop.
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (!_browsingLyrics && _activeLyricIndex == index &&
+                        LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement { ActualHeight: > 0 })
+                        ScrollLyricToCenter(index);
+                }));
+                return;
+            }
+        }
         _lyricFollow.Follow(LyricsItemsControl, LyricsScrollViewer, index, maxDuration, EffectiveAnimationFps);
     }
 
@@ -6437,8 +6473,7 @@ public partial class MainWindow : Window
     private void LyricsViewport_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         AlignLyricFeathers();
-        LyricsTopSpacer.Height = e.NewSize.Height * LyricFollowMotion.FocusHeight;
-        LyricsBottomSpacer.Height = e.NewSize.Height * (1 - LyricFollowMotion.FocusHeight);
+        LyricsItemsControl.SetViewport(e.NewSize.Height);
         QueueLyricAlignment();
     }
 
@@ -6483,7 +6518,7 @@ public partial class MainWindow : Window
         double targetOpacity = opening ? 1 : 0;
         double targetY = opening ? 0 : 48;
 
-        ImmersiveLyricsLayer.CacheMode ??= new BitmapCache { RenderAtScale = _lowDpiText ? 1.0 : 0.75 };
+        // Cache the cover independently. A full-layer cache is rebuilt as the lyric highlight changes.
         ImmersiveLyricsLayer.Opacity = opacity;
         LyricsLayerTranslate.Y = y;
         ImmersiveLyricsLayer.Visibility = Visibility.Visible;
@@ -6510,7 +6545,6 @@ public partial class MainWindow : Window
             if (!opening) ImmersiveLyricsLayer.Visibility = Visibility.Collapsed;
             ImmersiveLyricsLayer.BeginAnimation(OpacityProperty, null);
             LyricsLayerTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-            ImmersiveLyricsLayer.CacheMode = null;
             completed();
         };
         ImmersiveLyricsLayer.BeginAnimation(OpacityProperty, fade);
@@ -6565,6 +6599,7 @@ public partial class MainWindow : Window
             StartCoverRhythm();
         });
 
+        QueueLyricAlignment();
         SetImmersiveIdleState(false);
         SetImmersiveCursorHidden(false);
         _idleHideTimer.Stop();
@@ -6747,11 +6782,7 @@ public partial class MainWindow : Window
             BigCoverContainer.CacheMode = null;
             BigCoverPrevImage.Source = null;
             BigCoverImage.Source = MiniCoverImage.Source;
-            if (_lyricsBound)
-            {
-                LyricsItemsControl.ItemsSource = null;
-                _lyricsBound = false;
-            }
+            DropHiddenLyrics();
         });
     }
 
@@ -8309,6 +8340,8 @@ public partial class MainWindow : Window
         InterruptLyricFollow();
         _rhythmTimer?.Stop();
         _queueWarmup?.Stop();
+        _viewWarmup?.Stop();
+        DropHiddenLyrics();
         EndQueueFill();
         _lastRhythmFrame = null;
         DetachAmbientClock();
@@ -8346,6 +8379,7 @@ public partial class MainWindow : Window
         }
         if (_isLyricsViewOpen) QueueLyricAlignment();
         else if (_queueRowsDirty) ScheduleQueueWarmup();
+        QueueViewWarmup();
         if ((_artworkDeferred || BigCoverImage.Source == null) &&
             (_lyricsTarget ?? _pendingResumeTrack ?? _player.CurrentTrack) is TrackItem track)
             _ = LoadArtworkAndAmbientAsync(track, _playTrackCts?.Token ?? CancellationToken.None);
@@ -9436,6 +9470,7 @@ public partial class MainWindow : Window
                 SettingsContent.CacheMode = null;
                 SettingsOverlay.Visibility = Visibility.Collapsed;
                 SkinIllustration.Source = null;
+                QueueViewWarmup();
             }
         };
         SettingsOverlay.BeginAnimation(OpacityProperty, fadeOut);
@@ -9973,6 +10008,7 @@ public partial class MainWindow : Window
         if (_updateLifetime.IsCancellationRequested) return;
         _folderWatch?.Dispose();
         _watchDelay?.Cancel();
+        _viewWarmup?.Stop();
         _queueWarmup?.Stop();
         EndQueueFill();
         _fullscreenWatchTimer.Stop();

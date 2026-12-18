@@ -12,17 +12,19 @@ public partial class MainWindow
     // extra surface transfers. Keep remote and software-rendered sessions on
     // the normal path in Auto, with a command-line escape hatch before Show().
     internal static bool UseLayeredWindow(string? choice, int hz, int tier, bool remote,
-        bool software, bool standardOverride, bool memorySaver = false) => !standardOverride && choice switch
+        bool software, bool standardOverride, bool memorySaver = false, double dpiScale = 1) => !standardOverride && choice switch
     {
         "Standard" => false,
         "Layered" => true,
-        _ => hz >= 120 && tier >= 2 && !remote && !software && !memorySaver
+        // A 1160 x 740 DIP window at 150% already transfers ~1.9M pixels per layered frame.
+        // Prefer normal GPU presentation here. Explicit Layered remains available.
+        _ => hz >= 120 && tier >= 2 && !remote && !software && !memorySaver && dpiScale < 1.5
     };
 
     private bool WantsLayeredWindow(bool standardOverride) =>
         UseLayeredWindow(_settings.WindowPresentation, _monitorRefreshHz, RenderCapability.Tier >> 16,
             SystemParameters.IsRemoteSession, RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly, standardOverride,
-            _settings.AutoBackgroundSaver && _settings.DeepSaver);
+            _settings.AutoBackgroundSaver && _settings.DeepSaver, VisualTreeHelper.GetDpi(this).DpiScaleX);
 
     private void ConfigurePresentation()
     {
@@ -41,7 +43,7 @@ public partial class MainWindow
         var current = AllowsTransparency ? "分层窗口" : "标准窗口";
         PresentationStatus.Text = WantsLayeredWindow(false) != AllowsTransparency
             ? $"当前为{current}。退出并重新打开播放器后生效。"
-            : $"当前为{current}。分层窗口优先改善高刷流畅度，标准窗口更省内存。";
+            : $"当前为{current}。自动模式会根据缩放比例、刷新率和显卡选择，均保留玻璃特效。";
     }
 
     private void PresentationMode_Changed(object sender, SelectionChangedEventArgs e)
