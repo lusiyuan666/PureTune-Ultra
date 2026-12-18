@@ -102,16 +102,15 @@ public partial class MainWindow
     {
         if (!_coverQueueOpen || CoverComments != null) return;
         var current = _player.CurrentTrack;
-        bool scrollToCurrent = !ReferenceEquals(CoverQueueList.SelectedItem, current)
-            || !ReferenceEquals(CoverQueueList.ItemsSource, _player.Queue);
-        if (!ReferenceEquals(CoverQueueList.ItemsSource, _player.Queue))
-            CoverQueueList.ItemsSource = _player.Queue;
-        else if (queueChanged) CoverQueueList.Items.Refresh();
+        var snapshot = _player.QueueSnapshot;
+        bool changed = !ReferenceEquals(CoverQueueList.ItemsSource, snapshot);
+        bool scrollToCurrent = !ReferenceEquals(CoverQueueList.SelectedItem, current) || changed;
+        if (changed) CoverQueueList.ItemsSource = snapshot;
         CoverClearButton.IsEnabled = _player.Queue.Count > 0;
         CoverQueueCount.Text = $"{_player.Queue.Count} 首";
         CoverQueueEmpty.Visibility = _player.Queue.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         CoverQueueArtist.Text = current?.Artists ?? "";
-        CoverQueueList.SelectedItem = current;
+        CoverQueueList.SelectedIndex = _player.CurrentQueueIndex;
         if (current == null || !scrollToCurrent || _batchHost == CoverQueueList) return;
         if (FindDescendant<ScrollViewer>(CoverQueueList) is { } scroll) CancelWheelScroll(scroll);
         CoverQueueList.ScrollIntoView(current);

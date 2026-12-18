@@ -195,15 +195,15 @@ public partial class MainWindow
         var saved = _settings.LastPositionSeconds;
         const long bigSet = 320L * 1024 * 1024;
         Check(!AllowResidentRelease(false, false, 40000, 200000, bigSet, true, true, false) &&
-            !AllowResidentRelease(true, false, 14999, 200000, bigSet, true, true, false) &&
-            !AllowResidentRelease(true, false, 34000, 200000, bigSet, false, true, false) &&
+            !AllowResidentRelease(true, false, 7999, 200000, bigSet, true, true, false) &&
+            !AllowResidentRelease(true, false, 17999, 200000, bigSet, false, true, false) &&
             !AllowResidentRelease(true, false, 40000, 179999, bigSet, true, true, false) &&
             !AllowResidentRelease(true, false, 40000, 200000, bigSet, true, false, false) &&
             !AllowResidentRelease(true, false, 40000, 200000, bigSet, true, true, true) &&
             !AllowResidentRelease(true, false, 40000, 200000, 92L * 1024 * 1024, true, true, false),
             "Unsafe working-set release");
-        Check(AllowResidentRelease(false, true, 15000, 200000, bigSet, true, true, false) &&
-              AllowResidentRelease(true, false, 35000, 200000, bigSet, false, true, false),
+        Check(AllowResidentRelease(false, true, 8000, 200000, bigSet, true, true, false) &&
+              AllowResidentRelease(true, false, 18000, 200000, bigSet, false, true, false),
             "Sustained quiet background should be eligible");
         Console.WriteLine("PASS sustained idle guards, visible, audio, desktop lyrics and cooldown");
         Check(_settings.Profile == PowerProfile.Adaptive && new AppSettings().Profile == PowerProfile.Adaptive
@@ -346,6 +346,17 @@ public partial class MainWindow
         };
         _desktopLyricsWindow.Show();
         _settings.DesktopLyricsOnMinimize = true;
+        _desktopLyricsWindow.ApplyPin(false);
+        _desktopLyricsWindow.EnsureTopmostNoActivate();
+        Check(!_desktopLyricsWindow.Topmost, "Unpinned lyrics became topmost");
+        _desktopLyricsWindow.ApplyPin(true);
+        Check(_desktopLyricsWindow.Topmost, "Pin did not apply");
+        ApplyDesktopSuppression(true);
+        Check(_settings.DesktopLyricsOnMinimize == true && !_desktopLyricsWindow.IsVisible &&
+              !DesktopLyricsActive, "Temporary hide changed preference");
+        ApplyDesktopSuppression(false);
+        Check(_desktopLyricsWindow.IsVisible && DesktopLyricsActive, "Desktop lyrics not restored");
+        Console.WriteLine("PASS pin, no forced repin, temporary game hide and restore");
         SyncDesktopLyricsContent(reloadList: true);
         _isHiddenToTray = true;
         Hide();

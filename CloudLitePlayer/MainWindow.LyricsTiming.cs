@@ -39,6 +39,7 @@ public partial class MainWindow
     private void TimingMenu_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key != System.Windows.Input.Key.Escape) return;
+        SweepPopup.IsOpen = false;
         LyricTimingPopup.IsOpen = false;
         e.Handled = true;
     }

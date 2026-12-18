@@ -262,9 +262,20 @@ public partial class DesktopLyricsWindow : Window
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(exStyle));
     }
 
+    public event Action? PinRequested;
+    private void PinButton_Click(object sender, RoutedEventArgs e) => PinRequested?.Invoke();
+
+    public void ApplyPin(bool pinned)
+    {
+        Topmost = pinned;
+        PinGlyph.Fill = pinned ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Transparent;
+        PinButton.ToolTip = pinned ? "取消置顶" : "置顶桌面歌词";
+        if (pinned) EnsureTopmostNoActivate();
+    }
+
     public void EnsureTopmostNoActivate()
     {
-        Topmost = true;
+        if (!Topmost) return;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

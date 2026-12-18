@@ -111,7 +111,7 @@ public partial class MainWindow
             return;
         }
         string source = track.Source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐";
-        string actual = _actualQualityTrackId == track.Id && _actualQualitySource == track.Source && _actualTrackQuality is { } quality
+        string actual = _actualQualityTrackId == track.Id && _qualityCloud == (track.CloudSongId, track.CloudOwnerId) && _actualQualitySource == track.Source && _actualTrackQuality is { } quality
             ? (_playingSource == track.Source ? "" : PlatformName(_playingSource) + " · ") + quality.ToDisplayName(_playingSource) : "待音源确认";
         SettingsQualityStatusText.Text = $"{source} · 目标：{GetPreferredQuality(track.Source).ToDisplayName(track.Source)} · 实际：{actual}";
     }
@@ -122,6 +122,7 @@ public partial class MainWindow
             !Enum.TryParse<AudioQuality>(tag, out var quality) || !Enum.IsDefined(quality)) return;
         var source = _qualityPopupSource;
         if (source == MusicSource.QQ && quality == AudioQuality.Higher) quality = AudioQuality.ExHigh;
+        if (source == MusicSource.QQ && quality is AudioQuality.Sky or AudioQuality.Dolby) return;
         bool changed = GetPreferredQuality(source) != quality;
         QualityPopup.IsOpen = false;
         if (source == MusicSource.QQ) _settings.QQQuality = quality;
@@ -219,8 +220,9 @@ public partial class MainWindow
             _actualTrackQuality = actual;
             MarkAudioSource(resolved.Key);
             UpdateQualityBadgeTexts();
-            string result = actual is { } granted ? granted.ToDisplayName(source) : "音源未报告";
-            ShowToast(actual is { } q && q < quality
+            string result = actual is { } granted ? granted.ToDisplayName(_playingSource) : "音源未报告";
+            if (_playingSource != source) result = PlatformName(_playingSource) + " · " + result;
+            ShowToast(_playingSource == source && actual is { } q && q != quality
                 ? $"目标「{target}」已保存，本曲使用「{result}」（账号权益或曲目缺档）"
                 : $"音质已应用 · 目标：{target} · 实际：{result}");
             _ = PrefetchNextTrackUrlAsync();
@@ -232,7 +234,11 @@ public partial class MainWindow
         }
         finally
         {
-            if (ReferenceEquals(_qualityChangeCts, cts)) _qualityChangeCts = null;
+            if (ReferenceEquals(_qualityChangeCts, cts))
+            {
+                _qualityChangeCts = null;
+                if (!_isReallyExiting) UpdateQualityBadgeTexts();
+            }
         }
     }
 }

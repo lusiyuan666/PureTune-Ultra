@@ -24,36 +24,89 @@ public partial class MainWindow
     private bool DetectingGames => _settings.Profile == PowerProfile.Adaptive &&
         (_settings.DetectFullscreenGames || _settings.GamePrograms.Length != 0);
 
-    private IntPtr GameForeground()
+    // Desktop lyrics can be visible even with a manual power profile or a second monitor.
+    // Monitor the foreground only while this feature is enabled, independently of game budgets.
+    private DispatcherTimer? _deskProbe;
+    private bool _deskSuppressed;
+    private bool DesktopLyricsActive => IsDesktopLyricsEnabled && !_isSilentStartup && !_deskSuppressed;
+
+    private void DesktopPreference_Click(object sender, RoutedEventArgs e)
     {
-        if (!DetectingGames || IsActive) return IntPtr.Zero;
+        _settings.PinDesktopLyrics = PinLyricsBox.IsChecked == true;
+        _settings.HideLyricsInGames = HideGameLyricsBox.IsChecked == true;
+        _settings.HideLyricsInFullscreen = HideFullLyricsBox.IsChecked == true;
+        _desktopLyricsWindow?.ApplyPin(_settings.PinDesktopLyrics);
+        RefreshDesktopMonitor();
+        AppSettingsService.SaveAsync(_settings);
+    }
+
+    private void RefreshDesktopMonitor()
+    {
+        bool watch = IsDesktopLyricsEnabled && !_isReallyExiting &&
+            (_settings.HideLyricsInGames || _settings.HideLyricsInFullscreen);
+        if (watch)
+        {
+            if (_deskProbe == null)
+            {
+                _deskProbe = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+                _deskProbe.Tick += (_, _) => CheckDesktopVisibility();
+            }
+            _deskProbe.Start();
+        }
+        else _deskProbe?.Stop();
+        CheckDesktopVisibility();
+    }
+
+    private void CheckDesktopVisibility()
+    {
+        if (_isReallyExiting) return;
+        bool hide = IsDesktopLyricsEnabled && (_settings.HideLyricsInGames || _settings.HideLyricsInFullscreen)
+            && GameForeground(forDesktop: true) != IntPtr.Zero;
+        ApplyDesktopSuppression(hide);
+    }
+
+    private void ApplyDesktopSuppression(bool hide)
+    {
+        if (_deskSuppressed == hide) return;
+        _deskSuppressed = hide;
+        if (DesktopLyricsActive) ShowDesktopLyricsWindow();
+        else HideDesktopLyricsWindow();
+        if (!PlaybackVisualsSuspended) return;
+        _player.SetBackgroundMode(true, keepLyricTicks: DesktopLyricsActive);
+    }
+
+    private IntPtr GameForeground(bool forDesktop = false)
+    {
+        if ((!forDesktop && !DetectingGames) || IsActive) return IntPtr.Zero;
         var hwnd = GetForegroundWindow();
         if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out uint pid) == 0 ||
-            pid == (uint)Environment.ProcessId || (!_isInLowPowerBackground && hwnd != _lastCoveringWindow))
+            pid == (uint)Environment.ProcessId || (!forDesktop && !_isInLowPowerBackground && hwnd != _lastCoveringWindow))
             return IntPtr.Zero;
         var length = GetClassName(hwnd, _fgClassBuf, _fgClassBuf.Length);
         var name = _fgClassBuf.AsSpan(0, length);
         if (name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
             (GetExtendedStyle(hwnd, -20) & (0x20 | 0x80000)) != 0) return IntPtr.Zero;
-        _matchedProgram = false;
-        if (_settings.GamePrograms.Length != 0)
+        if (!forDesktop) _matchedProgram = false;
+        if ((!forDesktop || _settings.HideLyricsInGames) && _settings.GamePrograms.Length != 0)
         {
             try
             {
                 using var process = System.Diagnostics.Process.GetProcessById((int)pid);
                 if (_settings.GamePrograms.Contains(process.ProcessName + ".exe", StringComparer.OrdinalIgnoreCase))
                 {
-                    _matchedProgram = true;
+                    if (!forDesktop) _matchedProgram = true;
                     return hwnd;
                 }
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or
                 System.ComponentModel.Win32Exception or NotSupportedException) { }
         }
-        if (!_settings.DetectFullscreenGames) return IntPtr.Zero;
+        if (!forDesktop && !_settings.DetectFullscreenGames) return IntPtr.Zero;
         // Covers both exclusive D3D and borderless fullscreen. A maximized
         // application with a visible taskbar does not span the monitor.
-        if (SHQueryUserNotificationState(out int state) == 0 && state == 3) return hwnd;
+        if (SHQueryUserNotificationState(out int state) == 0 && state == 3)
+            return !forDesktop || _settings.HideLyricsInGames ? hwnd : IntPtr.Zero;
+        if (forDesktop && !_settings.HideLyricsInFullscreen) return IntPtr.Zero;
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         return GetMonitorInfo(MonitorFromWindow(hwnd, 0), ref info) &&
             TryGetVisibleBounds(hwnd, out var rect) && FullyCovers(info.rcMonitor, rect)
@@ -93,8 +146,8 @@ public partial class MainWindow
     internal static bool AllowResidentRelease(bool hidden, bool coveredByFullscreen,
         long quietMs, long cooldownMs, long workingSet, bool deep, bool audioSafe, bool desktopLyrics) =>
         (hidden || coveredByFullscreen) && !desktopLyrics && audioSafe &&
-        quietMs >= (deep ? 15000 : 35000) && cooldownMs >= 180000 &&
-        workingSet >= (deep ? 128 : 210) * IdleMiB;
+        quietMs >= (deep ? 8000 : 18000) && cooldownMs >= 180000 &&
+        workingSet >= (deep ? 104 : 120) * IdleMiB;
 
     private void ProbeSustainedIdle(object? sender, EventArgs e)
     {
@@ -132,7 +185,7 @@ public partial class MainWindow
             ScheduleBackgroundTrim(200);
             return;
         }
-        if (_residentAttempted || IsDesktopLyricsEnabled || _inSizeMove || _isSilentStartup) return;
+        if (_residentAttempted || DesktopLyricsActive || _inSizeMove || _isSilentStartup) return;
         bool covered = _coverAnimationsSuspended && deep &&
             _lastCoveringWindow != IntPtr.Zero && GetCoveringWindow() == _lastCoveringWindow;
         var elapsed = now - _quietSince;
@@ -144,7 +197,7 @@ public partial class MainWindow
                         (_player.Duration - _player.Position).TotalSeconds >= 8));
         if (!AllowResidentRelease(_isInLowPowerBackground, covered, elapsed,
                 _lastResidentTrim == 0 ? long.MaxValue : now - _lastResidentTrim,
-                Environment.WorkingSet, deep, safe, IsDesktopLyricsEnabled)) return;
+                Environment.WorkingSet, deep, safe, DesktopLyricsActive)) return;
 
         // One advisory trim of this process only. No persistent working-set
         // ceiling, CPU affinity, priority, timer resolution or audio changes.
@@ -154,6 +207,7 @@ public partial class MainWindow
         long before = Environment.WorkingSet;
         bool ok = ReleaseIdlePages(new IntPtr(-1));
         DiagnosticLogger.Info("Idle", $"One-shot resident trim ok={ok} fullscreen={fullscreen} hidden={_isInLowPowerBackground} beforeMiB={before / IdleMiB}");
-        if (!DetectingGames) _idleProbe.Stop();
+        if (!ok) _residentAttempted = false;
+        if (ok && !DetectingGames) _idleProbe.Stop();
     }
 }

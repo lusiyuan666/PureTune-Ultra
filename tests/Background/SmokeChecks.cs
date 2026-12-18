@@ -159,6 +159,33 @@ public partial class MainWindow
         Expect(_lyrics[0].Words.Count == 1, "precise mode");
         SweepMode.SelectedIndex=0;
         Console.WriteLine("PASS real word data restored without a second download");
+        _lyricTimingTrackKey = "QQ:mid:fixture";
+        SongSweep_Click(LineSweep, new RoutedEventArgs());
+        Expect(_lyrics[0].Words.Count == 0 && GlobalSweepMode == 0, "per-song line mode");
+        _lyricTimingTrackKey = "Netease:id:fixture";
+        RebuildSweep();
+        Expect(EffectiveSweepMode == 0 && _lyrics[0].Words.Count != 0, "per-song setting leaked");
+        _lyricTimingTrackKey = "QQ:mid:fixture";
+        RebuildSweep();
+        Expect(EffectiveSweepMode == 2 && _lyrics[0].Words.Count == 0, "per-song setting not restored");
+        SongSweep_Click(UseDefaultSweep, new RoutedEventArgs());
+        Expect(SongSweepMode == -1 && _lyrics[0].Words.Count == 1, "per-song reset");
+        AppSettingsService.Save(_settings);
+        Expect(!AppSettingsService.Load().SongSweepModes.ContainsKey(_lyricTimingTrackKey), "stale saved override");
+        Console.WriteLine("PASS per-song mode, isolation, raw timing and reset");
+        UpdateQualityPopupForSource(MusicSource.Netease);
+        Expect(QualOptSky.Visibility == Visibility.Visible && QualOptDolby.Visibility == Visibility.Visible &&
+            !Equals(OptMarkSky.Content,OptMarkSpatial.Content) && !Equals(OptMarkSky.Content,OptMarkDolby.Content), "missing distinct tiers");
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        Expect(QualOptSky.Visibility == Visibility.Collapsed && QualOptDolby.Visibility == Visibility.Collapsed, "QQ tier leak");
+        for (int k=0; k<80; k++)
+        {
+            var old = BeginTrackWork(row).Token;
+            using var pending = PrefetchDeadline(10);
+            var fresh = BeginTrackWork(other);
+            Expect(!fresh.IsCancellationRequested && old.IsCancellationRequested && pending.IsCancellationRequested, "stale token");
+        }
+        Console.WriteLine("PASS quality menus and 160 request turnovers");
         var proc = Process.GetCurrentProcess();
         int gdi = GetGuiResources(proc.Handle,0);
         foreach (int count in new[]{500,5000})
@@ -192,5 +219,34 @@ public partial class MainWindow
         var growth=GetGuiResources(proc.Handle,0)-gdi;
         Console.WriteLine("GDI handle growth " + growth);
         Expect(growth < 64,"GDI growth");
+
+        // Exercise actual native opens under overlapping switches, all offline.
+        string audio = Path.Combine(AppPaths.DataDirectory,"rapid.wav");
+        using (var file = new BinaryWriter(File.Create(audio)))
+        {
+            int size = 44100 * 4 * 60;
+            file.Write("RIFF"u8); file.Write(36+size); file.Write("WAVEfmt "u8);
+            file.Write(16); file.Write((short)1); file.Write((short)2); file.Write(44100);
+            file.Write(176400); file.Write((short)4); file.Write((short)16);
+            file.Write("data"u8); file.Write(size); file.BaseStream.SetLength(44+size);
+        }
+        var switching = Enumerable.Range(0,24).Select(i => new TrackItem { Source=MusicSource.Local,
+            Id=77000+i, LocalFilePath=audio, DurationMs=60000, Name="Switch "+i }).ToArray();
+        _player.RestoreOutputPreference(false, BassOutput.ListDevices().Last().Id);
+        var starts = new List<Task>();
+        foreach (var item in switching)
+        {
+            _player.SetQueueAndSelect(switching,item);
+            starts.Add(PlayTrackAsync(item));
+            await Task.Delay(40);
+        }
+        await Task.WhenAll(starts).WaitAsync(TimeSpan.FromSeconds(12));
+        await Task.Delay(500);
+        Expect(ReferenceEquals(_player.CurrentTrack,switching[^1]) && _player.IsPlaying &&
+               MiniTitleText.Text == switching[^1].Name && BigTitleText.Text == switching[^1].Name &&
+               _lyricTimingTrackKey == LyricTimingKey(switching[^1]) && TaskbarItemInfo.Description.Contains(switching[^1].Name),
+               "late playback or title after rapid track changes");
+        _player.StopImmediatelyForSwitch();
+        Console.WriteLine("PASS 24 rapid local native switches, final playback, lyrics, title and taskbar");
     }
 }

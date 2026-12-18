@@ -41,6 +41,15 @@ public class AudioPlayerService : IDisposable
 
     public TrackItem? CurrentTrack => (_currentIndex >= 0 && _currentIndex < _queue.Count) ? _queue[_currentIndex] : null;
     public IReadOnlyList<TrackItem> Queue => _queue;
+    internal int CurrentQueueIndex => _currentIndex;
+    // A view must never bind directly to the mutable playback list.
+    private TrackItem[]? _snapshot;
+    internal TrackItem[] QueueSnapshot => _snapshot ??= _queue.ToArray();
+    private void NotifyRowsChanged()
+    {
+        _snapshot = null;
+        QueueChanged?.Invoke();
+    }
     public bool IsPlaying { get; private set; }
     public bool PlayWhenReady => _playWhenReady;
     public bool IsFadingOut { get; private set; }
@@ -353,7 +362,8 @@ public class AudioPlayerService : IDisposable
     {
         ResetOrder();
         var replacement = tracks.ToList();
-        bool changed = !_queue.SequenceEqual(replacement) || !SameSong(CurrentTrack, selected);
+        bool differentRows = !_queue.SequenceEqual(replacement, ReferenceEqualityComparer.Instance);
+        bool changed = differentRows || !SameSong(CurrentTrack, selected);
         foreach (var t in _queue) t.IsPlaying = false;
         _queue = replacement;
         _currentIndex = _queue.FindIndex(t => SameSong(t, selected));
@@ -362,6 +372,7 @@ public class AudioPlayerService : IDisposable
         DiscardResumePositionForOtherTrack(CurrentTrack);
         InvalidatePreload();
         if (changed) PlaybackOrderChanged?.Invoke();
+        if (differentRows) _snapshot = null;
         QueueChanged?.Invoke();
     }
 
@@ -383,7 +394,7 @@ public class AudioPlayerService : IDisposable
             InvalidatePreload();
             PlaybackOrderChanged?.Invoke();
         }
-        QueueChanged?.Invoke();
+        NotifyRowsChanged();
     }
 
     /// <summary>将指定曲目插入到当前播放曲目的紧后一位（下一首播放），并清除旧的无缝预加载流。</summary>
@@ -394,7 +405,7 @@ public class AudioPlayerService : IDisposable
         {
             _queue.Add(track);
             _currentIndex = 0;
-            QueueChanged?.Invoke();
+            NotifyRowsChanged();
             InvalidatePreload();
             PlaybackOrderChanged?.Invoke();
             return false; // 之前队列为空，调用方可直接起播
@@ -417,7 +428,7 @@ public class AudioPlayerService : IDisposable
         _shuffleUpcoming.RemoveAll(t => SameSong(t, track));
         InvalidatePreload();
         PlaybackOrderChanged?.Invoke();
-        QueueChanged?.Invoke();
+        NotifyRowsChanged();
         return true;
     }
 
@@ -520,7 +531,7 @@ public class AudioPlayerService : IDisposable
             _queue.Add(track);
             _currentIndex = _queue.Count - 1;
             track.IsPlaying = true;
-            QueueChanged?.Invoke();
+            NotifyRowsChanged();
         }
 
         var (generation, ct) = BeginPlayRequest(track, true, cancellationToken);
@@ -657,7 +668,7 @@ public class AudioPlayerService : IDisposable
     {
         InvalidatePreload();
         PlaybackOrderChanged?.Invoke();
-        QueueChanged?.Invoke();
+        NotifyRowsChanged();
     }
 
     internal bool MoveQueuedTrack(TrackItem track, int destination)

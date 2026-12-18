@@ -4175,6 +4175,8 @@
                     </Button>
                     <Button x:Name="LyricsMatchBtn" Visibility="Collapsed" Style="{StaticResource LyricsToolbarButton}"
                             Content="匹配歌词" Click="LyricsMatch_Click"/>
+                    <Button x:Name="SweepButton" Style="{StaticResource LyricsToolbarButton}"
+                            Content="自动 ⌄" Click="SweepButton_Click" AutomationProperties.Name="本曲歌词显示方式"/>
                     <Button x:Name="DesktopLyricsToggleBtn" Style="{StaticResource LyricsToolbarButton}"
                             Click="DesktopLyricsToggleBtn_Click" Content="桌面歌词 · 关"/>
                     <Button x:Name="DesktopLyricsLockBtn" Style="{StaticResource LyricsToolbarButton}" Visibility="Collapsed"
@@ -4361,14 +4363,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="游戏与后台" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="智能自适应在前台优先高刷，最小化或被完全遮挡后可识别全屏和指定游戏。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="桌面歌词与游戏" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="桌面歌词可以取消置顶。进入游戏或其他全屏应用时可自动隐藏，返回后恢复。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="封面与列表" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="后台减少封面缓存占用，恢复时按需加载。快速切换窗口时保留画面。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="音质与歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="网易云新增环绕声和臻音全景，可查看实际音质。按 F11 进入全屏歌词，逐字或逐行可按歌曲记忆。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="窗口拖动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="减少播放逐字歌词时的重复重绘，保留玻璃与动态背景。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="性能与网络" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="优化大队列、窗口拖动和后台回收。在设置中可诊断网络，临时启用只读请求回退。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -5063,7 +5065,7 @@
                                     <Grid Margin="0,0,0,10">
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="歌词显示方式" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="自动模式会为逐行歌词估算高亮时间" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
+                                            <TextBlock Text="全局默认，单曲可在歌词页单独设置" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
                                         </StackPanel>
                                         <ComboBox x:Name="SweepMode" HorizontalAlignment="Right" Width="132" SelectionChanged="EstimateLyricSweep_Changed">
                                 <ComboBoxItem Content="自动"/><ComboBoxItem Content="仅真实逐字"/><ComboBoxItem Content="纯逐行"/>
@@ -5383,6 +5385,14 @@
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
                                     <CheckBox x:Name="AllowDirectBox" Content="代理连接失败时，允许部分只读查询及封面直连一次" Margin="0,0,0,14" Foreground="{DynamicResource ThemeTextPrimary}" Click="AllowDirect_Click" ToolTip="必须使用代理的网络请保持关闭。不会重试登录、歌单修改或播放上报。"/>
+                                    <CheckBox x:Name="DirectOnce" Content="仅本次运行允许上述只读回退" Margin="0,0,0,10" Foreground="{DynamicResource ThemeTextPrimary}" Click="DirectOnce_Click"/>
+                                    <DockPanel Margin="0,0,0,14">
+                                        <Button x:Name="NetworkTest" Content="网络诊断" DockPanel.Dock="Right" VerticalAlignment="Top"
+                                                Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                Padding="12,6" Style="{StaticResource IconButtonStyle}" Click="NetworkTest_Click"/>
+                                        <TextBlock x:Name="NetworkResult" Margin="0,0,10,0" TextWrapping="Wrap" Foreground="{DynamicResource GlassDetailText}" FontSize="11"
+                                                   Text="通过系统网络检查两个平台的连接和本机登录状态。不会发送账号信息或修改歌单。"/>
+                                    </DockPanel>
                         <Grid Margin="0,0,0,12">
                             <StackPanel Margin="0,0,145,0">
                                 <TextBlock Text="窗口呈现方式" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
@@ -5508,6 +5518,18 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </StackPanel>
+                            <DockPanel Margin="0,0,0,9">
+                                <CheckBox x:Name="PinLyricsBox" DockPanel.Dock="Right" AutomationProperties.Name="桌面歌词置顶" Style="{StaticResource MinimalToggleSwitchStyle}" Click="DesktopPreference_Click"/>
+                                <TextBlock Text="桌面歌词置顶" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,9">
+                                <CheckBox x:Name="HideGameLyricsBox" DockPanel.Dock="Right" AutomationProperties.Name="指定游戏或独占全屏时隐藏桌面歌词" Style="{StaticResource MinimalToggleSwitchStyle}" Click="DesktopPreference_Click"/>
+                                <TextBlock Text="指定游戏或独占全屏时隐藏桌面歌词" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,9">
+                                <CheckBox x:Name="HideFullLyricsBox" DockPanel.Dock="Right" AutomationProperties.Name="其他全屏时也隐藏桌面歌词（含视频、无边框游戏）" Style="{StaticResource MinimalToggleSwitchStyle}" Click="DesktopPreference_Click"/>
+                                <TextBlock Text="其他全屏时也隐藏桌面歌词（含视频、无边框游戏）" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </DockPanel>
                             <DockPanel Margin="0,0,0,9" ToolTip="只在设置页可见时采样。">
                                 <CheckBox x:Name="ShowUsage" DockPanel.Dock="Right" AutomationProperties.Name="显示实时资源占用" Style="{StaticResource MinimalToggleSwitchStyle}" Click="PerformanceOption_Click"/>
                                 <TextBlock Text="显示实时资源占用" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
@@ -5964,6 +5986,29 @@
                 </StackPanel>
             </Border>
         </Popup>
+        <Popup x:Name="SweepPopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
+               PlacementTarget="{Binding ElementName=SweepButton}" Placement="Bottom" VerticalOffset="5"
+               Closed="LyricTimingPopup_Closed">
+            <Border CornerRadius="16" Background="#ED222228" Padding="9" BorderThickness="1" BorderBrush="{StaticResource GlassRim}"
+                    KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="TimingMenu_PreviewKeyDown">
+                <StackPanel Width="170">
+                    <StackPanel.Resources>
+                        <Style TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
+                            <Setter Property="Foreground" Value="White"/>
+                            <Setter Property="Padding" Value="10,7"/>
+                            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                            <Setter Property="FontSize" Value="12"/>
+                        </Style>
+                    </StackPanel.Resources>
+                    <TextBlock Foreground="#C8FFFFFF" FontSize="11" Margin="10,4,0,6" Text="仅应用于这首歌"/>
+                    <Button x:Name="UseDefaultSweep" Tag="-1" Click="SongSweep_Click"/>
+                    <Border Background="#28FFFFFF" Height="1" Margin="8,4"/>
+                    <Button x:Name="AutoSweep" Tag="0" Click="SongSweep_Click" ToolTip="没有逐字时间时按行估算"/>
+                    <Button x:Name="RealSweep" Tag="1" Click="SongSweep_Click" ToolTip="没有逐字时间时显示逐行歌词"/>
+                    <Button x:Name="LineSweep" Tag="2" Click="SongSweep_Click"/>
+                </StackPanel>
+            </Border>
+        </Popup>
         <Popup x:Name="LyricTimingPopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
                PlacementTarget="{Binding ElementName=LyricTimingButton}" Placement="Bottom"
                VerticalOffset="5" HorizontalOffset="-4" Closed="LyricTimingPopup_Closed">
@@ -6043,6 +6088,7 @@
                     </Border.Background>
                 </Border>
                 <Border Background="{DynamicResource GlassQualityTint}" BorderBrush="{DynamicResource GlassLensEdge}" BorderThickness="1" CornerRadius="14" Padding="6">
+                <ScrollViewer MaxHeight="500" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <TextBlock x:Name="QualityPopupHeaderText" Text="网易云音乐 · 选择音质" FontSize="11" Foreground="#D8FFFFFF" Margin="10,6,10,4"/>
                         <TextBlock x:Name="QualityPlaybackStatus" TextWrapping="Wrap" Visibility="Collapsed"
@@ -6068,6 +6114,40 @@
                     </Button>
 
                     <!-- Tier 2: Spatial (网易云: 高清臻音 / QQ: 臻品全景声) -->
+                    <Button x:Name="QualOptSky" Tag="Sky" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
+                        <Grid Width="242">
+                            <ContentControl x:Name="OptMarkSky" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
+                            <StackPanel Margin="42,0,16,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="QualTitleSky" Text="沉浸环绕声" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
+                                    <Border x:Name="QualBadgeSky" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="QualBadgeTextSky" Text="会员" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock x:Name="QualSubSky" Text="环绕声版本 · 以实际下发为准" FontSize="10.5" Foreground="#80FFFFFF"/>
+                            </StackPanel>
+                            <TextBlock x:Name="CheckSky" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        </Grid>
+                    </Button>
+
+                    <Button x:Name="QualOptDolby" Tag="Dolby" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
+                        <Grid Width="242">
+                            <ContentControl x:Name="OptMarkDolby" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
+                            <StackPanel Margin="42,0,16,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="QualTitleDolby" Text="臻音全景" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
+                                    <Border x:Name="QualBadgeDolby" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="QualBadgeTextDolby" Text="会员" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock x:Name="QualSubDolby" Text="全景声版本 · 以实际下发为准" FontSize="10.5" Foreground="#80FFFFFF"/>
+                            </StackPanel>
+                            <TextBlock x:Name="CheckDolby" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        </Grid>
+                    </Button>
+
                     <Button x:Name="QualOptSpatial" Tag="Spatial" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
                         <Grid Width="242">
                             <ContentControl x:Name="OptMarkSpatial" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
@@ -6164,7 +6244,7 @@
                                        HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
                         </Grid>
                     </Button>
-                </StackPanel>
+                </StackPanel></ScrollViewer>
                 </Border>
             </Grid>
         </Popup>

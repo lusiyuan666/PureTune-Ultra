@@ -124,9 +124,7 @@ public partial class MainWindow
         bool current = _player.CurrentTrack is { } active && tracks.Contains(active);
         if (current)
         {
-            _playTrackCts?.Cancel();
-            _reconnectCts?.Cancel();
-            _qualityChangeCts?.Cancel();
+            CancelTrackWork(null);
             _pendingResumeTrack = null;
             _pendingResumeSeconds = 0;
         }
@@ -157,9 +155,7 @@ public partial class MainWindow
     {
         ClearQueuePrompt.IsOpen = false;
         if (_player.Queue.Count == 0) return;
-        _playTrackCts?.Cancel();
-        _reconnectCts?.Cancel();
-        _qualityChangeCts?.Cancel();
+        CancelTrackWork(null);
         _pendingResumeTrack = null;
         _pendingResumeSeconds = 0;
         _player.ClearQueue();
@@ -182,6 +178,10 @@ public partial class MainWindow
         ClearChorusMarker();
         MiniImported.DataContext = null;
         _lyricTimingTrackKey = null;
+        _rawSweep = [];
+        _actualTrackQuality = null;
+        SweepPopup.IsOpen = false;
+        RefreshSweepChoice();
         SetLyricsTarget(null);
         _usingEstimatedSweep = false;
         LyricTimingSource.Text = "暂无歌词";

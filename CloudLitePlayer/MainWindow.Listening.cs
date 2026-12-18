@@ -65,7 +65,7 @@ public partial class MainWindow
     {
         _listening.Observe(track.Source, track.Id, position, Stopwatch.GetElapsedTime(0).Ticks);
         // 关闭界面节拍后仍由真实播放时钟保存断点，暂停、缓冲期间不写入。
-        if (PlaybackVisualsSuspended && (!IsDesktopLyricsEnabled || _isSilentStartup))
+        if (PlaybackVisualsSuspended && !DesktopLyricsActive)
             UpdatePlaybackCheckpoint(position);
         if (_listening.TakeStart() is { } start) SubmitListening(start);
     }

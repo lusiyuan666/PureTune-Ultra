@@ -25,6 +25,23 @@ internal static class UltraChecks
     }
     internal static async Task Run()
     {
+        var levels = Enum.GetValues<AudioQuality>();
+        Check((int)AudioQuality.Spatial == 5 && (int)AudioQuality.Master == 6 && levels.Length == 9, "legacy IDs");
+        Check(levels.All(q => AudioQualityExtensions.FromApiLevel(q.ToApiLevel()) == q) &&
+            AudioQuality.Sky.ToApiLevel()=="sky" && AudioQuality.Dolby.ToApiLevel()=="dolby" &&
+            AudioQualityExtensions.FromApiLevel("unsupported") == null, "tier roundtrip");
+        using (var meta = JsonDocument.Parse("""{"sq":{"size":493821},"hr":{"size":0},"h":{"size":"bad"}}"""))
+            Check(NeteaseApiClient.ReadTiers(meta.RootElement) == (1 << (int)AudioQuality.Lossless), "partial file metadata");
+        Check(ReadFallback.Explain(new HttpRequestException(HttpRequestError.ProxyTunnelError)).Contains("代理") &&
+            ReadFallback.Explain(new HttpRequestException(HttpRequestError.NameResolutionError)).Contains("DNS") &&
+            ReadFallback.Explain(new TaskCanceledException()).Contains("超时"), "connection causes");
+        foreach (string invalid in new[] { "http://music.163.com/weapi/user/playlist", "https://music.163.com:555/weapi/user/playlist",
+                 "https://user@music.163.com/weapi/user/playlist", "https://music.163.com.fake/weapi/user/playlist" })
+        {
+            using var read = new HttpRequestMessage(HttpMethod.Post, invalid);
+            Check(!ReadFallback.Query(read, false), "unsafe fallback");
+        }
+        Console.WriteLine("PASS nine quality IDs, legacy compatibility, file metadata and network errors");
         var sample = new NeteaseApiClient(new Wire(_ => new {code=200,hasMore=false,data = new object[] {
             new {songId=11,songName="basic"},new {songId="22",songName="string"},
             new {privateCloud=new {songId="33",song="nested",artist="guest"}},

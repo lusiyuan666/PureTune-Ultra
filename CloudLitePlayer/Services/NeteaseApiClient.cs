@@ -1856,7 +1856,7 @@ public class NeteaseApiClient : IDisposable
         };
         var encodeType = requestedBitrate >= 999000 ? "flac" : "mp3";
 
-        // Keep all seven v1 levels intact; only the classic endpoint uses bitrate classes.
+        // Keep all nine v1 levels intact; only the classic endpoint uses bitrate classes.
         foreach (var useEapi in new[] { true, false })
         {
             ct.ThrowIfCancellationRequested();
@@ -1970,8 +1970,7 @@ public class NeteaseApiClient : IDisposable
                 var url = item.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
                 var level = item.TryGetProperty("level", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() : null;
                 var size = item.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetInt64() : 0;
-                if (string.IsNullOrWhiteSpace(level) && bitrate > 0)
-                    level = bitrate >= 900000 ? "lossless" : bitrate >= 256000 ? "exhigh" : bitrate >= 160000 ? "higher" : "standard";
+                // Bitrate alone is not a reliable quality label (e.g. variable-rate FLAC).
                 if (NeteaseAudioUrlPolicy.TryGetTrustedUri(url, out var uri))
                     return (uri.AbsoluteUri, level, size);
             }
@@ -2078,6 +2077,20 @@ public class NeteaseApiClient : IDisposable
 
     #endregion
 
+    internal static int ReadTiers(JsonElement song)
+    {
+        // List responses can be partial. Absence of a tier is not a denial.
+        bool Has(string name) => song.TryGetProperty(name, out var file) &&
+            file.ValueKind == JsonValueKind.Object && file.TryGetProperty("size", out var size) &&
+            size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var bytes) && bytes > 0;
+        int mask = 0;
+        if (Has("sq")) mask |= 1 << (int)AudioQuality.Lossless;
+        if (Has("hr")) mask |= 1 << (int)AudioQuality.HiRes;
+        if (Has("h")) mask |= 1 << (int)AudioQuality.ExHigh;
+        if (Has("m")) mask |= 1 << (int)AudioQuality.Higher;
+        return mask;
+    }
+
     private static TrackItem ParseTrack(JsonElement el, int index)
     {
         var artists = new List<string>();
@@ -2133,6 +2146,7 @@ public class NeteaseApiClient : IDisposable
 
         return new TrackItem
         {
+            ReportedTiers = ReadTiers(el),
             Id = el.TryGetProperty("id", out var idEl) ? idEl.GetInt64() : 0,
             Name = el.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "",
             Artists = string.Join(" / ", artists),

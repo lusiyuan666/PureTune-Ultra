@@ -1105,8 +1105,9 @@ public sealed class QQMusicApiClient : IDisposable
         if (string.IsNullOrWhiteSpace(songMid))
             return [];
 
-        if (_lyricCache.TryGetValue(songMid, out var cached))
-            return cached;
+        lock (_lyricCache)
+            if (_lyricCache.TryGetValue(songMid, out var cached))
+                return cached;
 
         try
         {
@@ -1162,8 +1163,12 @@ public sealed class QQMusicApiClient : IDisposable
             if (parsed.Any(line => line.Words.Count > 0))
             {
                 // Do not pin a transient fallback to line-only lyrics for the entire session.
-                if (_lyricCache.Count > 40) _lyricCache.Clear();
-                _lyricCache[songMid] = parsed;
+                ct.ThrowIfCancellationRequested();
+                lock (_lyricCache)
+                {
+                    TrimLyrics(11);
+                    _lyricCache[songMid] = parsed;
+                }
             }
             return parsed;
         }
@@ -1356,6 +1361,32 @@ public sealed class QQMusicApiClient : IDisposable
         if (url.StartsWith("F000", StringComparison.OrdinalIgnoreCase) || url.Contains(".flac", StringComparison.OrdinalIgnoreCase)) return AudioQuality.Lossless;
         if (url.StartsWith("M800", StringComparison.OrdinalIgnoreCase) || url.StartsWith("O600", StringComparison.OrdinalIgnoreCase)) return AudioQuality.ExHigh;
         return AudioQuality.Standard;
+    }
+
+    internal void TrimLyrics(int keep)
+    {
+        lock (_lyricCache)
+        {
+            if (keep <= 0) _lyricCache.Clear();
+            else while (_lyricCache.Count > keep) _lyricCache.Remove(_lyricCache.Keys.First());
+        }
+    }
+
+    internal bool? HasFileTier(string mid, AudioQuality quality)
+    {
+        lock (_fileMetaLock)
+        {
+            if (string.IsNullOrEmpty(mid) || !_songFileMetaCache.TryGetValue(mid, out var meta)) return null;
+            return quality switch
+            {
+                AudioQuality.Master => meta.SizeMaster > 0,
+                AudioQuality.Spatial => meta.SizeAtmos > 0,
+                AudioQuality.HiRes when meta.SizeHires >= 0 => meta.SizeHires > 0,
+                AudioQuality.Lossless => meta.SizeFlac > 0,
+                AudioQuality.ExHigh => meta.Size320 > 0 || meta.Size192Ogg > 0,
+                _ => null
+            };
+        }
     }
 
     private void CacheSongFileMeta(string songMid, SongFileMeta meta)

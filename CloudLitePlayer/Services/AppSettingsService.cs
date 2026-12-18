@@ -58,6 +58,10 @@ public class AppSettings
     public bool AutoMatchLocalLyrics { get; set; } = true;
     public bool AllowDirectReads { get; set; }
     public bool LineLyrics { get; set; }
+    public Dictionary<string, int> SongSweepModes { get; set; } = [];
+    public bool PinDesktopLyrics { get; set; } = true;
+    public bool HideLyricsInGames { get; set; } = true;
+    public bool HideLyricsInFullscreen { get; set; } = true;
     public bool EstimateLyricSweep { get; set; } = true;
     public bool EnableLyricBlur { get; set; } = true;
     public int LyricBlurStrengthPercent { get; set; } = 100;
@@ -219,6 +223,8 @@ public static class AppSettingsService
                 PerformancePolicy.Select(settings, settings.Profile);
                 settings.GamePrograms = PerformancePolicy.CleanNames(settings.GamePrograms);
                 settings.SongLyricOffsetSteps ??= [];
+                settings.SongSweepModes ??= [];
+                if (settings.QQQuality is AudioQuality.Sky or AudioQuality.Dolby) settings.QQQuality = AudioQuality.ExHigh;
             settings.SourceLocks ??= [];
             settings.RecentSync ??= [];
                 // Versions without a unit stored half-seconds. Preserve the

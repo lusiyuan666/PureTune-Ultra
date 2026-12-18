@@ -120,6 +120,7 @@ public static class AsyncImage
     internal static long SuspendArtwork(bool deep)
     {
         _suspended = true;
+        ++_resumeGeneration;
         if (_drainScheduled)
         {
             CompositionTarget.Rendering -= DrainPendingCommits;
@@ -139,11 +140,26 @@ public static class AsyncImage
         return released;
     }
 
+    private static int _resumeGeneration;
     internal static void ResumeArtwork()
     {
         if (!_suspended) return;
         _suspended = false;
-        foreach (var view in Mounted.ToArray()) TryResume(view);
+        int epoch = ++_resumeGeneration;
+        var pending = Mounted.Where(view => view.IsVisible && (bool)view.GetValue(Deferred))
+            .OrderByDescending(InViewport).ToArray();
+        int cursor = 0;
+        // Re-check visibility and URL at dispatch time: rows may be recycled
+        // or the player may be minimized again before the next batch.
+        void RestoreBatch()
+        {
+            if (epoch != _resumeGeneration || _suspended) return;
+            int end = Math.Min(cursor + 8, pending.Length);
+            while (cursor < end) TryResume(pending[cursor++]);
+            if (cursor < pending.Length)
+                pending[cursor].Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, RestoreBatch);
+        }
+        RestoreBatch();
     }
 
     private static void Defer(FrameworkElement view)

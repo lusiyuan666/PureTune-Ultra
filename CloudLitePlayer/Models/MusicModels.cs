@@ -12,7 +12,10 @@ public enum AudioQuality
     Lossless,
     HiRes,
     Spatial,
-    Master
+    Master,
+    // Append only. Old settings persist numeric quality IDs.
+    Sky,
+    Dolby
 }
 
 public static class AudioQualityExtensions
@@ -25,6 +28,8 @@ public static class AudioQualityExtensions
         AudioQuality.Lossless => "lossless",
         AudioQuality.HiRes => "hires",
         AudioQuality.Spatial => "jyeffect",
+        AudioQuality.Sky => "sky",
+        AudioQuality.Dolby => "dolby",
         AudioQuality.Master => "jymaster",
         _ => "exhigh"
     };
@@ -32,7 +37,9 @@ public static class AudioQualityExtensions
     public static AudioQuality? FromApiLevel(string? level) => (level ?? string.Empty).ToLowerInvariant() switch
     {
         "jymaster" => AudioQuality.Master,
-        "jyeffect" or "sky" or "dolby" => AudioQuality.Spatial,
+        "jyeffect" => AudioQuality.Spatial,
+        "sky" => AudioQuality.Sky,
+        "dolby" => AudioQuality.Dolby,
         "hires" => AudioQuality.HiRes,
         "lossless" => AudioQuality.Lossless,
         "exhigh" => AudioQuality.ExHigh,
@@ -61,6 +68,8 @@ public static class AudioQualityExtensions
         {
             AudioQuality.Master => "超清母带",
             AudioQuality.Spatial => "高清臻音",
+            AudioQuality.Sky => "沉浸环绕声",
+            AudioQuality.Dolby => "臻音全景",
             AudioQuality.HiRes => "Hi-Res",
             AudioQuality.Lossless => "无损",
             AudioQuality.ExHigh => "极高",
@@ -79,6 +88,8 @@ public static class AudioQualityExtensions
         {
             AudioQuality.Master => "超清母带",
             AudioQuality.Spatial => "高清臻音",
+            AudioQuality.Sky => "沉浸环绕声",
+            AudioQuality.Dolby => "臻音全景",
             AudioQuality.HiRes => "Hi-Res",
             AudioQuality.Lossless => "无损音质",
             AudioQuality.ExHigh => "极高音质",
@@ -222,6 +233,8 @@ public class TrackItem : INotifyPropertyChanged
                 ? CoverUrl
                 : $"{CoverUrl}{(CoverUrl.Contains('?') ? "&" : "?")}param=80y80");
     public long DurationMs { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int ReportedTiers { get; set; }
     public int Fee { get; set; }
     public int Index { get; set; }
     public string IndexText => Index > 0 ? Index.ToString("D2") : string.Empty;

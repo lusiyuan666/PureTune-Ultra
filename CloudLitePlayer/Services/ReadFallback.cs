@@ -6,6 +6,29 @@ namespace CloudLitePlayer.Services;
 internal sealed class ReadFallback : DelegatingHandler
 {
     internal static volatile bool Enabled;
+    internal static event Action? ProxyFailure;
+    private static long _lastAlert = -60000;
+    private static void NotifyIfBlocked()
+    {
+        var now = Environment.TickCount64;
+        var previous = Interlocked.Read(ref _lastAlert);
+        if (!Enabled && now - previous >= 60000 &&
+            Interlocked.CompareExchange(ref _lastAlert, now, previous) == previous)
+            ProxyFailure?.Invoke();
+    }
+
+    internal static string Explain(Exception error) => error switch
+    {
+        OperationCanceledException => "连接超时，请稍后重试",
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "DNS 无法解析，请检查网络和 DNS",
+        HttpRequestException { HttpRequestError: HttpRequestError.ProxyTunnelError } or
+            HttpRequestException { StatusCode: HttpStatusCode.ProxyAuthenticationRequired } => "代理连接失败，请检查代理或打开网络诊断",
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => "安全连接失败，请检查系统时间和网络证书",
+        HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests } => "请求过于频繁，请稍后重试",
+        HttpRequestException { StatusCode: { } status } => $"服务器返回 HTTP {(int)status}",
+        System.Text.Json.JsonException => "服务器返回的内容无法解析，请稍后重试",
+        _ => "连接失败，请检查网络或系统代理"
+    };
     private readonly HttpMessageInvoker _direct;
     private readonly bool _art;
     internal ReadFallback(HttpMessageHandler primary, HttpMessageHandler? direct = null, bool art = false) : base(primary)
@@ -31,7 +54,23 @@ internal sealed class ReadFallback : DelegatingHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        if (!Enabled || !Query(request, _art)) return await base.SendAsync(request, ct).ConfigureAwait(false);
+        if (!Query(request, _art)) return await base.SendAsync(request, ct).ConfigureAwait(false);
+        if (!Enabled)
+        {
+            // No body copy and no implicit direct connection while proxy-only is selected.
+            try
+            {
+                var result = await base.SendAsync(request, ct).ConfigureAwait(false);
+                if (result.StatusCode == HttpStatusCode.ProxyAuthenticationRequired) NotifyIfBlocked();
+                return result;
+            }
+            catch (HttpRequestException ex) when (!ct.IsCancellationRequested &&
+                (ex.HttpRequestError == HttpRequestError.ProxyTunnelError || ex.StatusCode == HttpStatusCode.ProxyAuthenticationRequired))
+            {
+                NotifyIfBlocked();
+                throw;
+            }
+        }
         using var retry = new HttpRequestMessage(request.Method, request.RequestUri);
         foreach (var h in request.Headers)
             if (!h.Key.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase) && h.Key != "Authorization")
@@ -47,8 +86,8 @@ internal sealed class ReadFallback : DelegatingHandler
             if (response.StatusCode != HttpStatusCode.ProxyAuthenticationRequired || !Enabled) return response;
             response.Dispose();
         }
-        catch (HttpRequestException ex) when (Enabled && ex.HttpRequestError is
-            HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ProxyTunnelError) { }
+        catch (HttpRequestException ex) when (Enabled && (ex.StatusCode == HttpStatusCode.ProxyAuthenticationRequired || ex.HttpRequestError is
+            HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ProxyTunnelError)) { }
         ct.ThrowIfCancellationRequested();
         if (!Enabled) throw new HttpRequestException("已关闭直连回退");
         return await _direct.SendAsync(retry, ct).ConfigureAwait(false);

@@ -13,7 +13,7 @@ public partial class MainWindow
     {
         if (source == MusicSource.Local) return AudioQuality.Standard;
         var q = source == MusicSource.QQ ? _settings.QQQuality : _settings.Quality;
-        if (source == MusicSource.QQ && q == AudioQuality.Higher)
+        if (source == MusicSource.QQ && q is AudioQuality.Higher or AudioQuality.Sky or AudioQuality.Dolby)
             return AudioQuality.ExHigh;
         return Enum.IsDefined(q) ? q : AudioQuality.ExHigh;
     }
@@ -26,6 +26,8 @@ public partial class MainWindow
         AudioQuality.Lossless => "SQ",
         AudioQuality.HiRes => "Hi-Res",
         AudioQuality.Spatial => source == MusicSource.QQ ? "全景" : "臻音",
+        AudioQuality.Sky => "环绕",
+        AudioQuality.Dolby => "全景",
         AudioQuality.Master => "母带",
         _ => "音质"
     };
@@ -37,7 +39,11 @@ public partial class MainWindow
         if (song.IsLocal) return "本地音乐 · 原文件音质";
         if (_actualQualityTrackId != song.Id || _qualityCloud != (song.CloudSongId, song.CloudOwnerId) || _actualQualitySource != source || _actualTrackQuality is not { } quality)
             return "实际音质待音源确认";
-        return $"实际播放 · {PlatformName(_playingSource)} · {quality.ToDisplayName(_playingSource)}";
+        var status = $"实际播放 · {PlatformName(_playingSource)} · {quality.ToDisplayName(_playingSource)}";
+        if (_playingSource != source) return status + "\n原音源不可用，已切换平台";
+        if (quality == GetPreferredQuality(source)) return status;
+        return status + (_qualityChangeCts != null ? "\n正在切换音质" :
+            "\n实际与首选不同，可能受曲目、账号权限或解码支持限制");
     }
 
     private void UpdateQualityBadgeTexts()
