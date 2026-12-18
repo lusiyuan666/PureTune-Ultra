@@ -206,6 +206,43 @@ public partial class MainWindow
               AllowResidentRelease(true, false, 35000, 200000, bigSet, false, true, false),
             "Sustained quiet background should be eligible");
         Console.WriteLine("PASS sustained idle guards, visible, audio, desktop lyrics and cooldown");
+        Check(_settings.Profile == PowerProfile.Adaptive && new AppSettings().Profile == PowerProfile.Adaptive
+            && PerformancePolicy.Parse(null, true, true) == PowerProfile.Game
+            && PerformancePolicy.Parse("", false, false) == PowerProfile.Extreme
+            && PerformancePolicy.Parse("unknown", true, true) == PowerProfile.Adaptive, "migration");
+        var sample = new AppSettings();
+        Check(PerformancePolicy.GameBudget(sample, true, false) && !PerformancePolicy.GameBudget(sample, false, true)
+            && PerformancePolicy.FastForeground(sample, false), "adaptive");
+        sample.RestoreAfterGame = false;
+        Check(PerformancePolicy.GameBudget(sample, false, true) && !PerformancePolicy.FastForeground(sample, true), "hold game mode");
+        sample.SwitchForGames = false;
+        Check(!PerformancePolicy.GameBudget(sample, true, true), "auto-switch disabled");
+        foreach (var profile in new[] { PowerProfile.Extreme, PowerProfile.Balanced, PowerProfile.Game })
+        {
+            PerformancePolicy.Select(sample, profile);
+            Check(PerformancePolicy.GameBudget(sample, true, true) == (profile == PowerProfile.Game) &&
+                PerformancePolicy.FastForeground(sample, false) == (profile == PowerProfile.Extreme), "manual mode priority");
+        }
+        Check(PerformancePolicy.CleanNames(["game.exe", "GAME.exe", "x.bat", @"d:\x.exe", "", "a/b.exe"]).SequenceEqual(["game.exe"]),
+            "only unique executable names");
+        Check(PerformancePolicy.CleanNames(Enumerable.Range(0, 90).Select(n => n + ".exe")).Length == 64, "game list bound");
+        Console.WriteLine("PASS performance settings migration, override priorities, game exit, list safeguards");
+        PerformancePolicy.Select(_settings, PowerProfile.Extreme);
+        Cover(22);
+        Check(_idleProbe?.IsEnabled != true && !_deepIdle && FastForeground, "extreme must not start game detection");
+        Cover(0);
+        PerformancePolicy.Select(_settings, PowerProfile.Game);
+        Cover(22);
+        Check(_idleProbe?.IsEnabled == true && _deepIdle && !DetectingGames, "manual deep mode");
+        Cover(0);
+        PerformancePolicy.Select(_settings, PowerProfile.Adaptive);
+        _settings.DetectFullscreenGames = false;
+        Check(!DetectingGames, "detection disabled");
+        _settings.GamePrograms = ["test.exe"];
+        Check(DetectingGames, "manual list disabled by fullscreen setting");
+        _settings.GamePrograms = [];
+        _settings.DetectFullscreenGames = true;
+        Console.WriteLine("PASS extreme suspension, direct game budget, independent named-game detection");
         Cover(22);
         Check(_idleProbe?.IsEnabled == true, "Missing late fullscreen check");
         Check(_backgroundTrim?.IsEnabled == true, "Missing delayed trim");

@@ -4362,7 +4362,7 @@
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
                                     <TextBlock Text="游戏与后台" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="均衡模式可在播放器最小化或被完全遮挡后识别全屏场景。游戏极省会更早清理闲置内存。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="智能自适应在前台优先高刷，最小化或被完全遮挡后可识别全屏和指定游戏。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="封面与列表" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="后台减少封面缓存占用，恢复时按需加载。快速切换窗口时保留画面。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
@@ -5392,18 +5392,129 @@
                                 <ComboBoxItem Content="自动"/><ComboBoxItem Content="标准窗口"/><ComboBoxItem Content="分层窗口"/>
                             </ComboBox>
                         </Grid>
-                        <Grid Margin="0,0,0,12">
-                                        <StackPanel Margin="0,0,150,0">
-                                <TextBlock Text="游戏与后台省内存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="均衡模式会识别全屏场景。长时间最小化后释放闲置内存，游戏极省会更早清理。"
-                                                       TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource GlassDetailText}"/>
+                        <StackPanel Margin="0,0,0,6">
+                            <StackPanel.Resources>
+                                <Style x:Key="ProfileCard" TargetType="RadioButton">
+                                    <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+                                    <Setter Property="Cursor" Value="Hand"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="RadioButton">
+                                                <Border x:Name="Card" Padding="12,10" Margin="4" CornerRadius="14" Background="{DynamicResource ThemeSurfaceBrush}"
+                                                        BorderThickness="1.5" BorderBrush="Transparent">
+                                                    <ContentPresenter VerticalAlignment="Center"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource GlassDetailText}"/></Trigger>
+                                                    <Trigger Property="IsChecked" Value="True">
+                                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource ThemeAccentBrush}"/>
+                                                        <Setter TargetName="Card" Property="Background" Value="{DynamicResource ThemeAccentSoftBrush}"/>
+                                                        <Setter Property="Foreground" Value="{DynamicResource ThemeAccentBrush}"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </StackPanel.Resources>
+                            <TextBlock Text="性能模式" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                            <UniformGrid Rows="2" Columns="2" Margin="-4,5,-4,4">
+                                <RadioButton x:Name="ExtremeCard" Tag="Extreme" GroupName="Performance" Style="{StaticResource ProfileCard}" AutomationProperties.Name="极致性能" Click="ChooseProfile">
+                                    <DockPanel>
+                                        <Viewbox Width="20" Height="20" Margin="0,0,10,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="M13,2 L4,14 H11 L10,22 L20,9 H13 Z" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <StackPanel>
+                                            <TextBlock Text="极致性能" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="优先高刷，切回更快" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource GlassDetailText}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <ComboBox x:Name="PowerMode" SelectionChanged="BackgroundSaver_Click" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120">
-                                <ComboBoxItem Content="流畅优先"/><ComboBoxItem Content="均衡"/><ComboBoxItem Content="游戏极省"/>
-                            </ComboBox>
-                                    </Grid>
+                                    </DockPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="AdaptiveCard" Tag="Adaptive" GroupName="Performance" Style="{StaticResource ProfileCard}" AutomationProperties.Name="智能自适应" Click="ChooseProfile">
+                                    <DockPanel>
+                                        <Viewbox Width="20" Height="20" Margin="0,0,10,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="M10,2 Q10,11 2,12 Q10,13 10,22 Q11,13 19,12 Q11,11 10,2 Z M19,2 V8 M16,5 H22" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <StackPanel>
+                                            <TextBlock Text="智能自适应" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="前台高刷，游戏时省内存" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource GlassDetailText}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="BalancedCard" Tag="Balanced" GroupName="Performance" Style="{StaticResource ProfileCard}" AutomationProperties.Name="均衡" Click="ChooseProfile">
+                                    <DockPanel>
+                                        <Viewbox Width="20" Height="20" Margin="0,0,10,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="M3,8 H7 M13,8 H21 M10,5 A3,3 0 1 1 10,11 A3,3 0 1 1 10,5 M3,16 H12 M18,16 H21 M15,13 A3,3 0 1 1 15,19 A3,3 0 1 1 15,13" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <StackPanel>
+                                            <TextBlock Text="均衡" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="兼顾日常流畅度与内存" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource GlassDetailText}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="GameCard" Tag="Game" GroupName="Performance" Style="{StaticResource ProfileCard}" AutomationProperties.Name="游戏极省" Click="ChooseProfile">
+                                    <DockPanel>
+                                        <Viewbox Width="20" Height="20" Margin="0,0,10,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="M7,6 H17 Q20,6 21,12 L22,17 Q22,21 18,19 L15,16 H9 L6,19 Q2,21 2,17 L3,12 Q4,6 7,6 Z M6,11 H10 M8,9 V13 M15,12 H15.3 M18,10 H18.3" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <StackPanel>
+                                            <TextBlock Text="游戏极省" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="后台尽早释放闲置资源" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource GlassDetailText}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </RadioButton>
+                            </UniformGrid>
+                            <TextBlock x:Name="ProfileState" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="ProfileDetail" FontSize="11" Foreground="{DynamicResource GlassDetailText}" TextWrapping="Wrap" Margin="0,3,0,12"/>
+                            <StackPanel x:Name="AdaptiveOptions">
+                            <DockPanel Margin="0,0,0,9" ToolTip="全屏视频也可能触发。关闭后仍可识别下方指定的游戏。">
+                                <CheckBox x:Name="DetectGames" DockPanel.Dock="Right" AutomationProperties.Name="自动识别全屏场景" Style="{StaticResource MinimalToggleSwitchStyle}" Click="PerformanceOption_Click"/>
+                                <TextBlock Text="自动识别全屏场景" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,9" ToolTip="仅在最小化或完全遮挡时切换。">
+                                <CheckBox x:Name="AutoGame" DockPanel.Dock="Right" AutomationProperties.Name="游戏时切换到游戏极省" Style="{StaticResource MinimalToggleSwitchStyle}" Click="PerformanceOption_Click"/>
+                                <TextBlock Text="游戏时切换到游戏极省" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,9" ToolTip="关闭后保留极省策略，直到重新选择模式或重启。">
+                                <CheckBox x:Name="RestoreGame" DockPanel.Dock="Right" AutomationProperties.Name="退出游戏后恢复原模式" Style="{StaticResource MinimalToggleSwitchStyle}" Click="PerformanceOption_Click"/>
+                                <TextBlock Text="退出游戏后恢复原模式" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                                <DockPanel Margin="0,1,0,6">
+                                    <Button DockPanel.Dock="Right" Content="添加游戏…" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                            Background="{DynamicResource ThemeSurfaceBrush}" Padding="10,5" Click="AddGame_Click"/>
+                                    <TextBlock Text="指定游戏程序" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock Text="仅按前台程序的文件名识别，不会运行所选文件。关闭全屏识别后仍可识别指定游戏。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource GlassDetailText}"/>
+                                <ItemsControl x:Name="GameList" Margin="0,2,0,10">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="0,2">
+                                                <Button Content="移除" Tag="{Binding}" DockPanel.Dock="Right" Style="{StaticResource IconButtonStyle}" Padding="9,3" Foreground="{DynamicResource ThemeTextPrimary}" Click="RemoveGame_Click"/>
+                                                <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                            <DockPanel Margin="0,0,0,9" ToolTip="只在设置页可见时采样。">
+                                <CheckBox x:Name="ShowUsage" DockPanel.Dock="Right" AutomationProperties.Name="显示实时资源占用" Style="{StaticResource MinimalToggleSwitchStyle}" Click="PerformanceOption_Click"/>
+                                <TextBlock Text="显示实时资源占用" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </StackPanel>
                                     <Grid Margin="0,0,0,10">
-                                        <TextBlock x:Name="LiveMemoryText" Text="总工作集（含共享）：-- MiB" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="LiveMemoryText" TextWrapping="Wrap" Margin="0,0,118,0" Text="总工作集（含共享）：-- MiB" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                                         <Button Content="清理内存缓存" ToolTip="清理歌单和封面缓存，内存由系统按需回收" HorizontalAlignment="Right" Padding="12,5" FontSize="11.5"
                                                 Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                 Style="{StaticResource IconButtonStyle}" Click="FreeMemoryNow_Click"/>

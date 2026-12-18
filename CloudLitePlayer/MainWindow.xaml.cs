@@ -505,7 +505,7 @@ public partial class MainWindow : Window
 
         _settings.UltraLowMemoryMode = false;
         _settings.EnableAmbientMotion = true;
-        PowerMode.SelectedIndex = !_settings.AutoBackgroundSaver ? 0 : _settings.DeepSaver ? 2 : 1;
+        LoadPerformanceOptions();
         PresentationMode.SelectedIndex = _settings.WindowPresentation switch { "Standard" => 1, "Layered" => 2, _ => 0 };
         ShowPresentationStatus();
         BackgroundAudioBuffer.DirectoryOverride = _settings.BufferDirectory ?? "";
@@ -601,6 +601,7 @@ public partial class MainWindow : Window
                     CurrentFpsText.Text = FormatFpsStatusText(_settings.TargetFps);
                 if (_settings.TargetFps <= 0)
                     ApplyAmbientFrameRate(_settings.TargetFps);
+                if (_isSettingsOpen) RefreshProfile();
             }
         }
         catch { }
@@ -630,7 +631,10 @@ public partial class MainWindow : Window
             // Animate transforms on the composition clock, independently of FFT sampling.
             int displayHz = fps > 0 ? fps : _monitorRefreshHz;
             int eff = Math.Max(1, displayHz / Math.Max(1, (int)Math.Ceiling(displayHz / 60d)));
-            Timeline.SetDesiredFrameRate(sb, eff);
+            // Ambient transforms run on the composition clock, not the FFT timer.
+            int target = FastForeground ? displayHz : eff;
+            if (Timeline.GetDesiredFrameRate(sb) != target)
+                Timeline.SetDesiredFrameRate(sb, target);
         }
     }
 
@@ -5934,7 +5938,7 @@ public partial class MainWindow : Window
             _publishedTrack = null;
             _taskbarPreview.SetTrack(null);
             Title = BuildInfo.Product;
-            _trayIcon?.UpdateTooltip(Title);
+            RefreshTrayState();
             _smtc?.ClearTrack();
             return;
         }
@@ -5946,7 +5950,7 @@ public partial class MainWindow : Window
         ++_artworkGeneration;
         Title = $"{track.Name} - {track.Artists} | {BuildInfo.Product}";
         _taskbarPreview.SetTrack(track);
-        _trayIcon?.UpdateTooltip(Title);
+        RefreshTrayState();
         _smtc?.UpdateMetadata(track.Name, track.Artists, track.Album);
         if (track.DurationMs > 0)
             _smtc?.UpdateTimeline(TimeSpan.Zero, TimeSpan.FromMilliseconds(track.DurationMs));
@@ -7619,7 +7623,11 @@ public partial class MainWindow : Window
             CompositionTarget.Rendering += OnShellMoveFrame;
         }
         // First event, slow mouse or stalled compositor: let Windows move immediately.
-        if (_lastNativeMove == 0 || elapsed >= (_pendingMove ? 1500d : 850d) / _monitorRefreshHz)
+        // At high refresh, input bursts are still coalesced. Let a fresh
+        // position through sooner when the composition clock is already live.
+        double spacing = FastForeground && AllowsTransparency && _isLyricsViewOpen && _wordClock.IsRendering
+            ? (_pendingMove ? 1000d : 500d) : (_pendingMove ? 1500d : 850d);
+        if (_lastNativeMove == 0 || elapsed >= spacing / _monitorRefreshHz)
         {
             _pendingMove = false;
             _lastNativeMove = now;
@@ -7986,15 +7994,6 @@ public partial class MainWindow : Window
         _backgroundTrim.Start();
     }
 
-    private void BackgroundSaver_Click(object sender, RoutedEventArgs e)
-    {
-        if (_initializingSettings) return;
-        _settings.AutoBackgroundSaver = PowerMode.SelectedIndex > 0;
-        _settings.DeepSaver = PowerMode.SelectedIndex == 2;
-        ShowPresentationStatus();
-        AppSettingsService.SaveAsync(_settings);
-    }
-
     // After sustained occlusion/minimize, avoid collecting on each Alt+Tab,
     // while the decoder changes tracks, or during low-latency exclusive playback.
     private bool CanCompactBackground()
@@ -8105,8 +8104,11 @@ public partial class MainWindow : Window
 
     private void SuspendPlaybackVisuals()
     {
+        _usageTimer?.Stop();
         StartIdleProbe();
-        ScheduleBackgroundTrim(_deepIdle ? 2500 : 5000);
+        RefreshTrayState();
+        // Keep warm caches during short Alt+Tab switches in Extreme.
+        ScheduleBackgroundTrim(!_settings.AutoBackgroundSaver ? 25000 : _deepIdle ? 2500 : 5000);
         VisibleComments?.Suspend();
         AnimatePlaybackBars = false;
         _player.SetBackgroundMode(true, keepLyricTicks: IsDesktopLyricsEnabled && !_isSilentStartup);
@@ -8126,6 +8128,9 @@ public partial class MainWindow : Window
     {
         _backgroundTrim?.Stop();
         StopIdleProbe();
+        RefreshTrayState();
+        ApplyAmbientFrameRate(_settings.TargetFps);
+        if (_isSettingsOpen) { RefreshProfile(); SyncUsageMeter(); }
         _pendingImageRelease = 0;
         _imageCache.SetBackgroundBudget(false);
         AsyncImage.ResumeArtwork();
@@ -8218,8 +8223,8 @@ public partial class MainWindow : Window
             // 最小化或隐藏时停用实时玻璃采样，遮挡状态不走这条路径。
             MainShellGrid.Visibility = Visibility.Hidden;
 
-            // Release only owned caches. A forced compacting GC also suspends the UI from a worker thread.
-            _playlistMemoryCache.Clear();
+            // Preserve the hot playlist when quick switching in Extreme.
+            if (_settings.AutoBackgroundSaver) _playlistMemoryCache.Clear();
             ReleaseHiddenArtistVisuals();
             _albumBackdrops = null;
             StopFlowMotion();
@@ -9145,7 +9150,8 @@ public partial class MainWindow : Window
         // 延迟到首帧动画启动后再读进程内存与磁盘缓存快照，避免阻塞首帧掉帧
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
-            RefreshLiveMemoryLabel();
+            RefreshProfile();
+            SyncUsageMeter();
             RefreshLiveDiskCacheLabel();
         });
     }
@@ -9216,6 +9222,7 @@ public partial class MainWindow : Window
         if (_skinDraft != null) FinishSkinEdit(false);
         else FlushAppearance();
         _isSettingsOpen = false;
+        _usageTimer?.Stop();
         SetPanelCache(false);
         CancelWheelScroll(SettingsScroll);
         CancelWheelScroll(SkinScroll);
@@ -9614,6 +9621,7 @@ public partial class MainWindow : Window
             CurrentFpsText.Text = FormatFpsStatusText(fps);
             UpdateFpsPresetVisuals();
             ApplyAmbientFrameRate(fps);
+            RefreshProfile();
             AppSettingsService.SaveAsync(_settings);
             ShowToast(fps <= 0
                 ? $"已切换为垂直同步（自动匹配显示器 {_monitorRefreshHz} Hz，重启生效）"
@@ -9640,17 +9648,6 @@ public partial class MainWindow : Window
         _imageCache.ClearLargePool();
         RefreshLiveMemoryLabel();
         ShowToast("已清理歌单和封面内存缓存");
-    }
-
-    private void RefreshLiveMemoryLabel()
-    {
-        try
-        {
-            using var proc = Process.GetCurrentProcess();
-            double mb = Math.Round(proc.WorkingSet64 / 1048576.0, 1);
-            LiveMemoryText.Text = $"总工作集（含共享）：{mb} MiB";
-        }
-        catch { }
     }
 
     #endregion
@@ -9779,6 +9776,7 @@ public partial class MainWindow : Window
         _queueWarmup?.Stop();
         EndQueueFill();
         _fullscreenWatchTimer.Stop();
+        _usageTimer?.Stop();
         StopIdleProbe();
         _backgroundTrim?.Stop();
         VisibleComments?.Cancel();

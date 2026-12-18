@@ -7,7 +7,7 @@ namespace CloudLitePlayer;
 
 public partial class MainWindow
 {
-    // A balanced session can enter fullscreen *after* the player minimized.
+    // An adaptive session can enter fullscreen *after* the player minimized.
     // Probe only while playback visuals are stopped. No process enumeration.
     private DispatcherTimer? _idleProbe;
     private long _quietSince, _fullscreenSince, _lastResidentTrim;
@@ -19,9 +19,14 @@ public partial class MainWindow
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ReleaseIdlePages(IntPtr process);
 
-    private IntPtr FullscreenForeground()
+    private bool _gameDetected;
+    private bool _matchedProgram;
+    private bool DetectingGames => _settings.Profile == PowerProfile.Adaptive &&
+        (_settings.DetectFullscreenGames || _settings.GamePrograms.Length != 0);
+
+    private IntPtr GameForeground()
     {
-        if (IsActive) return IntPtr.Zero;
+        if (!DetectingGames || IsActive) return IntPtr.Zero;
         var hwnd = GetForegroundWindow();
         if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out uint pid) == 0 ||
             pid == (uint)Environment.ProcessId || (!_isInLowPowerBackground && hwnd != _lastCoveringWindow))
@@ -30,6 +35,22 @@ public partial class MainWindow
         var name = _fgClassBuf.AsSpan(0, length);
         if (name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
             (GetExtendedStyle(hwnd, -20) & (0x20 | 0x80000)) != 0) return IntPtr.Zero;
+        _matchedProgram = false;
+        if (_settings.GamePrograms.Length != 0)
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+                if (_settings.GamePrograms.Contains(process.ProcessName + ".exe", StringComparer.OrdinalIgnoreCase))
+                {
+                    _matchedProgram = true;
+                    return hwnd;
+                }
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or
+                System.ComponentModel.Win32Exception or NotSupportedException) { }
+        }
+        if (!_settings.DetectFullscreenGames) return IntPtr.Zero;
         // Covers both exclusive D3D and borderless fullscreen. A maximized
         // application with a visible taskbar does not span the monitor.
         if (SHQueryUserNotificationState(out int state) == 0 && state == 3) return hwnd;
@@ -44,8 +65,8 @@ public partial class MainWindow
         StopIdleProbe();
         if (!_settings.AutoBackgroundSaver || _isReallyExiting) return;
         _quietSince = Environment.TickCount64;
-        _deepIdle = _settings.DeepSaver;
-        _fullscreenCandidate = FullscreenForeground();
+        _deepIdle = PerformancePolicy.GameBudget(_settings, false, _gameHeld);
+        _fullscreenCandidate = GameForeground();
         if (_fullscreenCandidate != IntPtr.Zero) _fullscreenSince = _quietSince;
         if (_idleProbe == null)
         {
@@ -61,7 +82,12 @@ public partial class MainWindow
         _idleProbe?.Stop();
         _fullscreenCandidate = IntPtr.Zero;
         _quietSince = _fullscreenSince = 0;
-        _deepIdle = _residentAttempted = false;
+        if (_gameDetected && !_gameHeld)
+        {
+            _lastGameSummary = "已退出游戏场景";
+            DiagnosticLogger.Info("Idle", "Game monitoring ended on foreground restore");
+        }
+        _gameDetected = _deepIdle = _residentAttempted = false;
     }
 
     internal static bool AllowResidentRelease(bool hidden, bool coveredByFullscreen,
@@ -79,29 +105,38 @@ public partial class MainWindow
         }
 
         var now = Environment.TickCount64;
-        var window = FullscreenForeground();
+        var window = GameForeground();
         if (window != _fullscreenCandidate)
         {
             _fullscreenCandidate = window;
             _fullscreenSince = window == IntPtr.Zero ? 0 : now;
         }
         bool fullscreen = window != IntPtr.Zero && now - _fullscreenSince >= 2500;
-        bool deep = _settings.DeepSaver || fullscreen;
-        _idleProbe!.Interval = TimeSpan.FromSeconds(window != IntPtr.Zero && !fullscreen ? 3 : _residentAttempted ? 12 : 6);
-        if (deep && !_deepIdle)
+        // Detection must survive a successful trim, so ending a game can
+        // restore the original budget even if the player is still hidden.
+        _idleProbe!.Interval = TimeSpan.FromSeconds(window != IntPtr.Zero && !fullscreen ? 3 : 5);
+        if (fullscreen != _gameDetected)
         {
-            _deepIdle = true;
-            DiagnosticLogger.Info("Idle", "Sustained foreground fullscreen, deeper cache budget");
+            _gameDetected = fullscreen;
+            _lastGameSummary = fullscreen ? (_matchedProgram ? "已识别指定游戏" : "已识别全屏") : "已退出游戏场景";
+            DiagnosticLogger.Info("Idle", $"Game detected={fullscreen} named={fullscreen && _matchedProgram}");
+        }
+        bool deep = PerformancePolicy.GameBudget(_settings, fullscreen, _gameHeld);
+        if (deep != _deepIdle)
+        {
+            _deepIdle = deep;
+            _gameHeld = deep && !_settings.RestoreAfterGame;
+            _residentAttempted = false;
+            RefreshTrayState();
+            DiagnosticLogger.Info("Idle", $"Adaptive game budget={deep}");
             ScheduleBackgroundTrim(200);
-            if (_residentAttempted) _idleProbe.Stop();
             return;
         }
-        // Stay at the smaller budget until the next actual foreground frame.
-        // Don't reload album art when a game yields focus to another window.
         if (_residentAttempted || IsDesktopLyricsEnabled || _inSizeMove || _isSilentStartup) return;
-        bool covered = fullscreen && _coverAnimationsSuspended && GetCoveringWindow() == window;
+        bool covered = _coverAnimationsSuspended && deep &&
+            _lastCoveringWindow != IntPtr.Zero && GetCoveringWindow() == _lastCoveringWindow;
         var elapsed = now - _quietSince;
-        if (fullscreen && !_settings.DeepSaver)
+        if (fullscreen && deep && !_settings.DeepSaver)
             elapsed = Math.Min(elapsed, now - _fullscreenSince);
         if (!_isInLowPowerBackground && !covered) return;
         bool safe = CanCompactBackground() && !_player.ExclusiveActive &&
@@ -119,6 +154,6 @@ public partial class MainWindow
         long before = Environment.WorkingSet;
         bool ok = ReleaseIdlePages(new IntPtr(-1));
         DiagnosticLogger.Info("Idle", $"One-shot resident trim ok={ok} fullscreen={fullscreen} hidden={_isInLowPowerBackground} beforeMiB={before / IdleMiB}");
-        if (_deepIdle) _idleProbe.Stop();
+        if (!DetectingGames) _idleProbe.Stop();
     }
 }

@@ -68,6 +68,35 @@ public sealed class LyricWordClock
         else CompositionTarget.Rendering -= Render;
     }
 
+    // Opt-in local diagnostics. Piggyback on real QRC ticks rather than
+    // forcing a permanent Rendering subscriber (which would bias idle tests).
+    private readonly bool _measure = Environment.GetEnvironmentVariable("PURETUNE_MEASURE_LYRICS") == "1";
+    private long _firstStamp, _previousStamp, _maxGap;
+    private int _frames, _over12;
+    private void MeasureTick()
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (_previousStamp == 0 || Stopwatch.GetElapsedTime(_previousStamp, now).TotalMilliseconds > 350)
+        {
+            _firstStamp = _previousStamp = now;
+            _frames = _over12 = 0;
+            _maxGap = 0;
+            return;
+        }
+        long gap = now - _previousStamp;
+        _maxGap = Math.Max(_maxGap, gap);
+        if (gap > Stopwatch.Frequency / 80) ++_over12;
+        ++_frames;
+        _previousStamp = now;
+        var seconds = Stopwatch.GetElapsedTime(_firstStamp, now).TotalSeconds;
+        if (seconds < 3) return;
+        string sample = FormattableString.Invariant($"ticks={_frames} elapsed={seconds:F3} hz={_frames / seconds:F1} over12.5ms={_over12} maxMs={_maxGap * 1000d / Stopwatch.Frequency:F2}");
+        _ = System.Threading.Tasks.Task.Run(() => Services.DiagnosticLogger.Info("LyricClock", sample));
+        _firstStamp = now;
+        _frames = _over12 = 0;
+        _maxGap = 0;
+    }
+
     private TimeSpan? _rendered;
     private void Render(object? sender, EventArgs e)
     {
@@ -75,6 +104,7 @@ public sealed class LyricWordClock
         var stamp = ((RenderingEventArgs)e).RenderingTime;
         if (_rendered == stamp) return;
         _rendered = stamp;
+        if (_measure) MeasureTick();
         _target?.ShowPosition(Position);
     }
 }

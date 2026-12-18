@@ -263,12 +263,36 @@ public partial class MainWindow
         click(SettingsBtn);
         pump(330);
         CheckPanelScroll(SettingsScroll,pump);
-        AssertLook(PowerMode.SelectedIndex==1 && _settings.AutoBackgroundSaver,"background saver default");
-        foreach(int mode in new[]{0,2,1})
-            {
-                PowerMode.SelectedIndex = mode;
-                AssertLook(_settings.AutoBackgroundSaver == (mode != 0) && _settings.DeepSaver == (mode == 2), "background saver toggle");
+        AssertLook(AdaptiveCard.IsChecked == true && _settings.Profile == PowerProfile.Adaptive, "adaptive default");
+        var glass = _settings.GlassIntensity;
+        var visualMotion = _settings.EnableAmbientMotion;
+        foreach (var card in new[] {ExtremeCard, BalancedCard, GameCard, AdaptiveCard})
+        {
+            card.IsChecked = true;
+            card.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            var mode = _settings.Profile;
+            AssertLook(mode.ToString() == (string)card.Tag && _settings.AutoBackgroundSaver == (mode != PowerProfile.Extreme)
+                && _settings.DeepSaver == (mode == PowerProfile.Game), "performance selection");
+            AssertLook(_settings.GlassIntensity == glass && _settings.EnableAmbientMotion == visualMotion,
+                "performance changed appearance");
+            AssertLook(AdaptiveOptions.IsEnabled == (mode == PowerProfile.Adaptive), "automatic controls");
         }
+        foreach (var toggle in new[]{ DetectGames, AutoGame, RestoreGame, ShowUsage })
+        {
+            toggle.IsChecked = false;
+            toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            AssertLook(toggle == DetectGames ? !_settings.DetectFullscreenGames :
+                toggle == AutoGame ? !_settings.SwitchForGames && !RestoreGame.IsEnabled :
+                toggle == RestoreGame ? !_settings.RestoreAfterGame :
+                    !_settings.ShowResourceUsage && _usageTimer?.IsEnabled != true, "game options");
+            toggle.IsChecked = true;
+            toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        }
+        AssertLook(_usageTimer?.IsEnabled == true, "no live usage");
+        _gameHeld = true;
+        AdaptiveCard.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        AssertLook(!_gameHeld && FastForeground, "manual reset");
+        Console.WriteLine("PASS four performance cards, appearance retained, toggles, usage timer and manual reset");
         var oldFade=_settings.PauseFadeMs;
         foreach (var opt in new[]{FadeOpt400,FadeOpt0,FadeOpt650,FadeOpt1000})
         {
@@ -278,7 +302,17 @@ public partial class MainWindow
         }
         _settings.PauseFadeMs=_player.PauseFadeMs=oldFade;
         shot("preferences");
+        var yCard=ExtremeCard.TranslatePoint(new Point(), SettingsScroll).Y;
+        SettingsScroll.ScrollToVerticalOffset(SettingsScroll.VerticalOffset + yCard - 37);
+        pump(300);
+        AssertLook(ExtremeCard.ActualWidth>155 && GameCard.ActualWidth==ExtremeCard.ActualWidth, "profile card widths");
+        shot("performance");
+        SaveGameList(["demo.exe"]);
+        AssertLook(GameList.Items.Count==1 && _settings.GamePrograms.Single()=="demo.exe", "game added");
+        RemoveGame_Click(new Button{Tag="demo.exe"}, new RoutedEventArgs());
+        AssertLook(GameList.Items.Count==0 && _settings.GamePrograms.Length==0,"game removed");
         CloseSettingsPanel();
+        AssertLook(_usageTimer?.IsEnabled == false, "usage timer left running");
         pump(300);
     }
 

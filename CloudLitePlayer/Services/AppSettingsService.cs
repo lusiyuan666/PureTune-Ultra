@@ -25,6 +25,13 @@ public class AppSettings
     public bool ShowAtLogin { get; set; }
     public bool ResumeAtLogin { get; set; } = true;
     public bool DeepSaver { get; set; }
+    public string PerformanceMode { get; set; } = "";
+    public bool DetectFullscreenGames { get; set; } = true;
+    public bool SwitchForGames { get; set; } = true;
+    public bool RestoreAfterGame { get; set; } = true;
+    public bool ShowResourceUsage { get; set; } = true;
+    public string[] GamePrograms { get; set; } = [];
+    internal PowerProfile Profile => PerformancePolicy.Parse(PerformanceMode, AutoBackgroundSaver, DeepSaver);
     public string WatchedMusicFolder { get; set; } = "";
     public string BufferDirectory { get; set; } = "";
     public bool StartInBackground { get; set; }
@@ -209,6 +216,8 @@ public static class AppSettingsService
                 var json = File.ReadAllText(SettingsPath);
                 using var doc = JsonDocument.Parse(json);
                 var settings = doc.RootElement.Deserialize<AppSettings>() ?? new AppSettings();
+                PerformancePolicy.Select(settings, settings.Profile);
+                settings.GamePrograms = PerformancePolicy.CleanNames(settings.GamePrograms);
                 settings.SongLyricOffsetSteps ??= [];
             settings.SourceLocks ??= [];
             settings.RecentSync ??= [];
