@@ -1191,6 +1191,63 @@ public partial class MainWindow
         AssertLook(following?.RenderTransform is TranslateTransform { HasAnimatedProperties: true },
             "preserve normal cue-to-cue motion after opening");
         Pump(650);
+        void CheckSeek(int expected, int direction, bool fromBrowse = false)
+        {
+            if (fromBrowse)
+            {
+                BeginLyricBrowse();
+                LyricsScrollViewer.ScrollToVerticalOffset(LyricsScrollViewer.VerticalOffset + 300);
+                Pump(60);
+            }
+            int original = _activeLyricIndex;
+            ApplyProgressRatio(0.25, seekNow: false);
+            ApplyProgressRatio(0.85, seekNow: false);
+            AssertLook(_activeLyricIndex == original, "drag preview must not jump to intermediate cues");
+
+            int samples = 0;
+            double peak = 0, last = double.PositiveInfinity, worst = 0, bounce = 0;
+            void OnFrame(object? sender, EventArgs args)
+            {
+                AssertLook(_activeLyricIndex == expected && !_browsingLyrics, "seek follows the selected cue only");
+                var target = LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(expected) as FrameworkElement;
+                AssertLook(target is { ActualHeight: > 0 }, "target cue present from first frame");
+                double distance = target!.TranslatePoint(new Point(), LyricsItemsControl).Y + target.ActualHeight / 2 -
+                    LyricsScrollViewer.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight;
+                double shift = (LyricsScrollViewer.RenderTransform as TranslateTransform)?.Y ?? 0;
+                worst = Math.Max(worst, Math.Abs(distance - shift));
+                peak = Math.Max(peak, direction * distance);
+                bounce = Math.Max(bounce, Math.Max(direction * distance - last, -direction * distance));
+                last = direction * distance;
+                samples++;
+            }
+            CompositionTarget.Rendering += OnFrame;
+            try
+            {
+                LyricLine_Click(new Border { Tag = _lyrics[expected] },
+                    new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left));
+                OnPositionUpdated(TimeSpan.Zero, TimeSpan.Zero); // decoder detach during resume
+                Pump(450);
+            }
+            finally { CompositionTarget.Rendering -= OnFrame; }
+            AssertLook(samples > 1 && peak > 15 && worst < 2 && bounce < 2 && Math.Abs(last) < 2,
+                $"seek {expected}: frames={samples}, peak={peak:F1}, layout={worst:F2}, bounce={bounce:F2}, last={last:F2}");
+            AssertLook(_seekTrail.Children.Count == 0 && !LyricsScrollViewer.RenderTransform.HasAnimatedProperties,
+                "release seek visuals after arrival");
+        }
+        CheckSeek(65, 1);
+        CheckSeek(292, 1, fromBrowse: true);
+        CheckSeek(0, -1);
+        CheckSeek(349, 1);
+        CheckSeek(45, -1);
+        foreach (int index in new[] { 303, 14, 180 })
+        {
+            _pendingResumeSeconds = index * 2 + 0.1;
+            UpdateActiveLyric(LyricPlaybackPosition, seeking: true);
+            Pump(50);
+        }
+        Pump(400);
+        AssertLook(_activeLyricIndex == 180 && _seekTrail.Children.Count == 0, "last rapid seek wins");
+        Console.WriteLine("PASS nonlinear lyric seek, both directions, first/last, browse, resume and rapid retarget");
         _pendingResumeTrack = null;
         _pendingResumeSeconds = 0;
         Console.WriteLine("PASS initial placement on resume, reversed close, late lyrics and subsequent motion");

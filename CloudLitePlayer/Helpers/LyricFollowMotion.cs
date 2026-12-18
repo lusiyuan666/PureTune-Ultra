@@ -166,7 +166,9 @@ internal sealed class LyricFollowMotion
     internal double Interrupt(ScrollViewer viewer)
     {
         double offset = viewer.VerticalOffset;
-        if (_anchor != null && _moving.TryGetValue(_anchor, out var anchorMove))
+        if (_seekMotion != null)
+            offset = Math.Clamp(offset - _seekMotion.Y, 0, viewer.ScrollableHeight);
+        else if (_anchor != null && _moving.TryGetValue(_anchor, out var anchorMove))
             offset = Math.Clamp(offset - anchorMove.Y, 0, viewer.ScrollableHeight);
         Clear();
         if (Math.Abs(offset - viewer.VerticalOffset) > 0.01)
@@ -174,12 +176,132 @@ internal sealed class LyricFollowMotion
         return offset;
     }
 
-    internal void Clear()
+    private Canvas? _trail;
+    private ScrollViewer? _seekViewer;
+    private TranslateTransform? _seekMotion;
+    private readonly record struct VisibleRow(int Index, double Top, double Height)
     {
+        public double Bottom => Top + Height;
+    }
+
+    internal bool IsSeekingAnotherRow(int index) => _seekMotion != null && _anchorIndex != index;
+
+    // Measure the two ends only. Long seeks splice the visible rows together
+    // instead of realizing every intervening lyric or moving individual rows at different rates.
+    internal bool Seek(ItemsControl items, ScrollViewer viewer, VirtualizingStackPanel panel, Canvas trail,
+        int index, int maxDurationMs, int fps)
+    {
+        if (!viewer.IsLoaded || viewer.ViewportHeight <= 1) return false;
+        var before = VisibleRows(items, viewer, panel, trail);
+        if (!PlaceInitial(items, viewer, panel, index)) return false;
+        var after = VisibleRows(items, viewer, panel, trail);
+        if (before.Count == 0 || after.Count == 0) return true;
+
+        // Short moves keep the shared line at its current screen position. For
+        // long moves, join the visible pages and skip only the offscreen lines.
+        double h = viewer.ActualHeight;
+        var common = before.FirstOrDefault(row => row.Index == index);
+        if (common.Height == 0)
+            common = before.FirstOrDefault(row => after.Exists(next => next.Index == row.Index));
+        double shift = common.Height > 0
+            ? common.Top - after.Find(next => next.Index == common.Index).Top
+            : index > before[^1].Index
+                ? before[^1].Bottom - after[0].Top
+                : before[0].Top - after[^1].Bottom;
+        if (Math.Abs(shift) < PositionTolerance) return true;
+
+        // Move the viewport itself. Moving the rows during a long seek feeds
+        // their animated positions back into VirtualizingStackPanel anchoring.
+        var move = new TranslateTransform();
+        _trail = trail;
+        _seekViewer = viewer;
+        _seekMotion = move;
+        viewer.RenderTransform = move;
+        trail.Clip = new RectangleGeometry(new Rect(0, shift > 0 ? -shift : h, viewer.ActualWidth, Math.Abs(shift)));
+        void AddRow(VisibleRow row, double top)
+        {
+            var outgoing = new ContentPresenter
+            {
+                Content = items.Items[row.Index], ContentTemplate = items.ItemTemplate,
+                Width = viewer.ActualWidth, Height = row.Height, Tag = row.Index
+            };
+            Canvas.SetTop(outgoing, top);
+            trail.Children.Add(outgoing);
+        }
+        foreach (var row in before)
+        {
+            if (shift > 0 ? row.Top >= shift : row.Bottom <= h + shift) continue;
+            AddRow(row, row.Top - shift);
+        }
+        // The viewport clips partial lines. Complete the entering line on the
+        // other side of the join so the seam runs between two whole lyrics.
+        if (common.Height == 0)
+        {
+            var edge = shift > 0 ? after[0] : after[^1];
+            if (shift > 0 ? edge.Top < 0 : edge.Bottom > h) AddRow(edge, edge.Top);
+        }
+        trail.RenderTransform = move;
+        int duration = Math.Min(maxDurationMs, 190 + (int)(100 * Math.Min(1, Math.Abs(shift) / viewer.ViewportHeight)));
+        var scroll = new DoubleAnimation(shift, 0, TimeSpan.FromMilliseconds(duration))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        Timeline.SetDesiredFrameRate(scroll, fps);
+        scroll.Completed += (_, _) =>
+        {
+            if (ReferenceEquals(move, _seekMotion)) ClearMotion();
+        };
+        move.BeginAnimation(TranslateTransform.YProperty, scroll);
+        return true;
+    }
+
+    private static List<VisibleRow> VisibleRows(ItemsControl items, ScrollViewer viewer,
+        VirtualizingStackPanel panel, Canvas trail)
+    {
+        var rows = new List<VisibleRow>();
+        double y = viewer.TranslatePoint(new Point(), items).Y;
+        void Add(FrameworkElement element, int index, double clipTop, double clipBottom)
+        {
+            if ((uint)index >= (uint)items.Items.Count || element.ActualHeight <= 0) return;
+            double top = element.TranslatePoint(new Point(), items).Y;
+            if (top + element.ActualHeight <= Math.Max(0, clipTop) ||
+                top >= Math.Min(viewer.ActualHeight, clipBottom)) return;
+            if (!rows.Exists(row => row.Index == index))
+                rows.Add(new VisibleRow(index, top, element.ActualHeight));
+        }
+        foreach (FrameworkElement element in panel.Children)
+            Add(element, items.ItemContainerGenerator.IndexFromContainer(element), y, y + viewer.ActualHeight);
+        if (trail.Clip is RectangleGeometry clip)
+            foreach (ContentPresenter copy in trail.Children)
+                Add(copy, (int)copy.Tag, y + clip.Rect.Top, y + clip.Rect.Bottom);
+        rows.Sort((a, b) => a.Top.CompareTo(b.Top));
+        return rows;
+    }
+
+    private void ClearMotion()
+    {
+        if (_seekMotion != null)
+        {
+            _seekMotion.BeginAnimation(TranslateTransform.YProperty, null);
+            _seekViewer!.RenderTransform = Transform.Identity;
+            _trail!.Children.Clear();
+            _trail.Clip = null;
+            _trail.RenderTransform = Transform.Identity;
+            _seekMotion = null;
+            _seekViewer = null;
+            _trail = null;
+        }
         foreach (var move in _moving.Values)
             move.BeginAnimation(TranslateTransform.YProperty, null);
         _moving.Clear();
+    }
+
+    internal void Clear()
+    {
+        ClearMotion();
         _anchor = null;
         _anchorIndex = -1;
+        _corrections = 0;
     }
 }

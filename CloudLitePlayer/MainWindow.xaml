@@ -4197,17 +4197,20 @@
                                   VirtualizingPanel.CacheLength="0.65,0.85" VirtualizingPanel.CacheLengthUnit="Page">
                                 <ItemsControl.Template>
                                     <ControlTemplate TargetType="helpers:LyricItems">
-                                        <ScrollViewer x:Name="Viewport" CanContentScroll="True" Background="Transparent"
-                                  VerticalScrollBarVisibility="Hidden"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  SizeChanged="LyricsViewport_SizeChanged"
-                                  PreviewMouseLeftButtonDown="LyricsDragStart"
-                                  PreviewMouseMove="LyricsDragMove"
-                                  PreviewMouseLeftButtonUp="LyricsDragEnd"
-                                  LostMouseCapture="LyricsDragLost"
-                                  PreviewMouseWheel="LyricsScrollViewer_PreviewMouseWheel">
-                                            <VirtualizingStackPanel x:Name="Rows" IsItemsHost="True"/>
-                                        </ScrollViewer>
+                                        <Grid ClipToBounds="True" Background="Transparent">
+                                            <ScrollViewer x:Name="Viewport" CanContentScroll="True" Background="Transparent"
+                                      VerticalScrollBarVisibility="Hidden"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      SizeChanged="LyricsViewport_SizeChanged"
+                                      PreviewMouseLeftButtonDown="LyricsDragStart"
+                                      PreviewMouseMove="LyricsDragMove"
+                                      PreviewMouseLeftButtonUp="LyricsDragEnd"
+                                      LostMouseCapture="LyricsDragLost"
+                                      PreviewMouseWheel="LyricsScrollViewer_PreviewMouseWheel">
+                                                <VirtualizingStackPanel x:Name="Rows" IsItemsHost="True"/>
+                                            </ScrollViewer>
+                                            <Canvas x:Name="SeekTrail" IsHitTestVisible="False"/>
+                                        </Grid>
                                     </ControlTemplate>
                                 </ItemsControl.Template>
                                 <ItemsControl.ItemTemplate>

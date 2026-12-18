@@ -238,6 +238,8 @@ public partial class MainWindow : Window
 
     private readonly ScrollViewer LyricsScrollViewer;
     private readonly VirtualizingStackPanel _lyricRows;
+    private readonly Canvas _seekTrail;
+    private bool _seekingTrack;
 
     public MainWindow()
     {
@@ -246,6 +248,7 @@ public partial class MainWindow : Window
         LyricsItemsControl.ApplyTemplate();
         LyricsScrollViewer = (ScrollViewer)LyricsItemsControl.Template.FindName("Viewport", LyricsItemsControl);
         _lyricRows = (VirtualizingStackPanel)LyricsItemsControl.Template.FindName("Rows", LyricsItemsControl);
+        _seekTrail = (Canvas)LyricsItemsControl.Template.FindName("SeekTrail", LyricsItemsControl);
         LyricsScrollViewer.ScrollChanged += (_, e) =>
         {
             if (e.OriginalSource == LyricsScrollViewer && _isLyricsViewOpen && !_browsingLyrics &&
@@ -5035,6 +5038,10 @@ public partial class MainWindow : Window
     {
         CancelAutomaticAdvance();
         if (!isBackgroundResume) _backgroundResumeVersion++;
+        // A seek from the restored, paused player already has this track's lyrics.
+        // Rebinding the same cues mid-scroll would reset the virtualized viewport.
+        bool resumeWithLyrics = ReferenceEquals(track, _pendingResumeTrack) &&
+            _lyricsBound && _lyrics.Count > 0 && LyricTimingKey(track) is string resumeKey && resumeKey == _lyricTimingTrackKey;
         // Preserve a requested resume point through URL/decode preparation and
         // transient Stop notifications; clear it only after actual native seek.
         _pendingResumeTrack = startPositionSeconds > 0.5 ? track : null;
@@ -5056,7 +5063,7 @@ public partial class MainWindow : Window
             // with the audio-URL request, but they are inside try so nothing escapes to async void.
             OnTrackChanged(track);
             var artworkTask = LoadArtworkAndAmbientAsync(track, ct);
-            var lyricsTask = LoadLyricsAsync(track, ct);
+            var lyricsTask = resumeWithLyrics ? Task.CompletedTask : LoadLyricsAsync(track, ct);
 
             // 若下一首已预打开则直接等 PlayUrl 原子互换（省去同步 Close 阻塞）；否则立刻静音卸载旧曲。
             if (!_player.HasPreloadedTrack(track))
@@ -6223,6 +6230,13 @@ public partial class MainWindow : Window
 
     private void OnPositionUpdated(TimeSpan pos, TimeSpan dur)
     {
+        // Detaching the previous decoder reports (0, 0) before the resumed
+        // stream is ready. That notification must not seek back to the intro.
+        if (dur == TimeSpan.Zero && pos == TimeSpan.Zero && _pendingResumeTrack is { DurationMs: > 0 } resume)
+        {
+            pos = TimeSpan.FromSeconds(_pendingResumeSeconds);
+            dur = TimeSpan.FromMilliseconds(resume.DurationMs);
+        }
         UpdatePlaybackCheckpoint(pos);
         if (PlaybackVisualsSuspended || WindowState == WindowState.Minimized)
         {
@@ -6258,7 +6272,7 @@ public partial class MainWindow : Window
         }
 
         if (_isLyricsViewOpen)
-            UpdateActiveLyric(pos);
+            UpdateActiveLyric(pos, _seekingTrack);
 
         if (_desktopLyricsWindow?.IsVisible == true)
         {
@@ -6401,7 +6415,6 @@ public partial class MainWindow : Window
         {
             _currentProgressRatio = _currentChorusRatio;
             UpdateProgressBarVisuals(_currentProgressRatio, animate: true);
-            EndLyricBrowse(recenter: true);
             SeekCurrentTrack(target);
             _smtc?.UpdateTimeline(target, _player.Duration);
         }
@@ -6414,7 +6427,7 @@ public partial class MainWindow : Window
         UpdateChorusMarkerPositions();
     }
 
-    private void UpdateActiveLyric(TimeSpan pos)
+    private void UpdateActiveLyric(TimeSpan pos, bool seeking = false)
     {
         if (PlaybackVisualsSuspended || _lyrics.Count == 0)
             return;
@@ -6422,16 +6435,18 @@ public partial class MainWindow : Window
         _wordClock.Sync((pos - _lyricOffset).TotalMilliseconds, CanFollowLyrics);
         int newIndex = FindActiveLyric(pos);
         ScheduleLyricCheck(pos, newIndex);
-        if (newIndex == _activeLyricIndex) return;
+        bool fromBrowse = seeking && _browsingLyrics;
+        if (fromBrowse) EndLyricBrowse(recenter: false);
+        if (newIndex == _activeLyricIndex && !fromBrowse) return;
 
         int previous = _activeLyricIndex;
         _activeLyricIndex = newIndex;
-        RefreshLyricDepth(previous);
+        RefreshLyricDepth(fromBrowse ? null : previous);
 
         PrepareNextLyric(newIndex);
         if (_isLyricsViewOpen && !_browsingLyrics)
         {
-            ScrollLyricToCenter(Math.Max(0, newIndex));
+            ScrollLyricToCenter(Math.Max(0, newIndex), seeking: seeking);
         }
     }
 
@@ -6451,7 +6466,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ScrollLyricToCenter(int index, bool entering = false)
+    private void ScrollLyricToCenter(int index, bool entering = false, bool seeking = false)
     {
         if ((uint)index >= (uint)_lyrics.Count || !_isLyricsViewOpen || _isCoverFocusMode) return;
         if (!LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
@@ -6468,6 +6483,10 @@ public partial class MainWindow : Window
             if (_lyricFollow.PlaceInitial(LyricsItemsControl, LyricsScrollViewer, _lyricRows, index,
                 entering ? maxDuration : 0, EffectiveAnimationFps)) return;
         }
+        if ((seeking || _lyricFollow.IsSeekingAnotherRow(index)) &&
+            _lyricFollow.Seek(LyricsItemsControl, LyricsScrollViewer, _lyricRows, _seekTrail,
+                index, maxDuration, EffectiveAnimationFps)) return;
+
         if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement { ActualHeight: > 0 })
         {
             // A seek may land far outside the realized viewport. Let the panel measure the target before centering.
@@ -6511,7 +6530,6 @@ public partial class MainWindow : Window
     {
         if (sender is FrameworkElement fe && fe.Tag is LyricLine line)
         {
-            EndLyricBrowse(recenter: true);
             var target = LyricAudioTime(line);
             if (_pendingResumeTrack is { } pending)
             {
@@ -6519,7 +6537,9 @@ public partial class MainWindow : Window
                 _pendingResumeSeconds = Math.Max(0, target.TotalSeconds);
                 if (duration > TimeSpan.Zero)
                     _pendingResumeSeconds = Math.Min(_pendingResumeSeconds, duration.TotalSeconds);
-                OnPositionUpdated(TimeSpan.FromSeconds(_pendingResumeSeconds), duration);
+                _seekingTrack = true;
+                try { OnPositionUpdated(TimeSpan.FromSeconds(_pendingResumeSeconds), duration); }
+                finally { _seekingTrack = false; }
                 SaveLastPlaybackState(saveToDisk: true);
             }
             else SeekCurrentTrack(target);
@@ -7500,9 +7520,7 @@ public partial class MainWindow : Window
             if (seekNow)
             {
                 var resumeTrack = _pendingResumeTrack;
-                _pendingResumeTrack = null;
-                _pendingResumeSeconds = 0;
-                EndLyricBrowse(recenter: true);
+                if (_isLyricsViewOpen) UpdateActiveLyric(TimeSpan.FromSeconds(targetSec), seeking: true);
                 _ = PlayTrackAsync(resumeTrack, targetSec);
             }
             return;
@@ -7516,7 +7534,6 @@ public partial class MainWindow : Window
             BigCurrentTimeText.Text = formatted;
             if (seekNow)
             {
-                EndLyricBrowse(recenter: true);
                 SeekCurrentTrack(target);
                 _smtc?.UpdateTimeline(target, _player.Duration);
             }
@@ -7532,7 +7549,10 @@ public partial class MainWindow : Window
             ++_transportRevision;
             _reconnectCts?.Cancel();
         }
-        _player.Seek(position);
+        // Seek reports the clamped position synchronously, including when paused.
+        _seekingTrack = true;
+        try { _player.Seek(position); }
+        finally { _seekingTrack = false; }
         if (reconnecting && _player.PlayWhenReady && _player.CurrentTrack is TrackItem track)
             _ = ReconnectCurrentTrackAsync(track, _player.GetResumePosition(track) ?? position);
     }
@@ -11275,6 +11295,8 @@ public partial class MainWindow : Window
         // 查找最近的纵向可滚动 ScrollViewer（跳过横向歌单轮播栏，让纵滑直达外层 DiscoverView）
         if (_qualityAnchor != null && !QualityCard.IsAncestorOf(origin)) CloseQualityMenu();
         ScrollViewer? targetSv = FindVerticalScrollViewer(origin);
+        if (targetSv == null && _seekTrail.Children.Count > 0 && LyricsItemsControl.IsAncestorOf(origin))
+            targetSv = LyricsScrollViewer;
         if (targetSv == null || targetSv.ScrollableHeight <= 0.5)
             return;
 
