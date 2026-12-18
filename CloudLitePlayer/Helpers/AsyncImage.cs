@@ -110,12 +110,79 @@ public static class AsyncImage
 
     // Only re-evaluate mounted artwork after a monitor transition has settled.
     private static readonly HashSet<FrameworkElement> Mounted = [];
+    private static bool _suspended;
+    private static readonly DependencyProperty Deferred = DependencyProperty.RegisterAttached(
+        "Deferred", typeof(bool), typeof(AsyncImage), new PropertyMetadata(false));
+
+    // The LRU isn't the only bitmap owner. A hidden card can still hold a
+    // decoded cover through its brush, or be waiting for a frame that never
+    // arrives while minimized. Retain only the binding and the requested size.
+    internal static long SuspendArtwork(bool deep)
+    {
+        _suspended = true;
+        if (_drainScheduled)
+        {
+            CompositionTarget.Rendering -= DrainPendingCommits;
+            _drainScheduled = false;
+        }
+        while (PendingCommits.TryDequeue(out var item))
+            if (GetUrl(item.Img) == item.Url) Defer(item.Img);
+
+        long released = 0;
+        foreach (var view in Mounted.ToArray())
+        {
+            var bitmap = Current(view) as BitmapSource;
+            if (!deep && bitmap is { PixelWidth: <= 128, PixelHeight: <= 128 }) continue;
+            if (bitmap != null) released += 4L * bitmap.PixelWidth * bitmap.PixelHeight;
+            Defer(view);
+        }
+        return released;
+    }
+
+    internal static void ResumeArtwork()
+    {
+        if (!_suspended) return;
+        _suspended = false;
+        foreach (var view in Mounted.ToArray()) TryResume(view);
+    }
+
+    private static void Defer(FrameworkElement view)
+    {
+        if (view.GetValue(ActiveCtsProperty) is CancellationTokenSource pending) pending.Cancel();
+        if (Current(view) != null) Paint(view, null);
+        if ((bool)view.GetValue(Deferred) || string.IsNullOrWhiteSpace(GetUrl(view))) return;
+        view.SetValue(Deferred, true);
+        view.IsVisibleChanged += VisibilityChanged;
+    }
+
+    private static void VisibilityChanged(object sender, DependencyPropertyChangedEventArgs args)
+    {
+        if (args.NewValue is true) TryResume((FrameworkElement)sender);
+    }
+
+    private static void TryResume(FrameworkElement view)
+    {
+        if (!_suspended && view.IsLoaded && view.IsVisible && (bool)view.GetValue(Deferred))
+            LoadImageForElement(view, GetUrl(view));
+    }
+
     private static int _generation;
     private static void ArtworkLoaded(object sender, RoutedEventArgs args)
     {
-        if (sender is FrameworkElement view && Mounted.Add(view)) Upgrade(view);
+        if (sender is FrameworkElement view && Mounted.Add(view))
+        {
+            TryResume(view);
+            Upgrade(view);
+        }
     }
-    private static void ArtworkUnloaded(object sender, RoutedEventArgs args) => Mounted.Remove((FrameworkElement)sender);
+    private static void ArtworkUnloaded(object sender, RoutedEventArgs args)
+    {
+        var view = (FrameworkElement)sender;
+        Mounted.Remove(view);
+        // Recycled rows may be reattached on the next foreground frame.
+        // Keep their matching brush so the artwork doesn't blink while scrolling.
+        if (_suspended) Defer(view);
+    }
     public static async void MonitorChanged()
     {
         int epoch = ++_generation;
@@ -142,6 +209,17 @@ public static class AsyncImage
     {
         if (CacheService == null)
             return;
+
+        if (_suspended && !string.IsNullOrWhiteSpace(url))
+        {
+            Defer(img);
+            return;
+        }
+        if ((bool)img.GetValue(Deferred))
+        {
+            img.ClearValue(Deferred);
+            img.IsVisibleChanged -= VisibilityChanged;
+        }
 
         // Cancel any previous in-flight load for this recycled Image control
         if (img.GetValue(ActiveCtsProperty) is CancellationTokenSource oldCts)
@@ -213,7 +291,8 @@ public static class AsyncImage
             var (img, url, size, bmp) = PendingCommits.Dequeue();
 
             // 已被虚拟化回收或已切换 URL/不可见的控件直接跳过，0ms 省去无效 GPU 纹理上传
-            if (GetUrl(img) != url || (int)img.GetValue(Requested) != size || ReferenceEquals(Current(img), bmp))
+            if ((bool)img.GetValue(Deferred) || GetUrl(img) != url ||
+                (int)img.GetValue(Requested) != size || ReferenceEquals(Current(img), bmp))
                 continue;
 
             bool first = Current(img) == null;

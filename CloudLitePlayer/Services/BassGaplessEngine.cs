@@ -229,6 +229,10 @@ public sealed class BassGaplessEngine : IDisposable
     private long _seekRevision;
     private TrackItem? _currentTrack;
     private double _currentDurationSec;
+    // BASS reports the audible position after subtracting device latency.
+    // As queued samples drain that correction changes even for a paused input.
+    // Keep the user's pause/seek point stable without rewinding a live stream.
+    private TimeSpan? _pausedPosition;
     private bool _currentIsLocalFile;
 
     private int _nextHandle;
@@ -310,6 +314,7 @@ public sealed class BassGaplessEngine : IDisposable
             lock (_lock)
             {
                 if (_currentHandle == 0) return TimeSpan.Zero;
+                if (_pausedPosition is { } paused) return paused;
                 long posBytes = BassMix.ChannelGetPosition(_currentHandle, PositionFlags.Bytes);
                 if (posBytes < 0) return TimeSpan.Zero;
                 double sec = Bass.ChannelBytes2Seconds(_currentHandle, posBytes);
@@ -767,6 +772,7 @@ public sealed class BassGaplessEngine : IDisposable
             BassMix.MixerRemoveChannel(_currentHandle);
 
         _currentHandle = handle;
+        _pausedPosition = null;
         _currentTrack = track;
         _currentDurationSec = durationSec;
         _currentGeneration = playbackGeneration;
@@ -855,6 +861,7 @@ public sealed class BassGaplessEngine : IDisposable
                     {
                         BassMix.ChannelSetSync(nextH, SyncFlags.End | SyncFlags.Mixtime, 0, _mixtimeEndProc, IntPtr.Zero);
                         _currentHandle = nextH;
+                        _pausedPosition = null;
                         _sourceRate = _nextRate;
                         _currentTrack = nextT;
                         _currentDurationSec = nextD;
@@ -916,7 +923,12 @@ public sealed class BassGaplessEngine : IDisposable
 
     internal void SetPlaybackIntent(bool playWhenReady)
     {
-        lock (_lock) _playWhenReady = playWhenReady;
+        lock (_lock)
+        {
+            if (playWhenReady) _pausedPosition = null;
+            else if (_currentHandle != 0) _pausedPosition ??= Position;
+            _playWhenReady = playWhenReady;
+        }
     }
 
     internal bool ExclusiveActive => _output.IsExclusive && _output.IsOpen;
@@ -938,6 +950,7 @@ public sealed class BassGaplessEngine : IDisposable
     {
         lock (_lock)
         {
+            if (_currentHandle != 0) _pausedPosition ??= Position;
             _playWhenReady = false;
             _isPlaying = false;
             if (_currentHandle != 0)
@@ -966,6 +979,7 @@ public sealed class BassGaplessEngine : IDisposable
                     if (_playWhenReady && _currentHandle == handle)
                     {
                         BassMix.ChannelFlags(handle, 0, BassFlags.MixerChanPause);
+                        _pausedPosition = null;
                         _isPlaying = true;
                         return true;
                     }
@@ -1054,7 +1068,8 @@ public sealed class BassGaplessEngine : IDisposable
             if (bytePos >= 0)
             {
                 ++_seekRevision;
-                BassMix.ChannelSetPosition(_currentHandle, bytePos, PositionFlags.Bytes);
+                if (!BassMix.ChannelSetPosition(_currentHandle, bytePos, PositionFlags.Bytes)) return;
+                if (!_playWhenReady || !_isPlaying) _pausedPosition = TimeSpan.FromSeconds(targetSec);
                 if (_mixer != 0)
                     _output.FlushSharedBuffer();
             }

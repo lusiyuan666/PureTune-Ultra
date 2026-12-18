@@ -238,6 +238,7 @@ public partial class MainWindow : Window
     {
         AsyncImage.CacheService = _imageCache;
         InitializeComponent();
+        ConfigurePresentation();
         ApplyPlayerFonts();
         // The queue samples the viewport in window coordinates. Move only its
         // aperture, shadow and controls, using one shared transform for all three.
@@ -357,7 +358,7 @@ public partial class MainWindow : Window
                     });
                     _smtc.PauseRequested += () => Dispatcher.BeginInvoke(() =>
                     {
-                        if (_player.IsPlaying)
+                        if (_player.IsPlaying || _automaticAdvance != null)
                             PlayPauseBtn_Click(this, new RoutedEventArgs());
                     });
                     _smtc.NextRequested += () => Dispatcher.BeginInvoke(() => NextBtn_Click(this, new RoutedEventArgs()));
@@ -390,6 +391,7 @@ public partial class MainWindow : Window
         _player.PlaybackError += msg => Dispatcher.Invoke(() => ShowToast($"播放失败：{msg}"));
         _player.RequestPlayTrack += track => Dispatcher.Invoke(async () =>
             await PlayTrackAsync(track, _player.GetResumePosition(track)?.TotalSeconds ?? 0));
+        _player.AutomaticAdvanceRequested += () => _ = AdvanceAfterEndAsync();
         _player.GaplessTrackAdvanced += track => Dispatcher.Invoke(async () => await OnGaplessTrackAdvancedAsync(track));
         _player.RequestNextPrefetch += next => Dispatcher.Invoke(async () => await PrefetchNextTrackWithSkipAsync(next));
         _player.PlaybackOrderChanged += OnPlaybackOrderChanged;
@@ -504,6 +506,8 @@ public partial class MainWindow : Window
         _settings.UltraLowMemoryMode = false;
         _settings.EnableAmbientMotion = true;
         PowerMode.SelectedIndex = !_settings.AutoBackgroundSaver ? 0 : _settings.DeepSaver ? 2 : 1;
+        PresentationMode.SelectedIndex = _settings.WindowPresentation switch { "Standard" => 1, "Layered" => 2, _ => 0 };
+        ShowPresentationStatus();
         BackgroundAudioBuffer.DirectoryOverride = _settings.BufferDirectory ?? "";
         ResumeLogin.IsChecked = _settings.ResumeAtLogin;
         ChkLyricBlur.IsChecked = _settings.EnableLyricBlur;
@@ -4673,6 +4677,7 @@ public partial class MainWindow : Window
 
     private void OnPlaybackOrderChanged()
     {
+        CancelAutomaticAdvance();
         ++_prefetchRevision;
         _prefetchedUrl = null;
         _audioPrefetchCts?.Cancel();
@@ -4681,6 +4686,7 @@ public partial class MainWindow : Window
 
     private void InvalidatePlaybackArtifacts(MusicSource source, bool sessionOnly = false)
     {
+        CancelAutomaticAdvance();
         if (!sessionOnly && _player.CurrentTrack?.Source == source)
             _reconnectCts?.Cancel();
         bool Affected(PlaybackCacheKey key) => sessionOnly
@@ -4946,6 +4952,7 @@ public partial class MainWindow : Window
 
     private async Task PlayTrackAsync(TrackItem track, double startPositionSeconds = 0, bool isBackgroundResume = false)
     {
+        CancelAutomaticAdvance();
         if (!isBackgroundResume) _backgroundResumeVersion++;
         _reconnectCts?.Cancel();
         // Preserve a requested resume point through URL/decode preparation and
@@ -5072,11 +5079,12 @@ public partial class MainWindow : Window
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            for (int offset = 1; offset <= 3; offset++)
+            var candidates = _player.AutomaticCandidates();
+            if (candidates.Count == 0 || !AudioPlayerService.SameSong(initialNext, candidates[0])) return;
+            foreach (var candidate in candidates)
             {
                 if (revision != _prefetchRevision) return;
-                var candidate = offset == 1 ? initialNext : _player.PeekNextTrack(offset);
-                if (candidate == null || _player.HasPreloadedTrack(candidate)) return;
+                if (_player.HasPreloadedTrack(candidate)) return;
                 var resolved = await ResolvePlayUrlAsync(candidate, CapturePlaybackKey(candidate), cts.Token);
                 if (cts.IsCancellationRequested || revision != _prefetchRevision ||
                     !ReferenceEquals(currentTrack, _player.CurrentTrack) || !IsPlaybackCurrent(resolved.Key)) return;
@@ -6762,6 +6770,7 @@ public partial class MainWindow : Window
     private void PlayPauseBtn_Click(object sender, RoutedEventArgs e)
     {
         ++_transportRevision;
+        if (CancelAutomaticAdvance()) return;
         if (_pendingResumeTrack != null)
         {
             var resumeTrack = _pendingResumeTrack;
@@ -7317,6 +7326,7 @@ public partial class MainWindow : Window
 
     private void SeekCurrentTrack(TimeSpan position)
     {
+        CancelAutomaticAdvance();
         bool reconnecting = _reconnectCts != null;
         if (reconnecting)
         {
@@ -7488,7 +7498,7 @@ public partial class MainWindow : Window
             _isPseudoMaximized = false;
             if (chrome != null)
             {
-                chrome.GlassFrameThickness = new Thickness(1);
+                chrome.GlassFrameThickness = new Thickness(AllowsTransparency ? 0 : 1);
                 chrome.CornerRadius = new CornerRadius(12);
                 chrome.ResizeBorderThickness = new Thickness(6);
             }
@@ -7571,8 +7581,9 @@ public partial class MainWindow : Window
 
     // During an interactive caption drag WPF normally disables and re-enables its
     // render target on every move. At 160 Hz that handshake costs nearly one frame.
-    // Only the pre-change notification for a same-monitor translation goes directly
-    // to Windows. WPF still receives WM_WINDOWPOSCHANGED, WM_MOVE and all resizes.
+    // On a standard HWND the pre-change notification for a same-monitor move can
+    // go directly to Windows. Layered HWNDs must tell WPF their new origin before
+    // the next surface upload or a stale frame can move the whole window back.
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowPlacementChange
     {
@@ -7754,6 +7765,7 @@ public partial class MainWindow : Window
                 IsSameMonitorMove(hwnd, lParam, out var pos))
             {
                 PaceShellMove(lParam, pos);
+                if (AllowsTransparency) return IntPtr.Zero;
                 handled = true;
                 return DefaultWindowProc(hwnd, msg, wParam, lParam);
             }
@@ -7771,7 +7783,7 @@ public partial class MainWindow : Window
                 var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
                 if (chrome != null)
                 {
-                    chrome.GlassFrameThickness = new Thickness(1);
+                    chrome.GlassFrameThickness = new Thickness(AllowsTransparency ? 0 : 1);
                     chrome.CornerRadius = new CornerRadius(12);
                 }
                 UpdateMaximizeIcons();
@@ -7949,6 +7961,7 @@ public partial class MainWindow : Window
     private long _lastBackgroundCollection;
     private long _backgroundHeapBaseline;
     private long _backgroundCommitBaseline;
+    private long _pendingImageRelease;
 
     private void ScheduleBackgroundTrim(int delayMs = 5000)
     {
@@ -7967,6 +7980,7 @@ public partial class MainWindow : Window
         if (_initializingSettings) return;
         _settings.AutoBackgroundSaver = PowerMode.SelectedIndex > 0;
         _settings.DeepSaver = PowerMode.SelectedIndex == 2;
+        ShowPresentationStatus();
         AppSettingsService.SaveAsync(_settings);
     }
 
@@ -7993,6 +8007,21 @@ public partial class MainWindow : Window
         {
             _playlistMemoryCache.Clear();
             SetPanelCache(false);
+            // A covered window can be uncovered at any time. Keep its last
+            // frame intact and detach artwork only when truly hidden.
+            if (_isInLowPowerBackground)
+            {
+                long detached = AsyncImage.SuspendArtwork(deep);
+                // Both owners may refer to the same bitmap. Let WPF process
+                // the changed brushes before collecting their native surfaces.
+                _pendingImageRelease = Math.Max(_pendingImageRelease, Math.Max(detached, released));
+                if (detached >= 2 * 1024 * 1024)
+                {
+                    ScheduleBackgroundTrim(450);
+                    return;
+                }
+                released = _pendingImageRelease;
+            }
         }
         if ((_isInLowPowerBackground || _settings.AutoBackgroundSaver) &&
             !_isQueueOpen && !BatchActive && QueueOverlay.Visibility != Visibility.Visible &&
@@ -8046,6 +8075,7 @@ public partial class MainWindow : Window
 
         // Never queue a blocking collection that could run after window restore.
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        _pendingImageRelease = 0;
         _lastBackgroundCollection = Environment.TickCount64;
         _backgroundHeapBaseline = GC.GetTotalMemory(false);
         _backgroundCommitBaseline = GC.GetGCMemoryInfo().TotalCommittedBytes;
@@ -8073,7 +8103,9 @@ public partial class MainWindow : Window
     private void ResumePlaybackVisuals()
     {
         _backgroundTrim?.Stop();
+        _pendingImageRelease = 0;
         _imageCache.SetBackgroundBudget(false);
+        AsyncImage.ResumeArtwork();
         if (_isSettingsOpen) SetPanelCache(true);
         VisibleComments?.Resume();
         AnimatePlaybackBars = _player.IsPlaying;
@@ -8168,7 +8200,7 @@ public partial class MainWindow : Window
             ReleaseHiddenArtistVisuals();
             _albumBackdrops = null;
             StopFlowMotion();
-        ReleaseLiquidGlassSnapshots();
+            ReleaseLiquidGlassSnapshots();
             BigCoverPrevImage.Source = null;
             BigCoverImage.Source = null;
             LyricsMeshPrevImage.Source = null;

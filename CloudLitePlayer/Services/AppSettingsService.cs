@@ -65,6 +65,7 @@ public class AppSettings
     public bool UltraLowMemoryMode { get; set; } = false;
     // 0 = 垂直同步（自动匹配显示器原生刷新率），或固定档位 30 / 60 / 120
     public int TargetFps { get; set; } = 0;
+    public string WindowPresentation { get; set; } = "Auto";
     public int PauseFadeMs { get; set; } = 650;
     public bool EnableGlobalHotkeys { get; set; } = false;
     public string HotkeyPlayPause { get; set; } = "Ctrl+Shift+Space";

@@ -5,6 +5,8 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using CloudLitePlayer.Helpers;
 using CloudLitePlayer.Models;
 using CloudLitePlayer.Services;
 using Windows.Media.Control;
@@ -86,6 +88,49 @@ public partial class MainWindow
             _smtc.Dispose();
             return;
         }
+
+        // Real mounted artwork and the production disk decoder. Simulate
+        // reusing a hidden row for another song while saving memory.
+        static string WriteCover(long id, byte shade)
+        {
+            string file = LocalArtwork.ManualPath(id);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            byte[] pixels = new byte[256 * 256];
+            Array.Fill(pixels, shade);
+            var bmp = BitmapSource.Create(256, 256, 96, 96, PixelFormats.Gray8, null, pixels, 256);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            using (var stream = File.Create(file)) encoder.Save(stream);
+            return LocalArtwork.Register(file, id);
+        }
+        var firstCover = WriteCover(444001, 80);
+        var nextCover = WriteCover(444002, 200);
+        var card = new System.Windows.Controls.Image { Width=160, Height=160 };
+        MainShellGrid.Children.Add(card);
+        AsyncImage.SetDecodeSize(card, 256);
+        AsyncImage.SetUrl(card, firstCover);
+        async Task<BitmapSource> LoadedCover()
+        {
+            for (int i=0; i<100 && card.Source==null; ++i) await Task.Delay(40);
+            return card.Source as BitmapSource ?? throw new InvalidOperationException("cover did not load");
+        }
+        var original = await LoadedCover();
+        Expect(AsyncImage.SuspendArtwork(false)>0 && card.Source==null, "large cover retained");
+        card.Visibility = Visibility.Collapsed;
+        AsyncImage.SetUrl(card, nextCover);
+        AsyncImage.ResumeArtwork();
+        Expect(card.Source==null, "invisible row eagerly reloaded");
+        card.Visibility = Visibility.Visible;
+        var replacement = await LoadedCover();
+        byte[] pixel = new byte[8];
+        replacement.CopyPixels(new Int32Rect(0,0,1,1),pixel,8,0);
+        Expect(!ReferenceEquals(original, replacement) && pixel[0]==200, "stale brush on resume");
+        AsyncImage.SuspendArtwork(true);
+        AsyncImage.SetUrl(card, null);
+        AsyncImage.ResumeArtwork();
+        Expect(card.Source==null, "cleared binding came back");
+        MainShellGrid.Children.Remove(card);
+        Console.WriteLine("PASS mounted cover release, hidden row reuse, cleared binding and resume");
 
         await OpenDeviceLists();
         Expect(OnMix && DeviceBar.IsVisible, "library entry");

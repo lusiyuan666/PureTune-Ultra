@@ -172,6 +172,7 @@ public class AudioPlayerService : IDisposable
     public event Action<TimeSpan, TimeSpan>? PositionUpdated;
     public event Action<string>? PlaybackError;
     public event Action<TrackItem>? RequestPlayTrack;
+    internal event Action? AutomaticAdvanceRequested;
     public event Action<TrackItem>? GaplessTrackAdvanced;
     public event Action<TrackItem>? RequestNextPrefetch;
     public event Action<TrackItem, string>? StreamPlaybackFailed;
@@ -252,11 +253,18 @@ public class AudioPlayerService : IDisposable
             _dispatcher.BeginInvoke(() =>
             {
                 if (generation != _playbackGeneration || !_engine.IsCurrentTransition(transition)) return;
+                bool advance = _playWhenReady;
                 ClearResumePosition();
                 _playWhenReady = IsPlaying = false;
                 _timer?.Stop();
                 PlayStateChanged?.Invoke(false);
 
+                if (!advance || generation != _playbackGeneration) return;
+                if (AutomaticAdvanceRequested != null)
+                {
+                    AutomaticAdvanceRequested.Invoke();
+                    return;
+                }
                 var next = GetNextTrack(manual: false);
                 if (next != null)
                     RequestPlayTrack?.Invoke(next);
@@ -595,7 +603,9 @@ public class AudioPlayerService : IDisposable
         if (Mode == PlayMode.Shuffle && CurrentTrack is { } old && !SameSong(old, track))
             _shuffleHistory.Push(old);
         _shuffleUpcoming.RemoveAll(t => SameSong(t, track));
-        if (SameSong(_playNext, track)) _playNext = null;
+        // A successful gapless transition may have skipped an unavailable
+        // explicit "play next". Do not keep forcing it back into the queue.
+        if (SameSong(_playNext, track) || SameSong(_preparingNext, track)) _playNext = null;
         _preparingNext = null;
     }
 
@@ -619,6 +629,28 @@ public class AudioPlayerService : IDisposable
         }
         int i = offset - 1 - (_playNext == null ? 0 : 1);
         return i >= 0 && i < _shuffleUpcoming.Count ? _shuffleUpcoming[i] : null;
+    }
+
+    // Snapshot the same order used by gapless preloading, without selecting
+    // an unplayable song or advancing the shuffle history during HTTP requests.
+    internal List<TrackItem> AutomaticCandidates()
+    {
+        var result = new List<TrackItem>(3);
+        for (int offset = 1; offset <= _queue.Count && result.Count < 3; offset++)
+        {
+            var next = PeekNextTrack(offset);
+            if (next == null) break;
+            if (Mode != PlayMode.SingleLoop && _queue.Count > 1 && SameSong(next, CurrentTrack)) continue;
+            if (!result.Any(x => SameSong(x, next))) result.Add(next);
+            if (Mode == PlayMode.SingleLoop) break;
+        }
+        return result;
+    }
+
+    internal void ConsumeSkippedNext(TrackItem skipped)
+    {
+        if (SameSong(skipped, _playNext)) _playNext = null;
+        if (Mode == PlayMode.Shuffle) _shuffleUpcoming.RemoveAll(t => SameSong(t, skipped));
     }
 
     private void QueueEdited()

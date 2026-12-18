@@ -5390,6 +5390,15 @@
 
                                     <CheckBox x:Name="AllowDirectBox" Content="代理连接失败时，允许部分只读查询及封面直连一次" Margin="0,0,0,14" Foreground="{DynamicResource ThemeTextPrimary}" Click="AllowDirect_Click" ToolTip="必须使用代理的网络请保持关闭。不会重试登录、歌单修改或播放上报。"/>
                         <Grid Margin="0,0,0,12">
+                            <StackPanel Margin="0,0,145,0">
+                                <TextBlock Text="窗口呈现方式" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                <TextBlock x:Name="PresentationStatus" TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource GlassDetailText}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="PresentationMode" SelectionChanged="PresentationMode_Changed" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120">
+                                <ComboBoxItem Content="自动"/><ComboBoxItem Content="标准窗口"/><ComboBoxItem Content="分层窗口"/>
+                            </ComboBox>
+                        </Grid>
+                        <Grid Margin="0,0,0,12">
                                         <StackPanel Margin="0,0,150,0">
                                 <TextBlock Text="游戏与后台省内存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                             <TextBlock Text="完全遮挡后再节能。极省会释放更多缓存，恢复时可能需要重新加载图片。"

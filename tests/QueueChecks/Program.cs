@@ -98,8 +98,58 @@ internal static class QueueChecks
         }
     }
 
+    private static async Task CheckAdvance()
+    {
+        var tracks = Enumerable.Range(1, 5).Select(i => new TrackItem { Id = i, Source = MusicSource.Netease }).ToList();
+        using var player = new AudioPlayerService { Mode = PlayMode.Heartbeat };
+        player.SetQueueAndSelect(tracks, tracks[0]);
+        var candidates = player.AutomaticCandidates();
+        Require(candidates.SequenceEqual(tracks.Skip(1).Take(3)) && player.CurrentTrack == tracks[0], "Probing changed selection");
+        int calls = 0;
+        Task<PlaybackResolution> Resolve(TrackItem song, CancellationToken token)
+        {
+            calls++;
+            return Task.FromResult(new PlaybackResolution(new(song.Source, song.Id, AudioQuality.Standard, 0),
+                song.Id == 3 ? "test" : null));
+        }
+        var pick = await CloudLitePlayer.MainWindow.FindPlayableAsync(candidates, Resolve, () => true, default);
+        Require(pick.Index == 1 && calls == 2, "Unavailable song didn't advance");
+        calls = 0;
+        var none = await CloudLitePlayer.MainWindow.FindPlayableAsync(tracks,
+            async (song, ct) => (await Resolve(song, ct)) with { Url = null }, () => true, default);
+        Require(none.Index == -1 && calls == 3, "Retry bound");
+        calls = 0;
+        var obsolete = await CloudLitePlayer.MainWindow.FindPlayableAsync(candidates, Resolve, () => calls == 0, default);
+        Require(obsolete.Index == -1 && calls == 1, "Old queue/session continued");
+        using var cancel = new CancellationTokenSource();
+        try
+        {
+            await CloudLitePlayer.MainWindow.FindPlayableAsync([tracks[2]], (song,ct) =>
+                { cancel.Cancel(); return Resolve(song,ct); }, () => true, cancel.Token);
+            throw new InvalidOperationException("Transport cancellation ignored");
+        }
+        catch (OperationCanceledException) { }
+        player.Mode = PlayMode.SingleLoop;
+        Require(player.AutomaticCandidates().SequenceEqual([tracks[0]]), "Do not skip a single loop");
+        player.Mode = PlayMode.Shuffle;
+        Require(player.AutomaticCandidates().Distinct().Count() == 3 && player.CurrentTrack == tracks[0], "Shuffle probes");
+        player.SetQueueAndSelect(tracks.Take(2),tracks[0]);
+        Require(player.AutomaticCandidates().SequenceEqual([tracks[1]]), "Looped back to finished song");
+        Console.WriteLine("PASS bounded advance, shuffle, single loop, stale queue, cancellation and no duplicates");
+    }
+
     private static void Main()
     {
+        CheckAdvance().GetAwaiter().GetResult();
+        Require(CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false) &&
+            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",60,2,false,false,false) &&
+            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,true,false,false) &&
+            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,true,false) &&
+            !CloudLitePlayer.MainWindow.UseLayeredWindow("Standard",160,2,false,false,false) &&
+            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false,true) &&
+            CloudLitePlayer.MainWindow.UseLayeredWindow("Layered",160,2,false,false,false,true) &&
+            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,1,false,false,false) &&
+            !CloudLitePlayer.MainWindow.UseLayeredWindow("Layered",160,2,false,false,true), "Presentation routing");
         UltraChecks.Run().GetAwaiter().GetResult();
         CrossChecks.Run().GetAwaiter().GetResult();
         ListeningChecks.Run().GetAwaiter().GetResult();

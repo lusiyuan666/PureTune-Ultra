@@ -586,6 +586,29 @@ public partial class MainWindow
         Check(Title == BuildInfo.Product && TaskbarItemInfo.Description == BuildInfo.Product &&
             TaskbarItemInfo.ThumbButtonInfos.All(b => !b.IsEnabled), "Queue reset retained media metadata");
         Console.WriteLine("PASS taskbar metadata, gapless playback, refreshed tags and queue reset");
+        _player.PauseFadeMs = 0;
+        _player.Mode = PlayMode.Sequential;
+        var absent = new TrackItem { Id=44401, Source=MusicSource.Local, Name="Missing", LocalFilePath=Path.Combine(dir,"missing.wav") };
+        var after = new TrackItem { Id=44402, Source=MusicSource.Local, Name="Playable", LocalFilePath=wav, DurationMs=100000 };
+        _player.SetQueueAndSelect([track,absent,after], track);
+        var opened = _player.PlayUrlAsync(track, wav, true, startPosition:TimeSpan.FromSeconds(99.6));
+        wait.Restart();
+        while (wait.ElapsedMilliseconds < 5500 && (!ReferenceEquals(_player.CurrentTrack,after) || !_player.IsPlaying)) Pump(30);
+        Check(opened.IsCompletedSuccessfully && _player.IsPlaying && ReferenceEquals(_player.CurrentTrack,after),
+            "Natural end failed to skip unavailable track");
+        Pump(550);
+        _player.TogglePlayPause();
+        var paused = _player.Position;
+        Pump(700);
+        Check(paused.TotalMilliseconds > 100 && _player.Position == paused, "Paused output buffer drift");
+        _player.Seek(TimeSpan.FromSeconds(15));
+        Pump(250);
+        Check(_player.Position == TimeSpan.FromSeconds(15), "Seek while paused");
+        _player.TogglePlayPause();
+        Pump(900);
+        Check(_player.IsPlaying && _player.Position.TotalSeconds is > 15.2 and < 17, "Resume after paused seek");
+        Console.WriteLine($"PASS natural end skipped missing file, pause held at {paused.TotalSeconds:F3}s, seek and resume");
+        _player.StopImmediatelyForSwitch();
         Console.WriteLine("PASS isolated playback");
     }
 }
