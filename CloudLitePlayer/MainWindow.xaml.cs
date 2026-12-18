@@ -140,6 +140,7 @@ public partial class MainWindow : Window
     private bool _isFetchingHeartbeatBatch;
     private List<LyricLine> _lyrics = [];
     private bool _lyricsBound;
+    private bool _initialLyricPlacement;
     private (MusicSource Source, long Id)? _lastUiTrack;
     private readonly Dictionary<string, List<TrackItem>> _playlistMemoryCache = new();
     private HashSet<long> _likedSongIds = [];
@@ -5840,6 +5841,7 @@ public partial class MainWindow : Window
     {
         CancelLyricCue();
         _lyricsBound = true;
+        _initialLyricPlacement = true;
         _activeLyricIndex = -1;
         _wordClock.Stop();
         EndLyricBrowse(recenter: false);
@@ -6436,14 +6438,19 @@ public partial class MainWindow : Window
     private void ScrollLyricToCenter(int index)
     {
         if ((uint)index >= (uint)_lyrics.Count || !_isLyricsViewOpen || _isCoverFocusMode) return;
+        if (!LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
         CancelWheelScroll(LyricsScrollViewer);
+        if (_initialLyricPlacement)
+        {
+            _initialLyricPlacement = false;
+            if (_lyricFollow.PlaceInitial(LyricsItemsControl, LyricsScrollViewer, _lyricRows, index)) return;
+        }
         int maxDuration = 620;
         if (index + 1 < _lyrics.Count)
         {
             double nextCueMs = (_lyrics[index + 1].Time - _lyrics[index].Time).TotalMilliseconds;
             maxDuration = (int)Math.Clamp(nextCueMs * 0.74, 150, maxDuration);
         }
-        if (!LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
         if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement { ActualHeight: > 0 })
         {
             // A seek may land far outside the realized viewport. Let the panel measure the target before centering.
@@ -6522,6 +6529,10 @@ public partial class MainWindow : Window
         ImmersiveLyricsLayer.Opacity = opacity;
         LyricsLayerTranslate.Y = y;
         ImmersiveLyricsLayer.Visibility = Visibility.Visible;
+        // Keep the original whole-page entrance. The first lyric must already be in place
+        // when opacity starts rising, even on a reversal or a mid-song resume.
+        if (opening && _initialLyricPlacement && !_browsingLyrics)
+            ScrollLyricToCenter(Math.Max(0, _activeLyricIndex));
 
         // 退场末段先降到零，再结束位移，避免最后一帧仍能看到整页歌词。
         var fade = new DoubleAnimation(opacity, targetOpacity, TimeSpan.FromMilliseconds(opening ? 240 : 190))
@@ -6558,6 +6569,7 @@ public partial class MainWindow : Window
         ClosePlayerFlyouts();
         EndBatchForNavigation();
         _isLyricsViewOpen = true;
+        _initialLyricPlacement = true;
         EndQueueFill();
         UpdateFlowMotion();
         int animGen = ++_lyricsTransitionGeneration;

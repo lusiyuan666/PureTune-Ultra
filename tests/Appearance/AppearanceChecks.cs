@@ -988,8 +988,58 @@ public partial class MainWindow
             Translation="Translation", ShowTranslation=i%3==0
         }).ToList();
         _lyricsBound = false;
-        OpenLyricsView_Click(this,new RoutedEventArgs());
-        Pump(680);
+        _pendingResumeTrack = new TrackItem { Source=MusicSource.Local, Id=902, Name="Resume", DurationMs=720000 };
+        _lyricOffset = TimeSpan.Zero;
+        void CheckEntrance(int expected, Action show)
+        {
+            _pendingResumeSeconds = expected*2 + 0.4;
+            double worst = 0;
+            int visible = 0, partial = 0, missing = 0;
+            void OnFrame(object? sender, EventArgs args)
+            {
+                if (!ImmersiveLyricsLayer.IsVisible || ImmersiveLyricsLayer.Opacity <= 0) return;
+                visible++;
+                if (ImmersiveLyricsLayer.Opacity < 1) partial++;
+                if (_activeLyricIndex != expected ||
+                    LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(expected) is not FrameworkElement { ActualHeight: > 0 } row)
+                {
+                    missing++;
+                    return;
+                }
+                double y = row.TranslatePoint(new Point(), LyricsScrollViewer).Y + row.ActualHeight/2;
+                worst = Math.Max(worst, Math.Abs(y - LyricsScrollViewer.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight));
+            }
+            CompositionTarget.Rendering += OnFrame;
+            try { show(); Pump(550); }
+            finally { CompositionTarget.Rendering -= OnFrame; }
+            Console.WriteLine($"entrance line={expected} visible={visible} fade={partial} missing={missing} maxError={worst:F2}");
+            AssertLook(visible > 0 && partial > 0 && missing == 0 && worst < 2, $"initial lyric placement {expected}");
+        }
+        CheckEntrance(176, () => OpenLyricsView_Click(this,new RoutedEventArgs()));
+        CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(75);
+        CheckEntrance(292, () => OpenLyricsView_Click(this,new RoutedEventArgs()));
+        CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(340);
+
+        var receivedLyrics = _lyrics;
+        _lyrics = [];
+        _lyricsBound = false;
+        OpenLyricsView_Click(this,new RoutedEventArgs()); Pump(85);
+        CheckEntrance(62, () =>
+        {
+            _lyrics = receivedLyrics;
+            BindLyricsToVisualTree();
+            UpdateActiveLyric(LyricPlaybackPosition);
+        });
+        _pendingResumeSeconds = 63*2 + 0.4;
+        UpdateActiveLyric(LyricPlaybackPosition);
+        Pump(70);
+        var following = LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(63) as FrameworkElement;
+        AssertLook(following?.RenderTransform is TranslateTransform { HasAnimatedProperties: true },
+            "preserve normal cue-to-cue motion after opening");
+        Pump(650);
+        _pendingResumeTrack = null;
+        _pendingResumeSeconds = 0;
+        Console.WriteLine("PASS initial placement on resume, reversed close, late lyrics and subsequent motion");
         foreach (int index in new[]{62,292,0,349,148,5})
         {
             _activeLyricIndex=index;

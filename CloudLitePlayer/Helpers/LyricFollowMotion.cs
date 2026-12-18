@@ -8,6 +8,7 @@ namespace CloudLitePlayer.Helpers;
 internal sealed class LyricFollowMotion
 {
     internal const double FocusHeight = 0.43;
+    private const double PositionTolerance = 0.9;
     private static readonly KeySpline Settle = CreateSpline();
     private readonly Dictionary<FrameworkElement, TranslateTransform> _moving = [];
     private FrameworkElement? _anchor;
@@ -24,7 +25,7 @@ internal sealed class LyricFollowMotion
         double y = _anchor.TranslatePoint(new Point(), viewer).Y;
         if (_moving.TryGetValue(_anchor, out var shift)) y -= shift.Y;
         double error = y + _anchor.ActualHeight / 2 - viewer.ViewportHeight * FocusHeight;
-        if (Math.Abs(error) > 0.9)
+        if (Math.Abs(error) > PositionTolerance)
             viewer.ScrollToVerticalOffset(Math.Clamp(viewer.VerticalOffset + error, 0, viewer.ScrollableHeight));
     }
 
@@ -33,6 +34,39 @@ internal sealed class LyricFollowMotion
         var spline = new KeySpline(0.24, 0.04, 0.19, 1);
         spline.Freeze();
         return spline;
+    }
+
+    // Position a newly bound viewport without the staggered motion used between consecutive cues.
+    internal bool PlaceInitial(ItemsControl items, ScrollViewer viewer, VirtualizingStackPanel panel, int index)
+    {
+        Clear();
+        viewer.UpdateLayout();
+        if (panel.ViewportHeight <= 1) return false;
+        if (items.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement { ActualHeight: > 0 })
+        {
+            panel.BringIndexIntoViewPublic(index);
+            viewer.UpdateLayout();
+        }
+
+        // The panel's pixel offset is current after layout. ScrollViewer can still report
+        // the previous offset while wrapped/translated rows replace estimated heights.
+        const int maxAdjustments = 3;
+        for (int pass = 0; ; pass++)
+        {
+            if (items.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement { ActualHeight: > 0 } row)
+                return false;
+            double delta = row.TranslatePoint(new Point(), viewer).Y + row.ActualHeight / 2 -
+                panel.ViewportHeight * FocusHeight;
+            if (Math.Abs(delta) < PositionTolerance || pass == maxAdjustments)
+            {
+                _anchor = row;
+                _anchorIndex = index;
+                _corrections = 6;
+                return true;
+            }
+            panel.SetVerticalOffset(Math.Max(0, panel.VerticalOffset + delta));
+            viewer.UpdateLayout();
+        }
     }
 
     internal void Follow(ItemsControl items, ScrollViewer viewer, int index, int maxDurationMs, int fps)
@@ -48,7 +82,7 @@ internal sealed class LyricFollowMotion
         double target = Math.Clamp(oldOffset + top + anchor.ActualHeight / 2 -
             viewer.ViewportHeight * FocusHeight, 0, viewer.ScrollableHeight);
         double delta = target - oldOffset;
-        if (Math.Abs(delta) < 0.5 && anchor == _anchor) return;
+        if (Math.Abs(delta) < PositionTolerance && anchor == _anchor) return;
 
         // Adjacent rows can be taller than the seek cap when phonetics and
         // translations wrap. Preserve their full displacement, including any
