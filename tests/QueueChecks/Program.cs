@@ -95,6 +95,29 @@ internal static class QueueChecks
             Require(motion.OffsetAt(23) == 0 && motion.Finished, "wheel overshot beginning");
             motion.Add(900, 0, 799.8, 24);
             Require(motion.OffsetAt(25) == 799.8 && motion.Finished, "fractional bottom unreachable");
+
+            var timed = new WheelScrollMotion(false, 0, null, new WheelInputCadence(), dpi);
+            var reference = new WheelScrollMotion(false, 0, null, new WheelInputCadence(), dpi);
+            timed.Add(step, 0, 800, 0);
+            reference.Add(step, 0, 800, 0);
+            for (int i = 0; i < 50; ++i)
+            {
+                double t = i / 160d;
+                // An early and a late callback can arrive in the same UI tick.
+                double actual = timed.OffsetAtFrame(TimeSpan.FromSeconds(t), t + (i % 2) / 160d, 160);
+                Require(Math.Abs(actual - reference.OffsetAt(t)) < 0.001, "presentation clock drift");
+            }
+            timed.Add(step, expected, 800, 0.34);
+            Require(timed.OffsetAtFrame(TimeSpan.FromSeconds(.32), .34, 160) >= expected, "new step before its start");
+            timed.OffsetAtFrame(TimeSpan.FromSeconds(2), 2, 160);
+            Require(timed.Finished, "suspended panel has pending scroll");
+            timed.Add(-step, timed.OffsetAt(2), 800, 2);
+            timed.OffsetAtFrame(TimeSpan.FromSeconds(2), 2, 160);
+            double afterHitch = timed.OffsetAtFrame(TimeSpan.FromSeconds(2.025), 2.025, 160);
+            Require(Math.Abs(afterHitch - timed.OffsetAt(2.0125)) < 0.001, "skipped panel frames caused jump");
+            timed.Add(step, afterHitch, 800, 2.025);
+            Require(timed.OffsetAtFrame(TimeSpan.FromSeconds(2.03125), 2.03125, 160) > afterHitch,
+                "wheel reversal stalled after a missed frame");
         }
     }
 

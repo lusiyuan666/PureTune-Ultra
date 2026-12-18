@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Threading;
+using CloudLitePlayer.Helpers;
 
 namespace CloudLitePlayer;
 
@@ -50,7 +51,21 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
             // An input event can win the race. Never collapse a newly opened view.
-            if (layer.Visibility == Visibility.Hidden) layer.Visibility = Visibility.Collapsed;
+            if (layer.Visibility == Visibility.Hidden)
+            {
+                // Realize just the window around playback while idle. Opening still
+                // resolves the actual cue, including any seek since this one-shot pass.
+                if (layer == ImmersiveLyricsLayer && !PlaybackVisualsSuspended && !_isLyricsViewOpen &&
+                    _lyricsBound && _lyrics.Count > 0 && !_isReallyExiting)
+                {
+                    int index = Math.Max(0, FindActiveLyric(LyricPlaybackPosition));
+                    if (index < LyricsItemsControl.Items.Count &&
+                        _lyricFollow.PlaceInitial(LyricsItemsControl, LyricsScrollViewer, _lyricRows, index) &&
+                        LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement row)
+                        FindDescendant<KaraokeText>(row)?.Prepare();
+                }
+                if (layer.Visibility == Visibility.Hidden) layer.Visibility = Visibility.Collapsed;
+            }
             QueueViewWarmup();
         }));
     }
@@ -58,6 +73,7 @@ public partial class MainWindow
     private void DropHiddenLyrics()
     {
         if (_isLyricsViewOpen || ImmersiveLyricsLayer.Visibility == Visibility.Visible) return;
+        _lyricFollow.Clear();
         if (LyricsItemsControl.ItemsSource != null) LyricsItemsControl.ItemsSource = null;
         _lyricsBound = false;
     }

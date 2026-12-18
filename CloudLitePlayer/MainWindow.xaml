@@ -4504,14 +4504,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="打开歌词页时直接对齐当前行" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="修复打开时歌词先出现在别处再跳到当前行的问题。保留整页淡入、上移和播放时的逐行滚动。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="恢复经典歌词入场动画" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="从当前句开始，歌词随页面淡入并依次滑到位。收起途中重开或歌词稍后加载时，直接接上播放进度。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="统一的偏好设置" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="窗口呈现、启动方式和歌词显示使用同款圆角菜单。代理回退与自动续播改用滑动开关。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="设置与皮肤滚动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="滚动条与内容同步移动。连续滚动和反向滚动按屏幕刷新节奏计算位置。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="高分屏窗口显示" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="缩放达到 150% 时，自动模式优先使用标准窗口。保留原来的玻璃和动画，也可手动选择分层窗口。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="提前准备当前歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="播放器在前台空闲时准备当前句附近的歌词，打开时再核对进度，保留原有的景深和逐字高亮。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 

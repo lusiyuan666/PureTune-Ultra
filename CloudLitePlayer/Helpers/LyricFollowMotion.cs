@@ -36,8 +36,9 @@ internal sealed class LyricFollowMotion
         return spline;
     }
 
-    // Position a newly bound viewport without the staggered motion used between consecutive cues.
-    internal bool PlaceInitial(ItemsControl items, ScrollViewer viewer, VirtualizingStackPanel panel, int index)
+    // Resolve variable row heights before starting an optional entrance at the final scroll offset.
+    internal bool PlaceInitial(ItemsControl items, ScrollViewer viewer, VirtualizingStackPanel panel, int index,
+        int entranceMs = 0, int fps = 60)
     {
         Clear();
         viewer.UpdateLayout();
@@ -62,6 +63,10 @@ internal sealed class LyricFollowMotion
                 _anchor = row;
                 _anchorIndex = index;
                 _corrections = 6;
+                // The scroll position is final before the first visible frame. Only the
+                // rows move, using the same short stagger as a non-adjacent lyric cue.
+                if (entranceMs > 0 && index > 0 && Math.Abs(delta) < PositionTolerance)
+                    AnimateRows(items, viewer, index, panel.VerticalOffset, entranceMs, fps);
                 return true;
             }
             panel.SetVerticalOffset(Math.Max(0, panel.VerticalOffset + delta));
@@ -100,6 +105,14 @@ internal sealed class LyricFollowMotion
         _anchorIndex = index;
         _corrections = 6;
 
+        AnimateRows(items, viewer, index, delta, maxDurationMs, fps, adjacent, offsets, carry, pendingScroll: delta);
+        viewer.ScrollToVerticalOffset(target);
+    }
+
+    private void AnimateRows(ItemsControl items, ScrollViewer viewer, int index, double delta, int maxDurationMs,
+        int fps, bool adjacent = false, Dictionary<FrameworkElement, double>? offsets = null,
+        double carry = 0, double pendingScroll = 0)
+    {
         // A distant seek still lands near the new cue instead of traversing the song.
         double limit = Math.Min(220, viewer.ViewportHeight * 0.35);
         double shift = adjacent ? delta : Math.Clamp(delta, -limit, limit);
@@ -116,10 +129,10 @@ internal sealed class LyricFollowMotion
         {
             if (items.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement row)
                 return false;
-            double finalTop = row.TranslatePoint(new Point(), viewer).Y - delta;
+            double finalTop = row.TranslatePoint(new Point(), viewer).Y - pendingScroll;
             if (finalTop > viewer.ViewportHeight + margin || finalTop + row.ActualHeight < -margin)
                 return false;
-            double start = shift + offsets.GetValueOrDefault(row);
+            double start = shift + (offsets?.GetValueOrDefault(row) ?? 0);
             if (!adjacent) start = Math.Clamp(start, -limit, limit);
             if (Math.Abs(start) < 0.25) return true;
 
@@ -148,7 +161,6 @@ internal sealed class LyricFollowMotion
         {
             if (!AnimateRow(i)) break;
         }
-        viewer.ScrollToVerticalOffset(target);
     }
 
     internal double Interrupt(ScrollViewer viewer)
@@ -162,7 +174,7 @@ internal sealed class LyricFollowMotion
         return offset;
     }
 
-    private void Clear()
+    internal void Clear()
     {
         foreach (var move in _moving.Values)
             move.BeginAnimation(TranslateTransform.YProperty, null);

@@ -30,9 +30,35 @@ internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, T
         if (next != _target)
         {
             double duration = cadence?.Duration(now, delta) ?? (Horizontal ? 0.23 : 0.175);
-            _steps.Add((now, next - _target, duration));
+            // Keep new detents (especially reversals) on the same clock as the
+            // in-flight movement after a delayed frame.
+            double start = _previousFrame.HasValue ? _frameSeconds + (now - _lastTickSeconds) : now;
+            _steps.Add((start, next - _target, duration));
         }
         _target = next;
+    }
+
+    // WPF can deliver two rendering callbacks back-to-back after a busy UI tick.
+    // Use their intended display times so the panel does not race ahead and then stall.
+    private TimeSpan? _previousFrame;
+    private double _frameSeconds;
+    private double _lastTickSeconds;
+
+    internal double OffsetAtFrame(TimeSpan frame, double now, int refreshHz)
+    {
+        double elapsed = _previousFrame is { } previous ? (frame - previous).TotalSeconds : 0;
+        _previousFrame = frame;
+        _lastTickSeconds = now;
+        if (elapsed <= 0 || elapsed >= 0.1)
+            _frameSeconds = now;
+        else
+        {
+            // Bound a single hitch to two refresh periods, without accumulating
+            // a long tail when the renderer is consistently slower than the screen.
+            double step = Math.Min(elapsed, 2d / Math.Max(1, refreshHz));
+            _frameSeconds = Math.Clamp(_frameSeconds + step, now - 0.025, now + 0.025);
+        }
+        return OffsetAt(_frameSeconds);
     }
 
     internal double OffsetAt(double now)
@@ -41,7 +67,7 @@ internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, T
         for (int i = _steps.Count - 1; i >= 0; i--)
         {
             var (start, distance, duration) = _steps[i];
-            double progress = (now - start) / duration;
+            double progress = Math.Max(0, (now - start) / duration);
             if (progress >= 1)
                 _steps.RemoveAt(i);
             else

@@ -146,7 +146,7 @@ public partial class MainWindow
     private void RefreshLiveMemoryLabel()
     {
         if (!CanSampleUsage) { _usageTimer?.Stop(); return; }
-        if (_inSizeMove) return;
+        if (_inSizeMove || _globalSmoothScrolls.ContainsKey(SettingsScroll)) return;
         try
         {
             using var proc = Process.GetCurrentProcess();

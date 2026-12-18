@@ -87,7 +87,10 @@ public partial class MainWindow
         var page=(Helpers.PanningScrollPresenter)viewer.Content;
         AssertLook(Math.Abs(page.VerticalOffset-viewer.VerticalOffset)<.01,"wheel offset stale");
         AddWheelScroll(viewer,100,false);
-        pump(60);
+        var beforeWheel = viewer.VerticalOffset;
+        pump(78);
+        AssertLook(viewer.VerticalOffset > beforeWheel && viewer.VerticalOffset < beforeWheel + 100,
+            "scroll thumb follows moving content " + viewer.Name);
         CancelWheelScroll(viewer);
         pump(65);
         AssertLook(Math.Abs(page.VerticalOffset-viewer.VerticalOffset)<.01,"interrupted wheel offset");
@@ -990,11 +993,13 @@ public partial class MainWindow
         _lyricsBound = false;
         _pendingResumeTrack = new TrackItem { Source=MusicSource.Local, Id=902, Name="Resume", DurationMs=720000 };
         _lyricOffset = TimeSpan.Zero;
-        void CheckEntrance(int expected, Action show)
+        void CheckEntrance(int expected, Action show, bool slideRows = false)
         {
             _pendingResumeSeconds = expected*2 + 0.4;
-            double worst = 0;
+            double worst = 0, peak = 0, last = double.PositiveInfinity;
             int visible = 0, partial = 0, missing = 0;
+            bool staggered = false;
+            bool monotonic = true;
             void OnFrame(object? sender, EventArgs args)
             {
                 if (!ImmersiveLyricsLayer.IsVisible || ImmersiveLyricsLayer.Opacity <= 0) return;
@@ -1007,17 +1012,33 @@ public partial class MainWindow
                     return;
                 }
                 double y = row.TranslatePoint(new Point(), LyricsScrollViewer).Y + row.ActualHeight/2;
-                worst = Math.Max(worst, Math.Abs(y - LyricsScrollViewer.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight));
+                double shift = (row.RenderTransform as TranslateTransform)?.Y ?? 0;
+                // Remove just the intentional translation. Any change to the underlying
+                // focus or realization is still a failed frame, even during fade-in.
+                double focus = LyricsScrollViewer.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight;
+                worst = Math.Max(worst, Math.Abs(y - shift - focus));
+                double limit = Math.Min(220, LyricsScrollViewer.ViewportHeight * 0.35);
+                monotonic &= shift >= -0.01 && shift <= last + 0.01 && shift <= limit + 0.01;
+                last = shift;
+                peak = Math.Max(peak, shift);
+                if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(expected + 1) is
+                    FrameworkElement { RenderTransform: TranslateTransform next } && next.Y > shift + 1)
+                    staggered = true;
             }
             CompositionTarget.Rendering += OnFrame;
-            try { show(); Pump(550); }
+            try { show(); Pump(650); }
             finally { CompositionTarget.Rendering -= OnFrame; }
-            Console.WriteLine($"entrance line={expected} visible={visible} fade={partial} missing={missing} maxError={worst:F2}");
+            Console.WriteLine($"entrance line={expected} visible={visible} fade={partial} missing={missing} travel={peak:F2} maxError={worst:F2}");
             AssertLook(visible > 0 && partial > 0 && missing == 0 && worst < 2, $"initial lyric placement {expected}");
+            AssertLook(monotonic && last < 0.1 && (slideRows ? peak > 20 && staggered : peak < 0.1),
+                $"entry motion or unwanted replay {expected}");
         }
-        CheckEntrance(176, () => OpenLyricsView_Click(this,new RoutedEventArgs()));
+        CheckEntrance(176, () => OpenLyricsView_Click(this,new RoutedEventArgs()), slideRows: true);
         CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(75);
         CheckEntrance(292, () => OpenLyricsView_Click(this,new RoutedEventArgs()));
+        CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(340);
+
+        CheckEntrance(0, () => OpenLyricsView_Click(this,new RoutedEventArgs()));
         CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(340);
 
         var receivedLyrics = _lyrics;

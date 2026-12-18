@@ -6435,21 +6435,22 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ScrollLyricToCenter(int index)
+    private void ScrollLyricToCenter(int index, bool entering = false)
     {
         if ((uint)index >= (uint)_lyrics.Count || !_isLyricsViewOpen || _isCoverFocusMode) return;
         if (!LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
         CancelWheelScroll(LyricsScrollViewer);
-        if (_initialLyricPlacement)
-        {
-            _initialLyricPlacement = false;
-            if (_lyricFollow.PlaceInitial(LyricsItemsControl, LyricsScrollViewer, _lyricRows, index)) return;
-        }
         int maxDuration = 620;
         if (index + 1 < _lyrics.Count)
         {
             double nextCueMs = (_lyrics[index + 1].Time - _lyrics[index].Time).TotalMilliseconds;
             maxDuration = (int)Math.Clamp(nextCueMs * 0.74, 150, maxDuration);
+        }
+        if (_initialLyricPlacement)
+        {
+            _initialLyricPlacement = false;
+            if (_lyricFollow.PlaceInitial(LyricsItemsControl, LyricsScrollViewer, _lyricRows, index,
+                entering ? maxDuration : 0, EffectiveAnimationFps)) return;
         }
         if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement { ActualHeight: > 0 })
         {
@@ -6529,10 +6530,9 @@ public partial class MainWindow : Window
         ImmersiveLyricsLayer.Opacity = opacity;
         LyricsLayerTranslate.Y = y;
         ImmersiveLyricsLayer.Visibility = Visibility.Visible;
-        // Keep the original whole-page entrance. The first lyric must already be in place
-        // when opacity starts rising, even on a reversal or a mid-song resume.
+        // Reversals continue the visible page. A late lyric binding also uses placement only.
         if (opening && _initialLyricPlacement && !_browsingLyrics)
-            ScrollLyricToCenter(Math.Max(0, _activeLyricIndex));
+            ScrollLyricToCenter(Math.Max(0, _activeLyricIndex), entering: hidden);
 
         // 退场末段先降到零，再结束位移，避免最后一帧仍能看到整页歌词。
         var fade = new DoubleAnimation(opacity, targetOpacity, TimeSpan.FromMilliseconds(opening ? 240 : 190))
@@ -6795,6 +6795,7 @@ public partial class MainWindow : Window
             BigCoverPrevImage.Source = null;
             BigCoverImage.Source = MiniCoverImage.Source;
             DropHiddenLyrics();
+            QueueViewWarmup();
         });
     }
 
@@ -8252,7 +8253,6 @@ public partial class MainWindow : Window
             {
                 _qq.TrimLyrics(deep ? 0 : 3);
             }
-            SetPanelCache(false);
             // A covered window can be uncovered at any time. Keep its last
             // frame intact and detach artwork only when truly hidden.
             if (_isInLowPowerBackground)
@@ -8370,7 +8370,6 @@ public partial class MainWindow : Window
         _pendingImageRelease = 0;
         _imageCache.SetBackgroundBudget(false);
         AsyncImage.ResumeArtwork();
-        if (_isSettingsOpen) SetPanelCache(true);
         VisibleComments?.Resume();
         AnimatePlaybackBars = _player.IsPlaying;
         RestoreAmbientClock();
@@ -9344,23 +9343,8 @@ public partial class MainWindow : Window
     private void WhatsNewBackdrop_MouseDown(object sender, MouseButtonEventArgs e) => CloseWhatsNew_Click(sender, e);
     private void WhatsNewCard_MouseDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
 
-    // Cache only the moving content. The glass surface stays live and pinned to
-    // the window. Cap the texture at 16 MiB and avoid software rendering paths.
-    private void SetPanelCache(bool active)
-    {
-        if (SettingsScroll.Content is not PanningScrollPresenter { Child: UIElement body } page) return;
-        bool eligible = active && _isSettingsOpen && SettingsScroll.IsVisible && !PlaybackVisualsSuspended &&
-                        (RenderCapability.Tier >> 16) >= 2 && RenderOptions.ProcessRenderMode != RenderMode.SoftwareOnly;
-        if (eligible)
-        {
-            var dpi = VisualTreeHelper.GetDpi(page);
-            double w = page.ViewportWidth * dpi.DpiScaleX, h = page.ExtentHeight * dpi.DpiScaleY;
-            eligible = w > 0 && h > 0 && h <= 4096 && w * h <= 4194304;
-        }
-        if (!eligible) body.CacheMode = null;
-        else body.CacheMode ??= new BitmapCache { SnapsToDevicePixels = true, EnableClearType = !_lowDpiText };
-    }
-
+    // Cache the viewport during the fade only. A tall panel bitmap would be
+    // invalidated by hover and live labels while the user scrolls.
     private void SettingsBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_isSettingsOpen)
@@ -9378,11 +9362,7 @@ public partial class MainWindow : Window
         var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = SharedEaseOutQuart };
         fadeIn.Completed += (_, _) =>
         {
-            if (_isSettingsOpen)
-            {
-                SettingsContent.CacheMode = null;
-                SetPanelCache(true);
-            }
+            if (_isSettingsOpen) SettingsContent.CacheMode = null;
         };
         SettingsOverlay.BeginAnimation(OpacityProperty, fadeIn);
         SettingsCardTranslate.BeginAnimation(TranslateTransform.YProperty,
@@ -9469,7 +9449,6 @@ public partial class MainWindow : Window
         else FlushAppearance();
         _isSettingsOpen = false;
         _usageTimer?.Stop();
-        SetPanelCache(false);
         CancelWheelScroll(SettingsScroll);
         CancelWheelScroll(SkinScroll);
 
@@ -11393,25 +11372,22 @@ public partial class MainWindow : Window
         var frame = ((RenderingEventArgs)e).RenderingTime;
         if (_lastWheelFrame == frame) return;
         _lastWheelFrame = frame;
-        AdvanceWheelScroll(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+        AdvanceWheelScroll(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency, frame);
     }
 
-    private void AdvanceWheelScroll(double now)
+    private void AdvanceWheelScroll(double now, TimeSpan? frame = null)
     {
         foreach (var (viewer, motion) in _globalSmoothScrolls)
         {
             if (viewer.IsVisible)
             {
-                double next = motion.OffsetAt(now);
+                double next = frame.HasValue && (viewer == SettingsScroll || viewer == SkinScroll)
+                    ? motion.OffsetAtFrame(frame.Value, now, EffectiveAnimationFps)
+                    : motion.OffsetAt(now);
                 if (motion.Horizontal)
                     viewer.ScrollToHorizontalOffset(Math.Clamp(next, 0, viewer.ScrollableWidth));
                 else if (viewer.Content is PanningScrollPresenter page)
-                {
-                    if (viewer == SettingsScroll || viewer == SkinScroll)
-                        page.PanWheel(next, motion.Finished);
-                    else
-                        page.SetVerticalOffset(next);
-                }
+                    page.SetVerticalOffset(next);
                 else if (motion.TrackPanel is { } panel)
                 {
                     panel.Display(Math.Clamp(next, 0, viewer.ScrollableHeight), motion.Finished);
@@ -11422,7 +11398,6 @@ public partial class MainWindow : Window
             }
             else
             {
-                (viewer.Content as PanningScrollPresenter)?.CommitWheel();
                 motion.TrackPanel?.Stop();
             }
             if (motion.Finished || !viewer.IsVisible)
@@ -11436,11 +11411,8 @@ public partial class MainWindow : Window
     {
         _wheelGeneration++;
         CompositionTarget.Rendering -= OnGlobalSmoothScrollRendering;
-        foreach (var (viewer, motion) in _globalSmoothScrolls)
-        {
-            (viewer.Content as PanningScrollPresenter)?.CommitWheel();
+        foreach (var motion in _globalSmoothScrolls.Values)
             motion.TrackPanel?.Stop();
-        }
         _globalSmoothScrolls.Clear();
         _lastWheelFrame = null;
     }
@@ -11449,7 +11421,6 @@ public partial class MainWindow : Window
     {
         if (_globalSmoothScrolls.Remove(viewer, out var motion))
         {
-            (viewer.Content as PanningScrollPresenter)?.CommitWheel();
             motion.TrackPanel?.Stop();
             if (_globalSmoothScrolls.Count == 0)
                 StopWheelScrolling();
