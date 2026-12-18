@@ -111,7 +111,13 @@ public partial class MainWindow
             }
 
             var visible = _detail?.Songs ?? _localMusicTracks;
-            ViewTitleText.Text = _detail?.Name ?? "本地音乐";
+            if (page.Section == LocalSection.Songs && _libraryRule.Length != 0)
+            {
+                string rule = _libraryRule;
+                visible = await Task.Run(() => LocalLocations.Filter(visible, rule).ToList(), ct);
+                if (ct.IsCancellationRequested || _activeViewKey != "local_music") return;
+            }
+            ViewTitleText.Text = _detail?.Name ?? (page.Section == LocalSection.Songs && _libraryRule.Length > 0 ? $"本地音乐 · {_libraryRule}" : "本地音乐");
             var prefix = _detail is { IsArtist: false } ? _detail.Subtitle + " · " : "";
             ViewSubtitleText.Text = $"{prefix}共 {visible.Count} 首" + (_detail == null ? " · 文件保留在原位置" : "");
             if (_detail != null)
@@ -163,6 +169,7 @@ public partial class MainWindow
             ? Visibility.Collapsed : Visibility.Visible;
         LocalMusicToolbar.Visibility = local && !detail ? Visibility.Visible : Visibility.Collapsed;
         ClearLocalMusicBtn.IsEnabled = !_importingLocalMusic && _localMusicTracks.Count > 0;
+        ClearLocalMusicBtn.Visibility = local && _libraryRule.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
         LocalCount.Visibility = LocalCards.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
         HeroTitles.Visibility = TrackActions.Visibility = TrackColumns.Visibility = TracksListBox.Visibility =
             grid ? Visibility.Collapsed : Visibility.Visible;

@@ -95,6 +95,12 @@ internal static class LocalMusicChecks
             var song = batch.Tracks.Single();
             Check(LocalLyricsMatcher.Query(song) == "曲名 歌手", "Extract artist and title from file name");
             Check(LocalArtwork.ReadPictures(song.CoverUrl).Single().SequenceEqual(art), "Adjacent artwork");
+            var artFile = Path.Combine(dir, "cover.jpg");
+            File.Delete(artFile);
+            Check(!LocalArtwork.ReadPictures(song.CoverUrl).Any(), "Missing cover");
+            using (var huge = File.Create(artFile)) huge.SetLength(16 * 1024 * 1024 + 1);
+            Check(!LocalArtwork.ReadPictures(song.CoverUrl).Any(), "Oversized cover");
+            File.WriteAllBytes(artFile, art);
             Check(!LocalArtwork.ReadPictures("local-art:" + file).Any(), "No arbitrary file URI");
             Check((await library.ImportAsync([file], false)).DuplicateCount == 1, "Duplicate import");
             await CheckMappedThumbnails(dir);

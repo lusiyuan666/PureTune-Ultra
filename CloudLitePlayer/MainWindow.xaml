@@ -629,6 +629,15 @@
                             </Border>
                         </WrapPanel>
                         <!-- Top Category Tag -->
+                                    <WrapPanel Grid.Row="0" x:Name="DeviceBar" Visibility="Collapsed" VerticalAlignment="Center">
+                                        <ComboBox x:Name="DeviceSelector" DisplayMemberPath="Name" MinWidth="96" MaxWidth="168" FontSize="12" VerticalAlignment="Center" SelectionChanged="DeviceChanged"/>
+                                        <Border CornerRadius="13" Background="{DynamicResource ThemeSurfaceBrush}" Margin="6,2"><TextBox x:Name="DeviceName" Width="118" BorderThickness="0" Padding="9,6" FontSize="12" MaxLength="40" Background="Transparent" Foreground="{DynamicResource ThemeTextPrimary}" ToolTip="输入新建或重命名的歌单名称" AutomationProperties.Name="本机歌单名称"/></Border>
+                                        <Button Content="新建" Tag="new" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
+                                        <Button Content="重命名" Tag="rename" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
+                                        <Button Content="删除" Tag="delete" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
+                                        <Button Content="导出" Tag="export" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
+                                        <Button Content="导入" Tag="import" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
+                                    </WrapPanel>
                                     <WrapPanel x:Name="LocalTabs" Grid.Row="0" Visibility="Collapsed" Margin="0,0,0,6">
                                         <Border Padding="3" Margin="0,0,16,0" CornerRadius="18" Background="{DynamicResource ThemeSurfaceBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
                                             <Grid>
@@ -676,7 +685,8 @@
                                             <Button x:Name="AddLocalFilesBtn" Content="从文件添加" Padding="11,7" Margin="0,0,8,0"
                                                     Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                     Style="{StaticResource IconButtonStyle}" Click="AddLocalFiles_Click" ToolTip="可一次选择多个音乐文件"/>
-                                            <Button x:Name="ClearLocalMusicBtn" Content="清空曲库" Padding="11,7" Margin="0,0,8,0"
+                                            <Button Content="曲库管理 ▾" Padding="10,7" Margin="0,0,8,0" Style="{StaticResource IconButtonStyle}" Click="LibraryMenu_Click" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}"/>
+                            <Button x:Name="ClearLocalMusicBtn" Content="清空曲库" Padding="11,7" Margin="0,0,8,0"
                                                     Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                     Style="{StaticResource IconButtonStyle}" Click="RemoveLocalMusic_Click" ToolTip="只清空本地曲库，保留磁盘文件和待播清单"/>
                                             <TextBlock x:Name="LocalMusicImportStatus" FontSize="11.5" VerticalAlignment="Center"
@@ -728,8 +738,10 @@
                                                     <TextBlock Text="随机播放" FontSize="13" FontWeight="SemiBold"/>
                                                 </StackPanel>
                                             </Button>
-                                            <Button x:Name="MultiTracks" Margin="8,0,0,0" Tag="Tracks" Content="多选" Padding="11,8" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="MultiSelect_Click"/>
-                                            <Button x:Name="ImportsFilter" Margin="8,0,0,0" Visibility="Collapsed" Content="仅看跨平台" Padding="11,8" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="ImportsFilter_Click"/>
+                                            <Button x:Name="CloudNext" Content="下一页" Visibility="Collapsed" Click="LoadNextCloud_Click" Margin="8,0,0,0" Style="{StaticResource IconButtonStyle}" Padding="10,8" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}"/>
+                                    <Button x:Name="MultiTracks" Margin="8,0,0,0" Tag="Tracks" Content="多选" Padding="11,8" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="MultiSelect_Click"/>
+                                            <Button x:Name="QuickRestore" Visibility="Collapsed" Width="32" Margin="6,0,0,0" ToolTip="恢复官方歌单顺序，仅更改本机" AutomationProperties.Name="恢复官方歌单顺序" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Click="OrderSync_Click" Content="↺" FontSize="18"/>
+                        <Button x:Name="ImportsFilter" Margin="8,0,0,0" Visibility="Collapsed" Content="仅看跨平台" Padding="11,8" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="ImportsFilter_Click"/>
                                             <Button x:Name="CollectAlbumBtn" Margin="8,0,0,0" Padding="10,8" Visibility="Collapsed"
                                                     Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                     Style="{StaticResource IconButtonStyle}" Click="CollectAlbumBtn_Click">
@@ -2603,6 +2615,22 @@
                                 <TextBlock x:Name="NavLocalMusicText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="本地音乐" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                             </Grid>
                         </Button>
+                            <Button x:Name="NavDeviceBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
+                                ToolTip="本机歌单" Style="{StaticResource SidebarGlassButton}" Click="NavDevice_Click">
+                            <Grid Width="230" HorizontalAlignment="Left">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="3"/>
+                                    <ColumnDefinition Width="40"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="NavDeviceIndicator" Grid.Column="0" Width="3" Height="18" CornerRadius="1.5"
+                                        Background="{DynamicResource ThemeAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0"/>
+                                <Viewbox Grid.Column="1" Width="19" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.5" StrokeLineJoin="Round" Data="M2,4 H19 M2,10 H13 M2,16 H10 M15,12 L21,16 L15,20 Z"/>
+                                </Viewbox>
+                                <TextBlock x:Name="NavDeviceText" Style="{StaticResource SidebarDetail}" Grid.Column="2" Text="本机歌单" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            </Grid>
+                        </Button>
 
                         <Button x:Name="NavCloudDiskBtn" Height="38" Padding="0" Margin="8,1,8,1" HorizontalContentAlignment="Stretch"
                                 ToolTip="网易云音乐云盘" Style="{StaticResource SidebarGlassButton}" Click="NavCloudDisk_Click">
@@ -4317,7 +4345,7 @@
                                     <Border Background="{DynamicResource ThemeAccentBrush}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Source={x:Static services:AppSettings.CurrentAppVersion}, StringFormat='v{0}'}" FontSize="11" FontWeight="Bold" Foreground="White"/>
                                     </Border>
-                                    <TextBlock Text="PureTune 更新说明" Style="{DynamicResource HeadingStyle}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="PureTune Ultra 更新说明" Style="{DynamicResource HeadingStyle}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Source={x:Static services:BuildInfo.Product}, StringFormat='{}{0} · 版本与更新'}" FontSize="11.5"
                                            Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,4,0,0"/>
@@ -4333,20 +4361,20 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="游戏与后台省内存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="反复切回播放器或在游戏中遇到切歌时，会在合适的时机重新检查内存占用。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="本机歌单与曲库管理" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="侧栏可新建本机歌单，混排双平台歌曲和本地文件。本地曲库支持 AAC、Opus、WMA，可以监听新歌、重新定位文件或更换封面。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="后台动画" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="窗口隐藏时停止调度流光和歌词背景动画，重新显示时恢复动画。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="网易云音乐云盘" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="滚动加载后续歌曲。优先播放云盘原件，匹配歌词时保留手动选择。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="下一首预加载" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="后台省内存模式会在 Data\Temp 临时缓冲下一首，释放时自动清理。网络慢或无法写入时仍可流式播放。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="歌词与外观" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="新增六套预设，歌词可选自动、仅真实逐字或纯逐行。音质菜单可锁定当前音源。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="恢复官方歌单顺序" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="打开歌单后可在设置中操作。按平台顺序恢复本机排序，保留跨平台歌曲，云端歌单不变。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="在歌单页或设置中按平台顺序恢复本机排序，保留跨平台歌曲，云端歌单不变。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="数据随程序保存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="默认将设置、播放记录和缓存放在安装目录的 Data 文件夹。升级前会保留数据备份。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,12"/>
+                                    <TextBlock Text="游戏与后台" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="设置中可选流畅优先、均衡或游戏极省。可查看资源与更新诊断，单独指定下一首的临时缓冲目录。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,12"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -4431,7 +4459,8 @@
                         </Grid.RowDefinitions>
                         <Border Background="{DynamicResource ThemeTrackBgBrush}" CornerRadius="15" Padding="3">
                             <UniformGrid x:Name="SkinTabs" Rows="1">
-                                        <Button x:Name="SkinHomeTab" Content="主页" Tag="Home" Click="SkinTab_Click" Style="{StaticResource IconButtonStyle}" Padding="10,7" FontSize="13" Height="34" Margin="2,0"/>
+                                        <Button Content="预设" Tag="Presets" Style="{StaticResource IconButtonStyle}" Click="SkinTab_Click" Height="34" Padding="8,7" Margin="2,0"/>
+                            <Button x:Name="SkinHomeTab" Content="主页" Tag="Home" Click="SkinTab_Click" Style="{StaticResource IconButtonStyle}" Padding="10,7" FontSize="13" Height="34" Margin="2,0"/>
                                         <Button x:Name="SkinLyricsTab" Content="歌词页" Tag="Lyrics" Click="SkinTab_Click" Style="{StaticResource IconButtonStyle}" Padding="10,7" FontSize="13" Height="34" Margin="2,0"/>
                                         <Button x:Name="SkinGlassTab" Content="液态玻璃" Tag="Glass" Click="SkinTab_Click" Style="{StaticResource IconButtonStyle}" Padding="10,7" FontSize="13" Height="34" Margin="2,0"/>
                                         <Button x:Name="SkinLibraryTab" Content="我的搭配" Tag="Library" Click="SkinTab_Click" Style="{StaticResource IconButtonStyle}" Padding="10,7" FontSize="13" Height="34" Margin="2,0"/>
@@ -4452,6 +4481,7 @@
                         <ScrollViewer x:Name="SkinScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" CanContentScroll="True" Padding="2,1,7,1">
                                 <helpers:PanningScrollPresenter ClipToBounds="True">
                             <StackPanel>
+                                <UniformGrid x:Name="PresetTiles" Columns="3" Visibility="Collapsed"/>
                                 <StackPanel x:Name="SkinHomeOptions">
                                     <DockPanel Margin="0,4,0,6"><TextBlock VerticalAlignment="Center" Width="82" FontSize="12.5" Text="主页底色"/>
                                         <WrapPanel x:Name="ChoiceMode" HorizontalAlignment="Right">
@@ -4907,16 +4937,15 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
-                                            <TextBlock Text="开机后台启动" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="登录 Windows 后驻留托盘，自动续播上次进度" FontSize="11" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="登录 Windows 后启动" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="自动续播可独立设置，普通双击仍保持原有行为" FontSize="11" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <CheckBox x:Name="ChkStartupBackground" Grid.Column="1" IsChecked="False"
-                                                  AutomationProperties.Name="开机后台启动"
-                                                  ToolTip="仅为当前 Windows 用户设置；在后台续播上次歌曲与进度"
-                                                  Style="{StaticResource MinimalToggleSwitchStyle}"
-                                                  Checked="StartupBackground_Changed" Unchecked="StartupBackground_Changed"/>
+                                        <ComboBox x:Name="LaunchChoice" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120" SelectionChanged="StartupBackground_Changed">
+                                    <ComboBoxItem Content="关闭"/><ComboBoxItem Content="驻留托盘"/><ComboBoxItem Content="显示窗口"/>
+                                </ComboBox>
                                     </Grid>
-                                    <TextBlock x:Name="StartupStatusText" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,9,0,0" FontSize="11"
+                                    <CheckBox x:Name="ResumeLogin" Content="登录 Windows 后自动续播" Foreground="{DynamicResource ThemeTextPrimary}" Click="ResumeLogin_Click" Margin="0,8,0,0"/>
+                            <TextBlock x:Name="StartupStatusText" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,9,0,0" FontSize="11"
                                                Foreground="{DynamicResource ThemeAccentBrush}"/>
                                 </StackPanel>
                             </Border>
@@ -5039,12 +5068,12 @@
                                     </Grid>
                                     <Grid Margin="0,0,0,10">
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="缺少逐字时间时估算高亮进度" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="优先使用原始时间，只有逐行歌词时按行时长估算" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
+                                            <TextBlock Text="歌词显示方式" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="自动模式会为逐行歌词估算高亮时间" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
                                         </StackPanel>
-                                        <CheckBox x:Name="ChkEstimateLyricSweep" HorizontalAlignment="Right" IsChecked="True"
-                                                  Style="{StaticResource MinimalToggleSwitchStyle}"
-                                                  Checked="EstimateLyricSweep_Changed" Unchecked="EstimateLyricSweep_Changed"/>
+                                        <ComboBox x:Name="SweepMode" HorizontalAlignment="Right" Width="132" SelectionChanged="EstimateLyricSweep_Changed">
+                                <ComboBoxItem Content="自动"/><ComboBoxItem Content="仅真实逐字"/><ComboBoxItem Content="纯逐行"/>
+                            </ComboBox>
                                     </Grid>
                                     <Grid Margin="0,0,0,10">
                                         <StackPanel VerticalAlignment="Center">
@@ -5233,14 +5262,14 @@
                                     <Grid Margin="0,4,0,9">
                                         <StackPanel Margin="0,0,54,0">
                                             <TextBlock Text="同步 QQ 音乐最近播放" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="使用 QQ 音源实际收听满 15 秒后同步。官方客户端显示可能有延迟。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                            <TextBlock Text="使用 QQ 音源实际收听满 15 秒后同步。官方最近播放可能延迟，听歌排行另行统计。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                         </StackPanel>
                                         <CheckBox x:Name="QqListeningBox" HorizontalAlignment="Right" Style="{StaticResource MinimalToggleSwitchStyle}" Click="ListeningSetting_Click"/>
                                     </Grid>
                                     <Grid Margin="0,4,0,9">
                                         <StackPanel Margin="0,0,54,0">
                                             <TextBlock Text="向网易云音乐提交收听记录" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="实际使用网易云音源满 15 秒后提交，云端记录可能稍有延迟。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                            <TextBlock Text="实际使用网易云音源满 15 秒后提交。最近播放和听歌排行由平台分别统计。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                         </StackPanel>
                                         <CheckBox x:Name="NeteaseListeningBox" HorizontalAlignment="Right" Style="{StaticResource MinimalToggleSwitchStyle}" Click="ListeningSetting_Click"/>
                                     </Grid>
@@ -5262,7 +5291,7 @@
                                     </Grid>
                                     <Grid Margin="0,4,0,9">
                                         <StackPanel Margin="0,0,112,0">
-                                            <TextBlock Text="本机歌单备份与恢复" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="跨平台曲目与排序备份" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                             <TextBlock Text="导出已登录账号的跨平台曲目和本机排序。导入前预览，只补缺项，不写云端。不含音频、文件路径和登录凭据。" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                             <TextBlock x:Name="BackupStatus" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource GlassDetailText}" Visibility="Collapsed"/>
                                         </StackPanel>
@@ -5359,15 +5388,16 @@
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
-                                    <Grid Margin="0,0,0,12">
-                                        <StackPanel Margin="0,0,56,0">
-                                            <TextBlock Text="游戏与后台省内存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="窗口隐藏或被完全遮住后，按需回收内存，下一首优先用临时文件缓冲。"
+                                    <CheckBox x:Name="AllowDirectBox" Content="代理连接失败时，允许部分只读查询及封面直连一次" Margin="0,0,0,14" Foreground="{DynamicResource ThemeTextPrimary}" Click="AllowDirect_Click" ToolTip="必须使用代理的网络请保持关闭。不会重试登录、歌单修改或播放上报。"/>
+                        <Grid Margin="0,0,0,12">
+                                        <StackPanel Margin="0,0,150,0">
+                                <TextBlock Text="游戏与后台省内存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="完全遮挡后再节能。极省会释放更多缓存，恢复时可能需要重新加载图片。"
                                                        TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource GlassDetailText}"/>
                                         </StackPanel>
-                                        <CheckBox x:Name="BackgroundSaverBox" Style="{StaticResource MinimalToggleSwitchStyle}"
-                                                  AutomationProperties.Name="游戏与后台省内存" HorizontalAlignment="Right"
-                                                  Click="BackgroundSaver_Click"/>
+                                        <ComboBox x:Name="PowerMode" SelectionChanged="BackgroundSaver_Click" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120">
+                                <ComboBoxItem Content="流畅优先"/><ComboBoxItem Content="均衡"/><ComboBoxItem Content="游戏极省"/>
+                            </ComboBox>
                                     </Grid>
                                     <Grid Margin="0,0,0,10">
                                         <TextBlock x:Name="LiveMemoryText" Text="总工作集（含共享）：-- MiB" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
@@ -5376,7 +5406,17 @@
                                                 Style="{StaticResource IconButtonStyle}" Click="FreeMemoryNow_Click"/>
                                     </Grid>
                                     <Grid>
-                                        <TextBlock x:Name="LiveDiskCacheText" Text="封面磁盘缓存：计算中..." FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                        <StackPanel>
+                                <WrapPanel Margin="0,0,0,5">
+                                    <Button Content="资源与更新诊断" Style="{StaticResource IconButtonStyle}" Padding="9,5" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="Diagnostics_Click"/>
+                                    <Button Content="临时音频目录…" Style="{StaticResource IconButtonStyle}" Margin="6,0" Padding="9,5" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="BufferFolder_Click"/>
+                                    <Button Content="恢复默认" Tag="reset" Style="{StaticResource IconButtonStyle}" Padding="9,5" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="BufferFolder_Click"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="DiagnosticsText" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid>
+                            <TextBlock x:Name="LiveDiskCacheText" Text="封面磁盘缓存：计算中..." FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                             <Button Content="清理封面缓存" Padding="11,5" FontSize="11.5" Margin="0,0,6,0"
                                                     Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
@@ -5632,6 +5672,9 @@
                                         <Button x:Name="QueueAppendAction" Content="加入待播清单" Style="{StaticResource SongMenuButton}" Click="MenuAppend_Click"/>
                                     </UniformGrid>
                                 </Border>
+                                <Button x:Name="DeviceRemove" Visibility="Collapsed" Content="移出本机歌单" Style="{StaticResource SongMenuButton}" Height="30" Click="RemoveDevice_Click"/>
+<Button x:Name="ReplaceLocal" Visibility="Collapsed" Content="重新定位文件…" Style="{StaticResource SongMenuButton}" Height="30" Click="ReplaceLocal_Click"/>
+                                <Button x:Name="ManualCover" Visibility="Collapsed" Content="选择本机封面…" Style="{StaticResource SongMenuButton}" Height="30" Click="ManualCover_Click"/>
                                 <Button x:Name="LocalRemoveAction" Content="从本地曲库移除" Style="{StaticResource SongMenuButton}" Height="31"
                                         Visibility="Collapsed" Foreground="{DynamicResource ThemeAccentBrush}" ToolTip="保留磁盘文件和待播清单" Click="RemoveLocalMusic_Click"/>
                                 <Button x:Name="QueueRemoveAction" Content="从待播清单移除" Style="{StaticResource SongMenuButton}" Height="31"
@@ -5702,7 +5745,8 @@
                         </StackPanel.RenderTransform>
                         <TextBlock x:Name="PlaylistActionHeading" Text="添加到歌单" FontSize="11.5" FontWeight="SemiBold"
                                    Foreground="{DynamicResource ThemeTextPrimary}" Opacity="0.72" Margin="8,5,8,5"/>
-                        <Button x:Name="SongCross" FocusVisualStyle="{x:Null}" Height="30" Margin="0,1,0,5" Style="{StaticResource SongMenuButton}" Background="{DynamicResource ThemeHoverBrush}" Click="CrossDestination_Click"/>
+                        <Button x:Name="SongDevice" Height="28" Margin="0,1,0,4" Content="本机歌单 ›" Style="{StaticResource SongMenuButton}" Background="{DynamicResource ThemeHoverBrush}" Click="DeviceDest_Click"/>
+<Button x:Name="SongCross" FocusVisualStyle="{x:Null}" Height="30" Margin="0,1,0,5" Style="{StaticResource SongMenuButton}" Background="{DynamicResource ThemeHoverBrush}" Click="CrossDestination_Click"/>
                         <StackPanel x:Name="PlaylistConfirmation" Margin="6,0,6,4" Visibility="Collapsed">
                             <TextBlock x:Name="PlaylistConfirmationText" TextWrapping="Wrap" FontSize="13" LineHeight="20"
                                        Foreground="{DynamicResource ThemeTextPrimary}" Margin="2,0,2,13"/>
@@ -5890,7 +5934,8 @@
                         <TextBlock x:Name="QualityPlaybackStatus" TextWrapping="Wrap" Visibility="Collapsed"
                                    Foreground="#E6FFFFFF" FontSize="11" Margin="10,0,10,6"/>
 
-                    <!-- Tier 1: Master (网易云: 超清母带 / QQ: 臻品母带 2.0) -->
+                    <CheckBox x:Name="RecordingLock" Margin="10,4,6,8" Content="本曲只播放原音源" Foreground="White" ToolTip="从下次播放这首歌生效，不自动换平台" Click="RecordingLock_Click"/>
+                                <!-- Tier 1: Master (网易云: 超清母带 / QQ: 臻品母带 2.0) -->
                     <Button x:Name="QualOptMaster" Tag="Master" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
                         <Grid Width="242">
                             <ContentControl x:Name="OptMarkMaster" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
@@ -6343,7 +6388,8 @@
             <Border Width="255" MaxHeight="323" Padding="10" Background="{DynamicResource ThemeSettingsBgBrush}"
                     BorderBrush="{DynamicResource GlassLensEdge}" BorderThickness="1" CornerRadius="17">
                 <DockPanel>
-                    <Button x:Name="BatchCross" FocusVisualStyle="{x:Null}" DockPanel.Dock="Top" Height="32" Margin="0,1,0,5" Style="{StaticResource BatchAction}" Background="{DynamicResource ThemeSurfaceBrush}" Click="CrossDestination_Click"/>
+                    <Button x:Name="BatchDevice" DockPanel.Dock="Top" Height="28" Margin="0,1,0,4" Style="{StaticResource BatchAction}" Content="本机歌单 ›" Click="DeviceDest_Click"/>
+<Button x:Name="BatchCross" FocusVisualStyle="{x:Null}" DockPanel.Dock="Top" Height="32" Margin="0,1,0,5" Style="{StaticResource BatchAction}" Background="{DynamicResource ThemeSurfaceBrush}" Click="CrossDestination_Click"/>
                     <TextBlock x:Name="BatchHeading" DockPanel.Dock="Top" Text="添加到我的歌单" FontSize="14" FontWeight="SemiBold" Margin="10,5,0,9" Foreground="{DynamicResource ThemeTextPrimary}"/>
                     <Grid Height="204">
                     <ScrollViewer x:Name="BatchDestinations" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">

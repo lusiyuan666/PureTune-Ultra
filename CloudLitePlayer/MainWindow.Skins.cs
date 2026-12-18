@@ -46,6 +46,35 @@ public partial class MainWindow
         }
     }
 
+        private void BuildPresetTiles()
+    {
+        if (PresetTiles.Children.Count > 0) return;
+        (string Name, AppearanceProfile Profile)[] profiles =
+        [
+            ("恢复经典", new() { LyricsBackdrop = "Classic" }),
+            ("极简纯白", new() { Accent = "#335EEA", LyricsMode="Light", LyricsHighlight="Black", LyricsBackdrop="Solid" }),
+            ("纯粹极黑", new() { Mode="Dark", LyricsBackdrop="Solid" }),
+            ("浅色流光", new() { Background="Flow", Motion=true, LyricsMode="Light", LyricsHighlight="Black", LyricsBackdrop="DominantBlur" }),
+            ("深色流光", new() { Mode="Dark", Background="Flow", Motion=true, LyricsBackdrop="DominantBlur" }),
+            ("专辑沉浸", new() { Background="Artwork", Accent="Cover", Glass="High", LyricsBackdrop="CinematicCover" })
+        ];
+        foreach (var (name, profile) in profiles)
+        {
+            var panel = new StackPanel();
+            panel.Children.Add(new Image { Source = DrawSkin(profile, false, profile.Mode == "Light", false),
+                Stretch = Stretch.Uniform, Margin = new Thickness(3) });
+            panel.Children.Add(new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0,3,0,3), FontWeight=FontWeights.SemiBold });
+            var item = new Button { Style = (Style)FindResource("IconButtonStyle"), Content = panel, Tag = profile,
+                Padding = new Thickness(4), Margin = new Thickness(4), HorizontalContentAlignment=HorizontalAlignment.Stretch };
+            item.SetResourceReference(BackgroundProperty, "ThemeSurfaceBrush");
+            item.SetResourceReference(ForegroundProperty, "ThemeTextPrimary");
+            System.Windows.Automation.AutomationProperties.SetName(item, name);
+            item.Click += (_, _) => ChangeLook(profile);
+            PresetTiles.Children.Add(item);
+        }
+    }
+
     private void BeginPanel(bool skins)
     {
         SkinBody.Visibility = skins ? Visibility.Visible : Visibility.Collapsed;
@@ -56,6 +85,8 @@ public partial class MainWindow
         PanelTitle.Text = skins ? "皮肤" : "偏好设置";
         PanelSubtitle.Text = skins ? "主页与歌词页可独立设置" : "PureTune · 播放、显示、性能与账号";
         if (!skins) return;
+        _skinPage = "Presets";
+        BuildPresetTiles();
         _draftImage = _settings.WallpaperPath;
         _skinDraft = Look;
         _compareOriginal = false;
@@ -142,6 +173,12 @@ public partial class MainWindow
             b.Foreground = (Brush)FindResource(active ? "ThemeTextPrimary" : "ThemeTextSecondary");
             b.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
         }
+        foreach (Button tile in PresetTiles.Children)
+        {
+            if (tile.Content is StackPanel panel && panel.Children[1] is TextBlock caption)
+                caption.SetResourceReference(ForegroundProperty, Equals(tile.Tag, p) ? "ThemeAccentBrush" : "ThemeTextPrimary");
+        }
+        PresetTiles.Visibility = _skinPage == "Presets" ? Visibility.Visible : Visibility.Collapsed;
         SkinHomeOptions.Visibility = _skinPage == "Home" ? Visibility.Visible : Visibility.Collapsed;
         SkinLyricsOptions.Visibility = _skinPage == "Lyrics" ? Visibility.Visible : Visibility.Collapsed;
         SkinGlassOptions.Visibility = _skinPage == "Glass" ? Visibility.Visible : Visibility.Collapsed;

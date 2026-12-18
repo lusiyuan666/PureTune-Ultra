@@ -85,7 +85,7 @@ public partial class App : Application
             MainWindow = playerWindow;
             playerWindow.PrepareUpdateRestart(e.Args);
             if (isBackgroundStartup)
-                playerWindow.StartInTray();
+                playerWindow.StartAtLogin();
             else
                 playerWindow.Show();
         }

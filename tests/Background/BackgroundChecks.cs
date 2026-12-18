@@ -34,7 +34,16 @@ internal static class BackgroundChecks
             var app = new TestApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.InitializeComponent();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
-            new MainWindow().CheckBackground(dir);
+            var window = new MainWindow();
+            if (args.Contains("--smoke") || args.Contains("--media"))
+            {
+                var test = window.SmokeAsync(args.Contains("--media"));
+                var frame = new DispatcherFrame();
+                _ = test.ContinueWith(_ => app.Dispatcher.InvokeAsync(() => frame.Continue = false));
+                Dispatcher.PushFrame(frame);
+                test.GetAwaiter().GetResult();
+            }
+            else window.CheckBackground(dir);
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
@@ -541,6 +550,25 @@ public partial class MainWindow
         _player.Seek(TimeSpan.FromSeconds(45));
         Pump(450);
         Check(_player.Position.TotalSeconds is >= 44 and <= 47 && _player.IsPlaying, "Seek on buffered song failed");
+        // Use a real silent local stream to avoid disconnecting the machine or changing platform data.
+        using (var stale = new CancellationTokenSource())
+        {
+            int originalRevision = _transportRevision;
+            _reconnectCts = stale;
+            SeekCurrentTrack(TimeSpan.FromSeconds(27));
+            _reconnectCts = null;
+            Pump(100);
+            Check(stale.IsCancellationRequested && originalRevision != _transportRevision &&
+                _player.Position.TotalSeconds is >= 26 and < 29, "Reconnect overwrote user seek");
+        }
+        var switchingDecoder = _player.SwitchQualityKeepingPositionAsync(track, wav, _player.Position, true, isLocalFile:true);
+        _player.TogglePlayPause();
+        wait.Restart();
+        while (!switchingDecoder.IsCompleted && wait.ElapsedMilliseconds < 4500) Pump(30);
+        Pump(200);
+        Check(switchingDecoder.IsCompletedSuccessfully && switchingDecoder.Result && !_player.PlayWhenReady && !_player.IsPlaying &&
+            _player.Position.TotalSeconds is >= 26 and < 29, "Quality switch ignored pause or position");
+        Console.WriteLine("PASS seek cancels pending reconnect, pause during real decoder switch");
         _player.StopImmediatelyForSwitch();
         wait.Restart();
         while (HasBuffer() && wait.ElapsedMilliseconds < 2000) Pump(40);

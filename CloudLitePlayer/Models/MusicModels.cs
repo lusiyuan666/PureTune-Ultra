@@ -135,11 +135,18 @@ public class StatsFriendRow
 
 public class TrackItem : INotifyPropertyChanged
 {
+    public long CloudSongId { get; set; }
+    public long CloudOwnerId { get; set; }
     public long Id { get; set; }
     /// <summary>曲目来源；Id 与 ExternalId 都只在各自来源内唯一。</summary>
     public MusicSource Source { get; set; } = MusicSource.Netease;
     /// <summary>本地歌曲的原文件绝对路径；导入只建立索引，不复制音频。</summary>
-    public string LocalFilePath { get; set; } = string.Empty;
+    internal string LocalReference { get; private set; } = "";
+    public string LocalFilePath
+    {
+        get => IsLocal ? Services.LocalLocations.Resolve(LocalReference) : LocalReference;
+        set { LocalReference = value ?? ""; _localArtwork = null; }
+    }
     public bool IsLocal => Source == MusicSource.Local;
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsImported { get; set; }
@@ -182,12 +189,21 @@ public class TrackItem : INotifyPropertyChanged
     public long AlbumId { get; set; }
     public string Album { get; set; } = string.Empty;
     private string? _localArtwork;
+    private int _localCoverGeneration;
     private string _coverUrl = string.Empty;
     public string CoverUrl
     {
-        get => IsLocal && !string.IsNullOrWhiteSpace(LocalFilePath)
-            ? _localArtwork ??= Services.LocalArtwork.Register(LocalFilePath, Id)
-            : _coverUrl;
+        get
+        {
+            if (!IsLocal || string.IsNullOrWhiteSpace(LocalReference)) return _coverUrl;
+            var generation = Services.LocalArtwork.Generation;
+            if (_localArtwork == null || _localCoverGeneration != generation)
+            {
+                _localArtwork = Services.LocalArtwork.Register(LocalReference, Id);
+                _localCoverGeneration = generation;
+            }
+            return _localArtwork;
+        }
         set
         {
             if (_coverUrl != value)

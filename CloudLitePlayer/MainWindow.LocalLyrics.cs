@@ -164,6 +164,13 @@ public partial class MainWindow
             ApplyMatchedLyrics(song, result);
             LyricsMatchPopup.IsOpen = false;
             ShowToast(saved ? "已为本曲记住歌词版本" : "已应用歌词，本次未能保存");
+            if (_lyricTimingTrackKey is { } key && SongLyricSteps != 0 &&
+                await ConfirmOrderAsync("新歌词的校时", $"本曲沿用 {FormatLyricOffset(SongLyricSteps)} 的校时。要清零本曲校时吗？取消将沿用旧值，全局校时保持不变。", "清零本曲") &&
+                key == _lyricTimingTrackKey)
+            {
+                _settings.SongLyricOffsetSteps.Remove(key);
+                ApplyLyricTimingChange();
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception) { if (!token.IsCancellationRequested) MatchStatus.Text = "读取失败，请重试"; }

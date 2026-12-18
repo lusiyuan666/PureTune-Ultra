@@ -329,6 +329,7 @@ public partial class MainWindow
         _openPlaylist = null;
         _imports = [];
         _onlyImports = false;
+        QuickRestore.Visibility = Visibility.Collapsed;
         ImportsFilter.Visibility = Visibility.Collapsed;
     }
 
@@ -352,9 +353,36 @@ public partial class MainWindow
         ResetTracksScrollToTop();
     }
 
+    private string TargetName(PlaylistItem list)
+    {
+        string user = Account(list.Source);
+        return $"{PlatformName(list.Source)}（账号尾号 {(user.Length > 4 ? user[^4..] : "****")}）「{list.Name}」";
+    }
+
+    private int _summaryGeneration;
+    private void ShowPlaylistSummary(List<TrackItem> songs)
+    {
+        int epoch = ++_summaryGeneration;
+        var imports = songs.Where(t => t.IsImported).ToArray();
+        if (imports.Length == 0) { ViewSubtitleText.Text = $"共 {songs.Count} 首歌曲"; return; }
+        string label = $"平台 {songs.Count-imports.Length} 首 · 本机附加 {imports.Length} 首";
+        ViewSubtitleText.Text = label;
+        var paths = imports.Where(t => t.IsLocal).Select(t => t.LocalFilePath).ToArray();
+        if (paths.Length > 0) _ = CountMissing();
+
+        async Task CountMissing()
+        {
+            int count = await Task.Run(() => paths.Count(p => !File.Exists(p)));
+            if (epoch == _summaryGeneration && count > 0 && ReferenceEquals(_allTracksInView, songs)
+                && ViewSubtitleText.Text.StartsWith(label, StringComparison.Ordinal))
+                ViewSubtitleText.Text += $" · {count} 个文件不可用";
+        }
+    }
+
     private List<TrackItem> ComposePlaylist(PlaylistItem p, List<TrackItem> native)
     {
         if (_openOwner is not { } owner || OwnerOf(p) != owner || !Viewing(owner)) return native;
+        QuickRestore.Visibility = PlaylistSongEditor.CanEdit(p) || IsLikes(p) ? Visibility.Visible : Visibility.Collapsed;
         p.ImportedCount = _imports.Length;
         RenderImportFilter();
         ViewCategoryBadgeText.Text = _nativeOrder.Length == 0 ? $"歌单 · {PlatformName(p.Source)}" :
@@ -402,7 +430,7 @@ public partial class MainWindow
         _allTracksInView = combined;
         ApplyPlaylistFilter(PlaylistFilterBox.Text);
         viewer?.ScrollToVerticalOffset(offset);
-        ViewSubtitleText.Text = $"共 {combined.Count} 首歌曲";
+        ShowPlaylistSummary(combined);
         AppendTotalDurationToSubtitle(combined);
     }
 
@@ -424,9 +452,21 @@ public partial class MainWindow
         CancelDestinationLoad();
         _boundTargets.Clear();
         var from = batch ? _batchFrom : _editSource;
+        var device = batch ? BatchDevice : SongDevice;
+        device.Visibility = batch || !_movingSong ? Visibility.Visible : Visibility.Collapsed;
+        device.Tag = false;
+        device.Content = "本机歌单 · 不上云 ›";
+        _deviceTargets.Clear();
         var switcher = batch ? BatchCross : SongCross;
         var host = batch ? BatchLists : AddToPlaylistList;
         var message = batch ? BatchHint : AddToPlaylistEmptyText;
+        if (songs.All(t => t.CloudSongId > 0))
+        {
+            switcher.Visibility = host.Visibility = Visibility.Collapsed;
+            message.Text = "云盘原件仅能加入独立本机歌单，保留上传版本";
+            message.Visibility = Visibility.Visible;
+            return;
+        }
         bool filesOnly = songs.All(t => t.IsLocal);
         var original = filesOnly ? _activeSource : songs[0].Source;
         bool mixed = !filesOnly && songs.Any(t => t.Source != original);

@@ -13,6 +13,8 @@ public class AppSettings
     public bool LocalOrderAcknowledged { get; set; }
     public bool ReportQqListening { get; set; } = true;
     public bool ReportNeteaseListening { get; set; } = true;
+    public HashSet<string> SourceLocks { get; set; } = [];
+    public Dictionary<string, DateTime> RecentSync { get; set; } = [];
     public bool SmartSourceFallback { get; set; } = true;
     public bool AutoCheckUpdates { get; set; } = true;
     public string UpdateChannel { get; set; } = UpdateConfig.Stable;
@@ -20,6 +22,11 @@ public class AppSettings
     public string? LastCheckedChannel { get; set; }
 
     public string LastSeenVersion { get; set; } = string.Empty;
+    public bool ShowAtLogin { get; set; }
+    public bool ResumeAtLogin { get; set; } = true;
+    public bool DeepSaver { get; set; }
+    public string WatchedMusicFolder { get; set; } = "";
+    public string BufferDirectory { get; set; } = "";
     public bool StartInBackground { get; set; }
     public MusicSource ActiveSource { get; set; } = MusicSource.Netease;
     // RosePaper (默认绯红浅白), Porcelain, DynamicLight, Carbon, PureBlack, Dynamic
@@ -42,6 +49,8 @@ public class AppSettings
     public bool EnableCoverRhythm { get; set; } = true;
     public bool EnableLyricsVisualizer { get; set; } = true;
     public bool AutoMatchLocalLyrics { get; set; } = true;
+    public bool AllowDirectReads { get; set; }
+    public bool LineLyrics { get; set; }
     public bool EstimateLyricSweep { get; set; } = true;
     public bool EnableLyricBlur { get; set; } = true;
     public int LyricBlurStrengthPercent { get; set; } = 100;
@@ -86,7 +95,7 @@ public class AppSettings
     internal void RememberTrack(TrackItem current, double seconds, bool playing, bool showingProgress)
     {
         if (seconds > 0 || playing || !showingProgress || LastTrack == null ||
-            LastTrack.Id != current.Id || LastTrack.Source != current.Source)
+            LastTrack.CloudOwnerId != current.CloudOwnerId || LastTrack.CloudSongId != current.CloudSongId || LastTrack.Id != current.Id || LastTrack.Source != current.Source)
             LastPositionSeconds = Math.Max(0, seconds);
         LastTrack = SavedTrackSnapshot.FromTrack(current);
     }
@@ -119,6 +128,8 @@ public class SavedTrackSnapshot
 {
     public bool IsImported { get; set; }
     public long Id { get; set; }
+    public long CloudSongId { get; set; }
+    public long CloudOwnerId { get; set; }
     public MusicSource Source { get; set; } = MusicSource.Netease;
     public string ExternalId { get; set; } = string.Empty;
     public string MediaMid { get; set; } = string.Empty;
@@ -137,12 +148,12 @@ public class SavedTrackSnapshot
 
     public static SavedTrackSnapshot FromTrack(TrackItem t) => new()
     {
-        Id = t.Id,
+        Id = t.Id, CloudSongId = t.CloudSongId, CloudOwnerId = t.CloudOwnerId,
         Source = t.Source,
         IsImported = t.IsImported,
         ExternalId = t.ExternalId,
         MediaMid = t.MediaMid,
-        LocalFilePath = t.LocalFilePath,
+        LocalFilePath = t.LocalReference,
         Name = t.Name,
         Artists = t.Artists,
         PrimaryArtistId = t.PrimaryArtistId,
@@ -158,7 +169,7 @@ public class SavedTrackSnapshot
 
     public TrackItem ToTrackItem() => new()
     {
-        Id = Id,
+        Id = Id, CloudSongId = CloudSongId, CloudOwnerId = CloudOwnerId,
         Source = Source,
         IsImported = IsImported,
         ExternalId = ExternalId,
@@ -198,6 +209,8 @@ public static class AppSettingsService
                 using var doc = JsonDocument.Parse(json);
                 var settings = doc.RootElement.Deserialize<AppSettings>() ?? new AppSettings();
                 settings.SongLyricOffsetSteps ??= [];
+            settings.SourceLocks ??= [];
+            settings.RecentSync ??= [];
                 // Versions without a unit stored half-seconds. Preserve the
                 // audible delay and save tenths from now on.
                 if (!doc.RootElement.TryGetProperty(nameof(AppSettings.LyricOffsetStepMs), out _) ||

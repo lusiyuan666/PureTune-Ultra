@@ -169,7 +169,7 @@ public partial class MainWindow
         shot("recent");
         OpenHistoryAsync(MusicSource.QQ).GetAwaiter().GetResult();
         pump(40);
-        AssertLook(HistoryProviders.IsVisible && _currentTracks.Count==0 && ViewSubtitleText.Text.Contains("登录"),"cloud must not show local history");
+        AssertLook(!HistoryProviders.IsVisible && DeviceTab.IsChecked==true && CloudTab.IsChecked!=true && _currentTracks.Count==100 && ViewSubtitleText.Text.Contains("登录") && ViewSubtitleText.Text.Contains("本机"),"failed cloud must return to labeled local tab");
         OpenHistoryAsync(null).GetAwaiter().GetResult();
         var saveQ=_settings.QQQuality;
         _settings.QQQuality=AudioQuality.Lossless;
@@ -178,7 +178,7 @@ public partial class MainWindow
         _actualQualityTrackId=song.Id;
         UpdateQualityBadgeTexts();
         AssertLook(MiniQualityMark.Parent == MiniQualityBadge && BigQualityMark.Parent == BigQualityBadge &&
-            Equals(MiniQualityMark.Content,"SQ") && Equals(BigQualityMark.Content,"SQ") &&
+            Equals(MiniQualityMark.Content,QualitySymbol(AudioQuality.ExHigh,MusicSource.QQ)) && Equals(BigQualityMark.Content,MiniQualityMark.Content) &&
             BigQualityBadge.ToolTip.ToString()!.Contains("实际播放"), "quality fallback");
         _actualTrackQuality=null;
         foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master})
@@ -263,12 +263,11 @@ public partial class MainWindow
         click(SettingsBtn);
         pump(330);
         CheckPanelScroll(SettingsScroll,pump);
-        AssertLook(BackgroundSaverBox.IsChecked==true && _settings.AutoBackgroundSaver,"background saver default");
-        foreach(bool enabled in new[]{false,true})
-        {
-            BackgroundSaverBox.IsChecked=enabled;
-            BackgroundSaverBox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            AssertLook(_settings.AutoBackgroundSaver==enabled, "background saver toggle");
+        AssertLook(PowerMode.SelectedIndex==1 && _settings.AutoBackgroundSaver,"background saver default");
+        foreach(int mode in new[]{0,2,1})
+            {
+                PowerMode.SelectedIndex = mode;
+                AssertLook(_settings.AutoBackgroundSaver == (mode != 0) && _settings.DeepSaver == (mode == 2), "background saver toggle");
         }
         var oldFade=_settings.PauseFadeMs;
         foreach (var opt in new[]{FadeOpt400,FadeOpt0,FadeOpt650,FadeOpt1000})
@@ -317,7 +316,10 @@ public partial class MainWindow
         Console.WriteLine("PASS artwork source pixels x8, dominant area, transparent edges, empty image");
         var before=Look;
         click(SkinBtn);pump(350);
-        AssertLook(SkinBody.IsVisible && !SettingsScroll.IsVisible && SkinHomeOptions.IsVisible,"skin entry");
+        AssertLook(SkinBody.IsVisible && !SettingsScroll.IsVisible && PresetTiles.IsVisible && PresetTiles.Children.Count == 6, "preset entry");
+            shot("presets");
+            click(SkinHomeTab);pump(90);
+            AssertLook(SkinHomeOptions.IsVisible, "advanced controls");
         var size=SettingsCard.RenderSize;
         var expander=FindDescendant<Expander>(SkinHomeOptions)!;
         AssertLook(expander.IsExpanded,"home initially expanded");

@@ -55,6 +55,7 @@ public partial class MainWindow
 
     private PlaylistItem? SortablePlaylist(TrackItem song)
     {
+        if (OnMix && !_savingDevice && string.IsNullOrWhiteSpace(PlaylistFilterBox.Text) && _allTracksInView.Contains(song)) return _deviceDrag;
         if (_editingPlaylist || _onlyImports || !string.IsNullOrWhiteSpace(PlaylistFilterBox.Text) ||
             !ReferenceEquals(TracksListBox.ItemsSource, _allTracksInView) ||
             _openOwner is not { } owner || !Viewing(owner) ||
@@ -205,6 +206,7 @@ public partial class MainWindow
         {
             if (_player.MoveQueuedTrack(d.Track, d.Target)) QueueMutationCompleted();
         }
+        else if (d.Playlist == _deviceDrag && SortablePlaylist(d.Track) == _deviceDrag) await ReorderDevice(d.Start, d.Target);
         else if (d.Playlist == SortablePlaylist(d.Track)) await CommitPlaylistOrderAsync(d.Playlist, d.Start, d.Target);
     }
 

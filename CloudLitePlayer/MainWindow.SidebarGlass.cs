@@ -47,6 +47,7 @@ public partial class MainWindow
             case "discover": return NavDiscoverBtn;
             case "daily_recommend":
             case "qq_daily_recommend": return NavDailyBtn;
+            case "device_lists": return NavDeviceBtn;
             case "local_music": return NavLocalMusicBtn;
             case "cloud_disk": return NavCloudDiskBtn;
             case "listening_stats": return NavStatsBtn;

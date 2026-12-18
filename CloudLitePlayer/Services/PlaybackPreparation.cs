@@ -5,12 +5,12 @@ namespace CloudLitePlayer.Services;
 /// <summary>播放产物的身份；跨源兜底同时依赖网易云偏好与会话。</summary>
 internal readonly record struct PlaybackCacheKey(
     MusicSource Source, long Id, AudioQuality Quality, int SourceRevision,
-    long NeteaseSessionRevision = -1, int NeteaseFallbackRevision = -1, int QqFallbackRevision = -1)
+    long NeteaseSessionRevision = -1, int NeteaseFallbackRevision = -1, int QqFallbackRevision = -1, long CloudSongId = 0, long CloudOwnerId = 0)
 {
     internal ListenTarget? Listener { get; init; }
     public MusicSource AudioSource => QqFallbackRevision >= 0 ? MusicSource.QQ :
         NeteaseFallbackRevision >= 0 ? MusicSource.Netease : Source;
-    public bool IsTrack(TrackItem track) => Source == track.Source && Id == track.Id;
+    public bool IsTrack(TrackItem track) => Source == track.Source && Id == track.Id && CloudSongId == track.CloudSongId && CloudOwnerId == track.CloudOwnerId;
 }
 
 internal sealed class PlaybackRevisions

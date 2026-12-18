@@ -45,7 +45,9 @@ internal static partial class LocalMusicMetadataReader
                 ".flac" => ReadFlac(stream, picture),
                 ".m4a" or ".m4b" or ".mp4" => ReadMp4(stream, picture),
                 ".aif" or ".aiff" => ReadAiff(stream),
-                ".ogg" => ReadOgg(stream, picture),
+                ".ogg" or ".opus" => ReadOgg(stream, picture),
+                ".aac" => ReadAdts(stream, picture),
+                ".wma" => ReadAsf(stream),
                 ".mp3" or ".mp2" or ".mp1" => ReadMpeg(stream, picture),
                 _ => null
             };
@@ -183,7 +185,7 @@ internal static partial class LocalMusicMetadataReader
     {
         var result = new LocalMusicMetadata();
         long offset = 0;
-        uint serial = 0, sampleRate = 0;
+        uint serial = 0, sampleRate = 0, preSkip = 0;
         using var packet = new MemoryStream();
         int packetIndex = 0;
         while (offset < stream.Length && offset < MaxTagBytes && packetIndex < 2)
@@ -203,7 +205,15 @@ internal static partial class LocalMusicMetadataReader
                 bodyOffset += length;
                 if (length == 255) continue;
                 var data = packet.ToArray();
-                if (packetIndex == 0)
+                if (packetIndex == 0 && data.Length >= 19 && Is(data, 0, "OpusHead"))
+                {
+                    Require(data[8] < 16 && data[9] > 0);
+                    sampleRate = 48000;
+                    preSkip = U16(data, 10);
+                }
+                else if (packetIndex == 1 && data.Length >= 8 && Is(data, 0, "OpusTags"))
+                    ReadVorbisComments(data, 8, result, picture);
+                else if (packetIndex == 0)
                 {
                     Require(data.Length >= 30 && data[0] == 1 && Is(data, 1, "vorbis") && U32(data, 7) == 0 && data[11] > 0);
                     sampleRate = U32(data, 12);
@@ -232,7 +242,7 @@ internal static partial class LocalMusicMetadataReader
             i = end - 1;
         }
         Require(lastGranule > 0);
-        result.DurationMs = Milliseconds(lastGranule, sampleRate);
+        result.DurationMs = Milliseconds(lastGranule - preSkip, sampleRate);
         return result;
     }
 

@@ -59,7 +59,7 @@ public sealed class ImageCacheService : IDisposable
             MaxConnectionsPerServer = 6,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
         };
-        _http = new HttpClient(handler)
+        _http = new HttpClient(new ReadFallback(handler, art: true))
         {
             Timeout = TimeSpan.FromSeconds(6)
         };
@@ -67,23 +67,35 @@ public sealed class ImageCacheService : IDisposable
         _ = Task.Run(PruneDiskCacheIfOversized);
     }
 
-    /// <summary>后台低优先级修剪封面磁盘缓存：超过 260 张时只清理最久未访问的旧图，长期使用不膨胀磁盘。</summary>
+    private int _pruning, _written;
+    private long _hits, _misses;
+    internal (long Bytes, long Hits, long Misses) Statistics()
+    {
+        lock (_lock) return (_smallBytes + _largeBytes, _hits, _misses);
+    }
+
+    internal static void TrimArtwork(string directory)
+    {
+        var files = new DirectoryInfo(directory).EnumerateFiles("*.jpg")
+            .Where(f => f.Name.Length == 24 && f.Name.Take(20).All(Uri.IsHexDigit))
+            .OrderBy(f => f.LastWriteTimeUtc).ToArray();
+        long bytes = files.Sum(f => f.Length);
+        int count = files.Length;
+        if (count <= 260 && bytes <= 128L << 20) return;
+        foreach (var f in files)
+        {
+            if (count <= 180 && bytes <= 96L << 20) break;
+            try { long size = f.Length; f.Delete(); bytes -= size; count--; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     private void PruneDiskCacheIfOversized()
     {
-        try
-        {
-            var files = new DirectoryInfo(_diskCacheDir).GetFiles("*.jpg");
-            if (files.Length <= 260)
-                return;
-
-            Array.Sort(files, (a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
-            int removeCount = files.Length - 180;
-            for (int i = 0; i < removeCount; i++)
-            {
-                try { files[i].Delete(); } catch { }
-            }
-        }
-        catch { }
+        if (Interlocked.Exchange(ref _pruning, 1) != 0) return;
+        try { TrimArtwork(_diskCacheDir); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        finally { Volatile.Write(ref _pruning, 0); }
     }
 
     public BitmapImage? TryGetCached(string? url, int decodeSize = 320)
@@ -103,8 +115,10 @@ public sealed class ImageCacheService : IDisposable
             {
                 lru.Remove(node);
                 lru.AddFirst(node);
+                _hits++;
                 return node.Value.Image;
             }
+            _misses++;
         }
         return null;
     }
@@ -256,14 +270,15 @@ public sealed class ImageCacheService : IDisposable
         }
     }
 
-    internal long SetBackgroundBudget(bool background)
+    internal long SetBackgroundBudget(bool background, bool deep = false)
     {
         lock (_lock)
         {
             _background = background;
             if (!background) return 0;
             long before = _smallBytes + _largeBytes;
-            TrimPool(true);
+            if (deep) { _smallMap.Clear(); _smallLru.Clear(); _smallBytes = 0; _artByContent.Clear(); }
+            else TrimPool(true);
             _largeMap.Clear();
             _largeLru.Clear();
             _largeBytes = 0;
@@ -327,7 +342,7 @@ public sealed class ImageCacheService : IDisposable
     {
         try
         {
-            using var view = LocalArtwork.OpenMappedPicture(key);
+            using var view = LocalArtwork.Manual(key) ?? LocalArtwork.OpenMappedPicture(key);
             if (view != null) return DecodeLocalPicture(view, size);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
@@ -407,9 +422,11 @@ public sealed class ImageCacheService : IDisposable
         return bmp;
     }
 
-    private static async Task SaveToDiskAsync(string path, byte[] bytes)
+    private async Task SaveToDiskAsync(string path, byte[] bytes)
     {
-        try { await File.WriteAllBytesAsync(path, bytes); }
+        try { await File.WriteAllBytesAsync(path, bytes).ConfigureAwait(false);
+            if ((Interlocked.Increment(ref _written) & 15) == 0 || bytes.Length > 2_000_000)
+                _ = Task.Run(PruneDiskCacheIfOversized); }
         catch { }
     }
 

@@ -23,6 +23,8 @@ internal sealed class UpdateError(string message) : Exception(message);
 
 internal sealed class UpdateFeed(HttpClient http)
 {
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _steps = new();
+    internal string Steps => string.Join(" · ", _steps);
     internal static readonly HttpClient Client = CreateClient();
     private static HttpClient CreateClient()
     {
@@ -220,6 +222,7 @@ internal sealed class UpdateFeed(HttpClient http)
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(7));
         string Url(bool signature) => UpdateConfig.ManifestUrl(channel, signature, api);
+        _steps.Enqueue(channel + (api ? " API 清单" : " 原始清单"));
         var json = await Read(Url(false), 65536, limit.Token, api);
         if (json == null) return null;
         var proof = await Read(Url(true), 4096, limit.Token, api)
@@ -248,6 +251,8 @@ internal sealed class UpdateFeed(HttpClient http)
     {
         if (!UpdateConfig.Channels.Contains(channel)) throw new UpdateError("未知的更新通道。");
         token.ThrowIfCancellationRequested();
+        _steps.Clear();
+        _steps.Enqueue("Releases");
         var releases = Latest(channel, token);
         var request = ReadFeed(UpdateConfig.Stable, token);
         var preview = channel == UpdateConfig.Beta ? ReadFeed(UpdateConfig.Beta, token)
@@ -259,9 +264,12 @@ internal sealed class UpdateFeed(HttpClient http)
         var secondary = await preview;
         // Only transport errors are isolated. Invalid signatures, mismatched
         // channels and malformed manifests must still fail the entire check.
+        _steps.Enqueue(latest == null ? "发行信息不可用" : "发行版本 " + latest);
+        if (primary.Feed != null || secondary.Feed != null) _steps.Enqueue("签名校验");
         var stable = primary.Feed is { } raw ? Verify(raw, UpdateConfig.Stable) : null;
         var beta = secondary.Feed is { } pre ? Verify(pre, UpdateConfig.Beta) : null;
         var selected = beta != null && (stable == null || Number(beta.Item.Version) > Number(stable.Item.Version)) ? beta : stable;
+        if (selected != null) _steps.Enqueue("已验证 " + selected.Item.Channel + " " + selected.Item.Version);
         var failure = primary.Failure ?? secondary.Failure;
         if (failure != null)
         {

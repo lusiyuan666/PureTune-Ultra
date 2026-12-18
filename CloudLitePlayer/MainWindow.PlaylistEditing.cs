@@ -14,6 +14,7 @@ public partial class MainWindow
 {
     private TrackItem? _editSong;
     private PlaylistItem? _editSource, _editTarget;
+    private PlaylistOwner? _editOwner;
     private bool _movingSong, _editingPlaylist;
 
     private void TrackPlaylistMenu_RightClick(object sender, MouseButtonEventArgs e)
@@ -53,11 +54,13 @@ public partial class MainWindow
         QueuePicker.Visibility = Visibility.Collapsed;
         QueueMenuActions.Visibility = collectOnly ? Visibility.Collapsed : Visibility.Visible;
         SongMenuTrack.Visibility = Visibility.Visible;
+        DeviceRemove.Visibility = OnMix && !fromQueue && !collectOnly && _allTracksInView.Contains(track) ? Visibility.Visible : Visibility.Collapsed;
         LocalRemoveAction.Visibility = !fromQueue && !collectOnly && !track.IsImported && track.IsLocal && _activeViewKey == "local_music"
             ? Visibility.Visible : Visibility.Collapsed;
+        ReplaceLocal.Visibility = ManualCover.Visibility = LocalRemoveAction.Visibility;
         QueueRemoveAction.Visibility = fromQueue ? Visibility.Visible : Visibility.Collapsed;
         QueueAppendAction.Content = fromQueue ? "在此后插入" : "加入待播清单";
-        QueueNextAction.IsEnabled = _player.CurrentTrack is not { } cur || cur.Id != track.Id || cur.Source != track.Source;
+        QueueNextAction.IsEnabled = _player.CurrentTrack is not { } cur || !AudioPlayerService.SameSong(cur, track);
         QueueNextAction.Opacity = QueueNextAction.IsEnabled ? 1 : .5;
         SongMenuBody.Visibility = canEdit ? Visibility.Visible : Visibility.Collapsed;
         _editSource = collectOnly || fromQueue || !canEdit ? null : _createdPlaylists.FirstOrDefault(p => p.Source == track.Source &&
@@ -65,6 +68,7 @@ public partial class MainWindow
         bool localImport = !fromQueue && !collectOnly && track.IsImported && _openOwner is { } owner &&
             Viewing(owner) && track.Source != owner.Platform;
         if (localImport) _editSource = _openPlaylist;
+        _editOwner = _editSource == null ? null : OwnerOf(_editSource);
         PlaylistMove.IsEnabled = !localImport;
         PlaylistMove.Opacity = localImport ? .4 : 1;
         PlaylistRemove.ToolTip = localImport ? "仅移除本机的跨平台记录" : "从云端歌单移除";
@@ -252,8 +256,8 @@ public partial class MainWindow
         PlaylistDestinations.Visibility = AddToPlaylistEmptyText.Visibility = Visibility.Collapsed;
         PlaylistConfirmation.Visibility = Visibility.Visible;
         PlaylistConfirmationText.Text = _movingSong
-            ? $"确认将《{_editSong.Name}》从「{_editSource.Name}」移动到「{_editTarget?.Name}」？"
-            : $"确认从「{_editSource.Name}」移除《{_editSong.Name}》？这不会删除音频文件。";
+            ? $"确认将《{_editSong.Name}》从{TargetName(_editSource)}移动到「{_editTarget?.Name}」？"
+            : $"确认从{TargetName(_editSource)}移除《{_editSong.Name}》？这不会删除音频文件。";
         if (_editSource.Source != _editSong.Source)
             PlaylistConfirmationText.Text = $"仅从本机的「{_editSource.Name}」移除《{_editSong.Name}》？不会修改任何云端歌单。";
         PlaylistConfirmButton.Content = _movingSong ? "确认移动" : "确认移除";
@@ -267,17 +271,37 @@ public partial class MainWindow
 
     private async void AddToPlaylistTarget_Click(object sender, RoutedEventArgs e)
     {
+        if (sender is FrameworkElement { Tag: PlaylistItem mix } && _deviceTargets.TryGetValue(mix, out var key) && _editSong is { } song)
+        { await AddDeviceSongs(key, [song], false); return; }
         if (sender is not FrameworkElement { Tag: PlaylistItem target } || _editSong == null ||
             !_boundTargets.TryGetValue(target, out var owner) || owner != OwnerOf(target)) return;
         _editTarget = target;
         if (_movingSong) ShowSongConfirmation();
-        else await EditPlaylistSongAsync(_editSong, null, target);
+        else
+        {
+            var selected = _editSong;
+            if (selected.Source == target.Source)
+            {
+                AddToPlaylistPopup.IsOpen = false;
+                if (!await ConfirmOrderAsync("添加到云端歌单", $"将《{selected.Name}》添加到{TargetName(target)}？", "确认添加")
+                    || owner != OwnerOf(target) || _isReallyExiting) return;
+            }
+            await EditPlaylistSongAsync(selected, null, target);
+        }
     }
 
     private async void ConfirmSongAction(object sender, RoutedEventArgs e)
     {
         if (_editSong == null || _editSource == null || (_movingSong && _editTarget == null)) return;
-        await EditPlaylistSongAsync(_editSong, _editSource, _editTarget);
+        if (_editOwner is not { } expected || expected != OwnerOf(_editSource) ||
+            (_movingSong && (_editTarget == null || !_boundTargets.TryGetValue(_editTarget, out var target) ||
+                target != OwnerOf(_editTarget) || target.User != expected.User || target.Platform != expected.Platform)))
+        {
+            AddToPlaylistPopup.IsOpen = false;
+            ShowToast("账号或歌单已变更，请重新选择");
+            return;
+        }
+        await EditPlaylistSongAsync(_editSong, _editSource, _movingSong ? _editTarget : null);
     }
 
     private async Task EditPlaylistSongAsync(TrackItem song, PlaylistItem? from, PlaylistItem? to)
@@ -310,11 +334,13 @@ public partial class MainWindow
     private PlaylistSongEditor CreateSongEditor(TrackItem song, Action<PlaylistItem, List<TrackItem>> refresh)
     {
         bool qq = song.Source == MusicSource.QQ;
-        bool StillOwned(PlaylistItem list) => _activeSource == song.Source &&
+        var account = Account(song.Source);
+        bool SameAccount() => account.Length != 0 && account == Account(song.Source) && _activeSource == song.Source;
+        bool StillOwned(PlaylistItem list) => SameAccount() &&
             _createdPlaylists.Any(p => p.Id == list.Id && p.Source == song.Source &&
                 p.ExternalKind == list.ExternalKind && p.ExternalId == list.ExternalId && p.IsMine);
 
-        Task<List<TrackItem>> Read(PlaylistItem p) => qq
+        Task<List<TrackItem>> Read(PlaylistItem p) => !StillOwned(p) ? throw new InvalidOperationException() : qq
             ? _qq.GetPlaylistSongsAsync(p.ExternalId, p.ExternalKind, requireComplete: true, verifySongId: song.Id)
             : _api.GetPlaylistTracksAsync(p.Id, requireComplete: true);
 
@@ -325,7 +351,10 @@ public partial class MainWindow
                 : _api.ChangePlaylistSongAsync(list.Id, track.Id, add);
         }
 
-        return new PlaylistSongEditor(Read, Write, refresh);
+        return new PlaylistSongEditor(Read, Write, (list, songs) =>
+        {
+            if (SameAccount()) refresh(list, songs);
+        });
     }
 
     private void ApplyPlaylistEdit(PlaylistItem playlist, List<TrackItem> tracks) =>

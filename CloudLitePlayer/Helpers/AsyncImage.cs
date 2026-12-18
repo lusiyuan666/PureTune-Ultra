@@ -73,6 +73,11 @@ public static class AsyncImage
     {
         if (d is not FrameworkElement img || img is not (Image or Border))
             return;
+        img.Loaded -= ArtworkLoaded;
+        img.Unloaded -= ArtworkUnloaded;
+        img.Loaded += ArtworkLoaded;
+        img.Unloaded += ArtworkUnloaded;
+        if (img.IsLoaded) Mounted.Add(img);
         LoadImageForElement(img, e.NewValue as string);
     }
 
@@ -93,7 +98,7 @@ public static class AsyncImage
 
     private static bool InViewport(FrameworkElement view)
     {
-        if (view is not Border) return true;
+        if (!view.IsVisible) return false;
         for (DependencyObject? p = view; p != null; p = VisualTreeHelper.GetParent(p))
         {
             if (p is not ScrollViewer scroll) continue;
@@ -103,7 +108,37 @@ public static class AsyncImage
         return true;
     }
 
-    private static async void LoadImageForElement(FrameworkElement img, string? url)
+    // Only re-evaluate mounted artwork after a monitor transition has settled.
+    private static readonly HashSet<FrameworkElement> Mounted = [];
+    private static int _generation;
+    private static void ArtworkLoaded(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement view && Mounted.Add(view)) Upgrade(view);
+    }
+    private static void ArtworkUnloaded(object sender, RoutedEventArgs args) => Mounted.Remove((FrameworkElement)sender);
+    public static async void MonitorChanged()
+    {
+        int epoch = ++_generation;
+        await Task.Delay(240);
+        if (epoch != _generation) return;
+        foreach (var view in Mounted.ToArray()) Upgrade(view);
+    }
+    private static void Upgrade(FrameworkElement view)
+    {
+        if (!view.IsVisible || Current(view) is not BitmapSource bmp || !InViewport(view)) return;
+        int size = DecodeTarget(view);
+        if (size > GetDecodeSize(view) && bmp.PixelWidth + 4 < size && view.GetValue(ActiveCtsProperty) == null)
+            LoadImageForElement(view, GetUrl(view), true);
+    }
+    internal static int ScaleSize(int baseline, double width, double dpi) =>
+        baseline is <= 0 or >= 400 || width <= 0 ? baseline :
+        Math.Max(baseline, (int)Math.Min(400, Math.Ceiling(Math.Min(width, baseline) * dpi / 8) * 8));
+    private static int DecodeTarget(FrameworkElement view) =>
+        ScaleSize(GetDecodeSize(view), view.ActualWidth > 0 ? view.ActualWidth :
+            double.IsFinite(view.Width) ? view.Width : 0, VisualTreeHelper.GetDpi(view).DpiScaleX);
+
+    private static readonly DependencyProperty Requested = DependencyProperty.RegisterAttached("Requested", typeof(int), typeof(AsyncImage));
+    private static async void LoadImageForElement(FrameworkElement img, string? url, bool upgrade = false)
     {
         if (CacheService == null)
             return;
@@ -122,7 +157,8 @@ public static class AsyncImage
             return;
         }
 
-        int size = GetDecodeSize(img);
+        int size = DecodeTarget(img);
+        img.SetValue(Requested, size);
 
         // 0ms synchronous RAM cache hit
         var cached = CacheService.TryGetCached(url, size);
@@ -134,8 +170,7 @@ public static class AsyncImage
             return;
         }
 
-        // Clear stale recycled image immediately so wrong cover never flashes
-        Paint(img, null);
+        if (!upgrade) Paint(img, null);
 
         var cts = new CancellationTokenSource();
         img.SetValue(ActiveCtsProperty, cts);
@@ -143,7 +178,7 @@ public static class AsyncImage
         try
         {
             var bmp = await CacheService.GetImageAsync(url, size, cts.Token);
-            if (!cts.IsCancellationRequested && bmp != null && GetUrl(img) == url && GetDecodeSize(img) == size)
+            if (!cts.IsCancellationRequested && bmp != null && GetUrl(img) == url && (int)img.GetValue(Requested) == size)
             {
                 EnqueueCommit(img, url, size, bmp);
             }
@@ -178,11 +213,12 @@ public static class AsyncImage
             var (img, url, size, bmp) = PendingCommits.Dequeue();
 
             // 已被虚拟化回收或已切换 URL/不可见的控件直接跳过，0ms 省去无效 GPU 纹理上传
-            if (GetUrl(img) != url || GetDecodeSize(img) != size || ReferenceEquals(Current(img), bmp))
+            if (GetUrl(img) != url || (int)img.GetValue(Requested) != size || ReferenceEquals(Current(img), bmp))
                 continue;
 
+            bool first = Current(img) == null;
             Paint(img, bmp);
-            if (size > 80 && img.IsVisible && InViewport(img))
+            if (first && size > 80 && img.IsVisible && InViewport(img))
             {
                 img.BeginAnimation(UIElement.OpacityProperty, SharedFadeInAnim);
             }

@@ -117,6 +117,8 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
     public async Task<LocalLyrics> ResolveAsync(TrackItem t, MusicSource preferred, bool allowOnline, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (t.CloudSongId > 0 && (t.CloudOwnerId <= 0 || t.CloudOwnerId != netease.CurrentUser.UserId))
+            return LocalLyrics.Empty;
         var saved = ReadCache(t);
         if (saved?.Manual == true) return saved;
         if (!t.IsLocal)
@@ -124,6 +126,7 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
             // 在线曲目只替换用户明确选过的歌词，默认始终读原音源。
             var lines = t.Source == MusicSource.QQ
                 ? await qq.GetLyricsAsync(t.ExternalId, t.Id < 0 ? -t.Id : 0, ct).ConfigureAwait(false)
+                : t.CloudSongId > 0 ? await CloudLyrics.ResolveAsync(t, netease.GetLyricsAsync, netease.SearchSongsAsync, ct).ConfigureAwait(false)
                 : await netease.GetLyricsAsync(t.Id, ct).ConfigureAwait(false);
             return lines.Count == 0 ? LocalLyrics.Empty :
                 new(lines, t.Source == MusicSource.QQ ? "QQ 音乐 · 原版" : "网易云音乐 · 原版");
@@ -155,7 +158,7 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
     private string CacheFile(TrackItem t)
     {
         if (t.IsLocal) return Path.Combine(cacheDirectory, $"{t.Id:X16}.json");
-        var identity = t.Source == MusicSource.QQ && !string.IsNullOrWhiteSpace(t.ExternalId)
+        var identity = t.CloudSongId > 0 ? $"cloud:{t.CloudOwnerId}:{t.CloudSongId}" : t.Source == MusicSource.QQ && !string.IsNullOrWhiteSpace(t.ExternalId)
             ? $"QQ:mid:{t.ExternalId}" : FormattableString.Invariant($"{t.Source}:id:{t.Id}");
         return Path.Combine(cacheDirectory, "online-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))) + ".json");
     }

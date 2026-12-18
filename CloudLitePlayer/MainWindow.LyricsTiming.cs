@@ -20,6 +20,7 @@ public partial class MainWindow
     {
         if (track.Source == MusicSource.QQ && !string.IsNullOrWhiteSpace(track.ExternalId))
             return $"QQ:mid:{track.ExternalId}";
+        if (track.CloudSongId > 0) return $"cloud:{track.CloudOwnerId}:{track.CloudSongId}";
         return track.Id == 0 ? null : FormattableString.Invariant($"{track.Source}:id:{track.Id}");
     }
 

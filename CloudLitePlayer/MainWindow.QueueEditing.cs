@@ -48,7 +48,7 @@ public partial class MainWindow
     private void OpenQueuePicker(TrackItem? after)
     {
         _insertAfter = after;
-        LocalRemoveAction.Visibility = Visibility.Collapsed;
+        ManualCover.Visibility = ReplaceLocal.Visibility = DeviceRemove.Visibility = LocalRemoveAction.Visibility = Visibility.Collapsed;
         QueuePicker.Visibility = Visibility.Visible;
         PlaylistActions.Visibility = SongMenuBody.Visibility = QueueRemoveAction.Visibility = QueueMenuActions.Visibility = Visibility.Collapsed;
         QueuePickerHeader.Text = (after == null ? "添加到队尾" : "插到这首歌之后") + " · 筛选当前页面歌曲";

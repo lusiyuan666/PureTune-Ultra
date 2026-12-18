@@ -1,4 +1,4 @@
-# PureTune 1.2.1 · Windows x64 发行说明
+# PureTune Ultra 1.2.32 · Windows x64 发行说明
 
 **构建产物**　编译后，安装器和校验清单位于 `dist/` 目录。用户手动安装只需下载 EXE。发布应用内更新时另需生成和上传[签名文件](UPDATES.md)。可用 `SHA256SUMS.txt` 校验，请勿分享包含登录信息的 `Data` 文件夹。
 
@@ -22,7 +22,7 @@ go install github.com/akavel/rsrc@v0.10.2
 
 ~~~powershell
 makensis.exe /V2 /INPUTCHARSET UTF8 .\installer\PureTune.nsi
-$file=Get-Item '.\dist\PureTune-1.2.1-Setup-x64.exe'
+$file=Get-Item '.\dist\PureTune-1.2.32-Setup-x64.exe'
 $sha=(Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
 Set-Content -LiteralPath '.\dist\SHA256SUMS.txt' -Value "$sha  $($file.Name)" -Encoding ASCII
 ~~~
@@ -37,7 +37,7 @@ Set-Content -LiteralPath '.\dist\SHA256SUMS.txt' -Value "$sha  $($file.Name)" -E
 $cert=Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object HasPrivateKey | Sort-Object NotAfter -Descending | Select-Object -First 1
 if(!$cert){throw 'No code signing certificate'}
 .\build.ps1 -CertificateThumbprint $cert.Thumbprint
-Get-AuthenticodeSignature '.\dist\PureTune-1.2.1-Setup-x64.exe'
+Get-AuthenticodeSignature '.\dist\PureTune-1.2.32-Setup-x64.exe'
 ~~~
 
 需要自签测试时，在隔离的测试虚拟机中运行以下命令。仅在由你管理的测试环境中信任导出的公钥。脚本会验证信任链，若本机未信任测试证书会停止。别把私钥发给用户，正式分发使用受信任的代码签名证书。
@@ -54,7 +54,7 @@ Export-Certificate -Cert $cert -FilePath '.\installer\build\PureTune-Test.cer'
 默认从 HKCU 与 HKLM 的 64 位、32 位卸载记录寻找 InstallLocation，再读取旧版 InstallDir，最后寻找非系统盘上可写的固定 NTFS 分区及其 Program Files\PureTune，找不到时选系统 Program Files\PureTune。目录可以改，Data 随目录实时更新。选择 C 盘时选项页提示并在日志记录。默认以当前用户身份安装。需要创建受保护的 Program Files\PureTune 时，向导按需请求 UAC，仅授予发起用户修改该专用子目录的权限。静默部署应当事先准备可写路径。程序没有系统服务，也没有定时联网更新任务。
 
 ~~~powershell
-$setup=(Resolve-Path '.\dist\PureTune-1.2.1-Setup-x64.exe').Path
+$setup=(Resolve-Path '.\dist\PureTune-1.2.32-Setup-x64.exe').Path
 $dir='D:\音乐 工具\PureTune'
 $log='D:\音乐 工具\部署记录.log'
 & $setup /S /NOLAUNCH "/DIR=$dir" "/LOG=$log" | Out-Null

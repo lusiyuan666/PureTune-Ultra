@@ -108,11 +108,11 @@ public sealed class QQMusicApiClient : IDisposable
 
     private QQMusicApiClient(HttpMessageHandler? handler, bool loadSavedState)
     {
-        handler ??= new HttpClientHandler
+        handler ??= new ReadFallback(new HttpClientHandler
         {
             CookieContainer = _cookies,
             AutomaticDecompression = DecompressionMethods.All
-        };
+        });
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
         _reportTransport = loadSavedState ? ReportClient : _http;
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(

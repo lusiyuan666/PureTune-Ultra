@@ -34,6 +34,7 @@ public partial class MainWindow
     private bool _batchLocal;
     private bool BatchActive => _batchHost != null;
     private string _batchView = "";
+    private PlaylistOwner? _batchOriginalOwner;
 
     private void MultiSelect_Click(object sender, RoutedEventArgs e)
     {
@@ -82,6 +83,7 @@ public partial class MainWindow
 
         if (kind == "Tracks" && _imports.Length > 0 && _openOwner is { } owner && Viewing(owner))
             _batchFrom = _openPlaylist;
+        _batchOriginalOwner = _batchFrom == null ? null : OwnerOf(_batchFrom);
         if (kind == "Daily")
         {
             DailyPreviewTracksPanel.Visibility = Visibility.Collapsed;
@@ -104,7 +106,8 @@ public partial class MainWindow
 
         BatchRemove.Content = _batchLocal ? "移出曲库" : kind == "Queue" ? "移出待播清单" : "从歌单移除";
         BatchRemove.ToolTip = _batchLocal ? "只移出本地曲库，保留原文件" : kind == "Queue" ? "不影响原歌单" : "跨平台歌曲仅从本机移除，本平台歌曲同步到云端";
-        BatchRemove.Visibility = _batchLocal || kind == "Queue" || _batchFrom != null ? Visibility.Visible : Visibility.Collapsed;
+        if (kind == "Tracks" && OnMix) BatchRemove.ToolTip = "仅移出当前本机歌单";
+        BatchRemove.Visibility = (kind == "Tracks" && OnMix) || _batchLocal || kind == "Queue" || _batchFrom != null ? Visibility.Visible : Visibility.Collapsed;
         BatchPlay.Visibility = kind == "Picker" ? Visibility.Collapsed : Visibility.Visible;
         BatchAppend.Content = _batchAfter == null ? "加入待播清单" : "插入所选";
         BatchAppend.Visibility = kind == "Queue" ? Visibility.Collapsed : Visibility.Visible;
@@ -228,7 +231,7 @@ public partial class MainWindow
         BatchAll.Content = all ? "取消全选" : "全选";
         BatchAll.IsEnabled = BatchHeader.IsEnabled = _batchItems.Count > 0;
         BatchPlay.IsEnabled = BatchAppend.IsEnabled = count > 0;
-        BatchAdd.IsEnabled = count > 0 && sync;
+        BatchAdd.IsEnabled = _batchItems.Any(t => t.IsBatchChecked && CanBatchSync(t));
         BatchAdd.ToolTip = sync ? "添加到自建歌单" : "请选择有效的歌曲";
         BatchRemove.IsEnabled = count > 0 && (_batchFrom == null || sync &&
             (PlaylistSongEditor.CanEdit(_batchFrom) || _batchItems.All(t => !t.IsBatchChecked || t.IsImported)));
@@ -341,6 +344,7 @@ public partial class MainWindow
     {
         var selected = SelectedBatch();
         if (selected.Count == 0) return;
+        if (_batchKind == "Tracks" && OnMix) { CloseBatch(); await RemoveDeviceSongs(selected); return; }
         if (_batchKind == "Queue")
         {
             if (!ConfirmBatch($"从待播清单移除所选 {selected.Count} 首？\n原歌单和磁盘文件都会保留。")) return;
@@ -360,13 +364,15 @@ public partial class MainWindow
     private void BatchAdd_Click(object sender, RoutedEventArgs e)
     {
         var selected = SelectedBatch();
-        if (selected.Count == 0 || !selected.All(CanBatchSync)) return;
+        if (!selected.Any(CanBatchSync)) return;
         SetupDestinations(true, selected, false);
         BatchDest.IsOpen = true;
     }
 
     private async void BatchTarget_Click(object sender, RoutedEventArgs e)
     {
+        if (sender is Button { DataContext: PlaylistItem mix } && _deviceTargets.TryGetValue(mix, out var key))
+        { await AddDeviceSongs(key, SelectedBatch(), true); return; }
         if (sender is not Button { DataContext: PlaylistItem target } ||
             !_boundTargets.TryGetValue(target, out var owner) || owner != OwnerOf(target)) return;
         var songs = SelectedBatch();
@@ -378,16 +384,19 @@ public partial class MainWindow
     {
         if (_editingPlaylist) { ShowToast("正在同步歌单，请稍候。"); return; }
         var list = (from ?? to)!;
-        var unique = songs.DistinctBy(t => (t.Source, t.Id)).ToList();
+        var unique = songs.Where(t => t.CloudSongId == 0 && CanBatchSync(t)).DistinctBy(DevicePlaylistStore.Key).ToList();
         var local = unique.Where(t => t.Source != list.Source).ToList();
         var native = unique.Where(t => t.Source == list.Source).ToList();
         if (unique.Count == 0 || !unique.All(CanBatchSync) ||
             native.Count > 0 && (list.Source != _activeSource || !PlaylistSongEditor.CanEdit(list))) return;
         string action = from != null ? "移除" : "添加";
-        string question = $"「{list.Name}」{action} {unique.Count} 首歌？";
+        string question = $"{TargetName(list)}{action} {unique.Count} 首歌？\n不可处理或重复 {songs.Count-unique.Count} 首。";
         if (local.Count > 0) question += $"\n来自其他平台或本地的 {local.Count} 首仅更改本机记录。";
         if (native.Count > 0) question += $"\n本平台 {native.Count} 首会逐首同步到云端。";
-        if (!ConfirmBatch(question)) return;
+        var expected = from != null ? _batchOriginalOwner : OwnerOf(list);
+        bool IsValidTarget() => expected != null && expected == OwnerOf(list) &&
+            _batchView == _activeViewKey && !_isReallyExiting;
+        if (!IsValidTarget() || !ConfirmBatch(question) || !IsValidTarget()) return;
         _editingPlaylist = _batchBusy = true;
         _batchStop = false;
         BatchClose.Content = "停止";
@@ -406,7 +415,7 @@ public partial class MainWindow
             foreach (var song in native)
             {
                 if (_batchStop || Dispatcher.HasShutdownStarted || _batchView != _activeViewKey) break;
-                if (!CanBatchSync(song)) { failure = "登录状态已变化"; break; }
+                if (!IsValidTarget() || !CanBatchSync(song)) { failure = "登录状态已变化"; break; }
                 BatchCount.Text = $"同步中 {changed + skipped + 1} / {unique.Count}";
                 var editor = CreateSongEditor(song, (_, tracks) => refreshed = tracks);
                 var result = await editor.EditAsync(song, from, to);
@@ -414,7 +423,7 @@ public partial class MainWindow
                 else if (editor.Skipped) skipped++;
                 else { failure = result; break; }
             }
-            if (refreshed != null) ApplyPlaylistEdit(list, refreshed);
+            if (refreshed != null && IsValidTarget()) ApplyPlaylistEdit(list, refreshed);
         }
         catch (Exception) { failure = "同步中断，请刷新歌单核对"; }
         finally

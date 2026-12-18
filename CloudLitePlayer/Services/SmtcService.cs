@@ -95,21 +95,21 @@ public sealed class SmtcService : IDisposable
     // Invalidate older writes before touching the shared Windows metadata.
     private int _thumbnailVersion;
 
-    public void UpdateMetadata(string title, string artist, string album)
+    public void UpdateMetadata(string title, string artist, string album, bool preserveCover = false)
     {
         if (_smtc == null || _disposed) return;
-        ++_thumbnailVersion;
+        if (!preserveCover) ++_thumbnailVersion;
         try
         {
             _smtc.IsEnabled = true;
             var updater = _smtc.DisplayUpdater;
             updater.Type = MediaPlaybackType.Music;
-            updater.Thumbnail = null;
+            updater.Thumbnail = preserveCover && _thumbStream != null ? RandomAccessStreamReference.CreateFromStream(_thumbStream) : null;
             updater.MusicProperties.Title = title ?? string.Empty;
             updater.MusicProperties.Artist = artist ?? string.Empty;
             updater.MusicProperties.AlbumTitle = album ?? string.Empty;
             updater.Update();
-            ReplaceThumbnail(null);
+            if (!preserveCover) ReplaceThumbnail(null);
         }
         catch (Exception ex) { DiagnosticLogger.Error("SMTC", $"Metadata update failed: {ex.HResult:X}"); }
     }

@@ -214,6 +214,7 @@ public partial class MainWindow
             var actual = resolved.ActualQuality;
             if (local) _bufferedAudio[resolved.Key] = new(resolved.Url, actual);
             _actualQualityTrackId = track.Id;
+            _qualityCloud = (track.CloudSongId, track.CloudOwnerId);
             _actualQualitySource = track.Source;
             _actualTrackQuality = actual;
             MarkAudioSource(resolved.Key);

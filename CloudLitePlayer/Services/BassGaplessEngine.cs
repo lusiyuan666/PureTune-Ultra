@@ -222,7 +222,7 @@ public sealed class BassGaplessEngine : IDisposable
     }
 
     private int _flacPlugin;
-    private int _alacPlugin;
+    private int _alacPlugin, _opusPlugin;
     private int _mixer;
 
     private int _currentHandle;
@@ -407,6 +407,7 @@ public sealed class BassGaplessEngine : IDisposable
             // libraries into its own search directory, separate from the player's EXE.
             _flacPlugin = LoadDecoder("bassflac.dll");
             _alacPlugin = LoadDecoder("bassalac.dll");
+            _opusPlugin = LoadDecoder("bassopus.dll");
             DiagnosticLogger.Info("BASS", $"Decoder handles FLAC={_flacPlugin}, ALAC={_alacPlugin}");
 
             if (MixerForRate(DefaultRate) == 0)
@@ -1097,6 +1098,7 @@ public sealed class BassGaplessEngine : IDisposable
             if (_nextHandle != 0) { try { Bass.StreamFree(_nextHandle); } catch { } _nextHandle = 0; }
             if (_mixer != 0) { try { Bass.StreamFree(_mixer); } catch { } _mixer = 0; }
             if (_flacPlugin != 0) { try { Bass.PluginFree(_flacPlugin); } catch { } _flacPlugin = 0; }
+            if (_opusPlugin != 0) { try { Bass.PluginFree(_opusPlugin); } catch { } _opusPlugin = 0; }
             if (_alacPlugin != 0) { try { Bass.PluginFree(_alacPlugin); } catch { } _alacPlugin = 0; }
             if (_initialized) { try { Bass.CurrentDevice = 0; Bass.Free(); } catch { } _initialized = false; }
         }

@@ -45,6 +45,8 @@ public class NeteaseApiClient : IDisposable
         public long IdentityGeneration { get; set; }
     }
 
+    internal static bool LoginFailure(Exception error) => error is ServiceException { Code: 301 or 401 };
+
     private sealed class ServiceException(int code) : HttpRequestException($"NetEase service code {code}.", null,
         code is >= 400 and <= 599 ? (HttpStatusCode)code : null)
     {
@@ -56,7 +58,7 @@ public class NeteaseApiClient : IDisposable
     /// <summary>Queued after a revision changes; callbacks may arrive out of order. Read SessionRevision before using cached state.</summary>
     public event Action<long>? SessionChanged;
 
-    public NeteaseApiClient() : this(CreateHandler(), DefaultSessionPath()) { }
+    public NeteaseApiClient() : this(new ReadFallback(CreateHandler()), DefaultSessionPath()) { }
 
     /// <summary>Inject a transport for offline verification. A null path disables session-file I/O.</summary>
     public NeteaseApiClient(HttpMessageHandler handler, string? sessionFilePath = null,
@@ -1460,101 +1462,133 @@ public class NeteaseApiClient : IDisposable
     }
 
     /// <summary>获取当前登录网易云账号的「音乐云盘」曲目列表（自动分页拉取，最多 1000 首）。</summary>
+    internal sealed record CloudPage(List<TrackItem> Tracks, int Total, long Used, long Max, int Skipped, bool More);
+    internal async IAsyncEnumerable<CloudPage> CloudPagesAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        const int pageSize = 200;
+        long account = CurrentUser.UserId, revision = SessionRevision;
+        if (account <= 0) yield break;
+        var seen = new HashSet<long>();
+        int offset = 0, total = 0, skipped = 0;
+        long used = 0, max = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (account != CurrentUser.UserId || revision != SessionRevision) throw new OperationCanceledException();
+            using var doc = await PostWeApiAsync("/weapi/v1/cloud/get", new { limit = pageSize, offset }, ct).ConfigureAwait(false);
+            if (account != CurrentUser.UserId || revision != SessionRevision) throw new OperationCanceledException();
+            var root = doc.RootElement;
+            if (ReadLongFlexible(root, "code") != 200 || !root.TryGetProperty("data", out var rows) || rows.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("云盘返回异常，请检查登录状态后重试");
+            if (offset == 0)
+            {
+                total = (int)Math.Clamp(ReadLongFlexible(root, "count"), 0L, int.MaxValue);
+                used = ReadLongFlexible(root, "size");
+                max = ReadLongFlexible(root, "maxSize");
+            }
+            var page = new List<TrackItem>();
+            int duplicates = 0;
+            foreach (var row in rows.EnumerateArray())
+            {
+                ct.ThrowIfCancellationRequested();
+                var t = ParseCloudDiskItem(row, seen.Count + 1);
+                if (t == null) { skipped++; continue; }
+                if (!seen.Add(t.CloudSongId)) { duplicates++; continue; }
+                t.CloudOwnerId = account;
+                page.Add(t);
+            }
+            int length = rows.GetArrayLength();
+            offset = checked(offset + length);
+            bool more = length > 0 && duplicates < length &&
+                (root.TryGetProperty("hasMore", out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? flag.GetBoolean() : total > 0 ? offset < total : length == pageSize);
+            if (page.Count == 0 && more && (total == 0 || offset >= total)) more = false;
+            doc.Dispose();
+            yield return new(page, Math.Max(total, seen.Count), used, max, skipped, more);
+            if (!more) yield break;
+        }
+    }
+
     public async Task<(List<TrackItem> Tracks, int TotalCount, long UsedSize, long MaxSize)> GetCloudDiskTracksAsync(CancellationToken ct = default)
     {
-        var tracks = new List<TrackItem>();
-        int totalCount = 0;
-        long usedSize = 0;
-        long maxSize = 0;
+        var all = new List<TrackItem>();
+        CloudPage? last = null;
+        await foreach (var page in CloudPagesAsync(ct).ConfigureAwait(false)) { all.AddRange(page.Tracks); last = page; }
+        return (all, last?.Total ?? 0, last?.Used ?? 0, last?.Max ?? 0);
+    }
 
-        if (!CurrentUser.IsLoggedIn)
-            return (tracks, 0, 0, 0);
+    private static TrackItem? ParseCloudDiskItem(JsonElement item, int index)
+    {
+        if (item.ValueKind != JsonValueKind.Object) return null;
 
-        const int pageSize = 200;
-        int offset = 0;
-        int index = 1;
+        TrackItem? t = null;
+        if (item.TryGetProperty("simpleSong", out var simple) && simple.ValueKind == JsonValueKind.Object)
+            { try { t = ParseTrack(simple, index); } catch (Exception ex) when (ex is FormatException or InvalidOperationException or JsonException or OverflowException) { } }
 
-        try
+        JsonElement nested = default;
+        bool hasNested = item.TryGetProperty("privateCloud", out nested) && nested.ValueKind == JsonValueKind.Object;
+
+        long cloudSongId = ReadLongFlexible(item, "songId");
+        if (cloudSongId <= 0 && hasNested) cloudSongId = ReadLongFlexible(nested, "songId");
+        if (cloudSongId <= 0) cloudSongId = ReadLongFlexible(item, "id");
+        if (cloudSongId <= 0 && t != null) cloudSongId = t.Id;
+
+        string cloudName = ReadStringFlexible(item, "songName");
+        if (cloudName.Length == 0 && hasNested) cloudName = ReadStringFlexible(nested, "song");
+        string cloudArtist = ReadStringFlexible(item, "artist");
+        if (cloudArtist.Length == 0 && hasNested) cloudArtist = ReadStringFlexible(nested, "artist");
+        string cloudAlbum = ReadStringFlexible(item, "album");
+        if (cloudAlbum.Length == 0 && hasNested) cloudAlbum = ReadStringFlexible(nested, "album");
+        string cloudFile = ReadStringFlexible(item, "fileName");
+        if (cloudFile.Length == 0 && hasNested) cloudFile = ReadStringFlexible(nested, "fileName");
+        if (string.IsNullOrWhiteSpace(cloudName)) cloudName = Path.GetFileNameWithoutExtension(cloudFile);
+
+        if (t == null)
         {
-            while (offset < 1000)
+            t = new TrackItem
             {
-                using var doc = await PostWeApiAsync("/weapi/v1/cloud/get", new { limit = pageSize, offset }, ct);
-                var root = doc.RootElement;
-                if (!root.TryGetProperty("code", out var codeEl) || codeEl.GetInt32() != 200)
-                    break;
-
-                if (offset == 0)
-                {
-                    if (root.TryGetProperty("count", out var cntEl) && cntEl.ValueKind == JsonValueKind.Number)
-                        totalCount = cntEl.GetInt32();
-                    usedSize = ReadLongFlexible(root, "size");
-                    maxSize = ReadLongFlexible(root, "maxSize");
-                }
-
-                if (!root.TryGetProperty("data", out var dataEl) || dataEl.ValueKind != JsonValueKind.Array || dataEl.GetArrayLength() == 0)
-                    break;
-
-                foreach (var item in dataEl.EnumerateArray())
-                {
-                    TrackItem? t = null;
-                    if (item.TryGetProperty("simpleSong", out var simple) && simple.ValueKind == JsonValueKind.Object)
-                    {
-                        t = ParseTrack(simple, index);
-                    }
-
-                    long cloudSongId = item.TryGetProperty("songId", out var sidEl) && sidEl.ValueKind == JsonValueKind.Number ? sidEl.GetInt64() : 0;
-                    string cloudName = item.TryGetProperty("songName", out var snEl) ? snEl.GetString() ?? "" : "";
-                    string cloudArtist = item.TryGetProperty("artist", out var arEl) ? arEl.GetString() ?? "" : "";
-                    string cloudAlbum = item.TryGetProperty("album", out var alEl) ? alEl.GetString() ?? "" : "";
-
-                    if (t == null)
-                    {
-                        t = new TrackItem
-                        {
-                            Id = cloudSongId,
-                            Name = string.IsNullOrWhiteSpace(cloudName) ? "云盘曲目" : cloudName,
-                            Artists = string.IsNullOrWhiteSpace(cloudArtist) ? "未知歌手" : cloudArtist,
-                            Album = cloudAlbum,
-                            Index = index
-                        };
-                    }
-                    else
-                    {
-                        if (t.Id <= 0 && cloudSongId > 0) t.Id = cloudSongId;
-                        if (string.IsNullOrWhiteSpace(t.Name) && !string.IsNullOrWhiteSpace(cloudName)) t.Name = cloudName;
-                        if (string.IsNullOrWhiteSpace(t.Artists) && !string.IsNullOrWhiteSpace(cloudArtist))
-                        {
-                            t.Artists = cloudArtist;
-                            t.ArtistList = [new ArtistRef { Id = 0, Name = cloudArtist, HasTrailingSeparator = false }];
-                        }
-                        if (string.IsNullOrWhiteSpace(t.Album) && !string.IsNullOrWhiteSpace(cloudAlbum)) t.Album = cloudAlbum;
-                    }
-
-                    if (t.Id > 0)
-                    {
-                        tracks.Add(t);
-                        index++;
-                    }
-                }
-
-                bool hasMore = root.TryGetProperty("hasMore", out var moreEl) && moreEl.ValueKind == JsonValueKind.True;
-                if (!hasMore || dataEl.GetArrayLength() < pageSize)
-                    break;
-                offset += pageSize;
-            }
+                Id = cloudSongId,
+                Name = string.IsNullOrWhiteSpace(cloudName) ? "云盘曲目" : cloudName,
+                Artists = string.IsNullOrWhiteSpace(cloudArtist) ? "未知歌手" : cloudArtist,
+                Album = cloudAlbum,
+                Index = index
+            };
         }
-        catch { }
+        else
+        {
+            if (t.Id <= 0 && cloudSongId > 0) t.Id = cloudSongId;
+            if (string.IsNullOrWhiteSpace(t.Name) && !string.IsNullOrWhiteSpace(cloudName)) t.Name = cloudName;
+            if (string.IsNullOrWhiteSpace(t.Artists) && !string.IsNullOrWhiteSpace(cloudArtist))
+            {
+                t.Artists = cloudArtist;
+                t.ArtistList = [new ArtistRef { Id = 0, Name = cloudArtist, HasTrailingSeparator = false }];
+            }
+            if (string.IsNullOrWhiteSpace(t.Album) && !string.IsNullOrWhiteSpace(cloudAlbum)) t.Album = cloudAlbum;
+        }
 
-        if (totalCount < tracks.Count) totalCount = tracks.Count;
-        return (tracks, totalCount, usedSize, maxSize);
+        t.CloudSongId = cloudSongId;
+        if (t.Id <= 0 && t.CloudSongId > 0) t.Id = t.CloudSongId;
+        return t.Id > 0 ? t : null;
     }
 
     private static long ReadLongFlexible(JsonElement el, string prop)
     {
-        if (!el.TryGetProperty(prop, out var v)) return 0;
+        if (el.ValueKind != JsonValueKind.Object || !el.TryGetProperty(prop, out var v)) return 0;
         if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long n)) return n;
         if (v.ValueKind == JsonValueKind.String && long.TryParse(v.GetString(), out long s)) return s;
         return 0;
+    }
+
+    private static string ReadStringFlexible(JsonElement el, string prop)
+    {
+        if (el.ValueKind != JsonValueKind.Object || !el.TryGetProperty(prop, out var v)) return string.Empty;
+        return v.ValueKind switch
+        {
+            JsonValueKind.String => v.GetString() ?? string.Empty,
+            JsonValueKind.Number => v.GetRawText(),
+            _ => string.Empty
+        };
     }
 
     public async Task<bool> ToggleCollectAlbumAsync(long albumId, bool collect, CancellationToken ct = default)

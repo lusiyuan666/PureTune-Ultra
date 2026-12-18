@@ -17,7 +17,7 @@ public sealed record LocalMusicImportResult(
 /// </summary>
 public sealed class LocalMusicLibraryService
 {
-    private static readonly string[] Extensions = [".mp3", ".flac", ".m4a", ".m4b", ".mp4", ".wav", ".ogg", ".aif", ".aiff", ".mp2", ".mp1", ".ncm"];
+    private static readonly string[] Extensions = [".mp3", ".flac", ".m4a", ".m4b", ".mp4", ".wav", ".ogg", ".aif", ".aiff", ".mp2", ".mp1", ".aac", ".opus", ".wma", ".ncm"];
     private static readonly HashSet<string> ExtensionSet = new(Extensions, StringComparer.OrdinalIgnoreCase);
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
     private readonly string _storagePath;
@@ -27,7 +27,7 @@ public sealed class LocalMusicLibraryService
 
     /// <summary>BASS formats, BASSFLAC, and NCM containers decoded to their embedded MP3/FLAC stream.</summary>
     public static IReadOnlyList<string> SupportedExtensions { get; } = Array.AsReadOnly(Extensions);
-    public const string FileDialogFilter = "音乐文件|*.mp3;*.flac;*.m4a;*.m4b;*.mp4;*.wav;*.ogg;*.aif;*.aiff;*.mp2;*.mp1;*.ncm";
+    public const string FileDialogFilter = "音乐文件|*.mp3;*.flac;*.m4a;*.m4b;*.mp4;*.wav;*.ogg;*.aif;*.aiff;*.mp2;*.mp1;*.aac;*.opus;*.wma;*.ncm";
 
     /// <param name="storagePath">JSON index file path; null uses the existing application's AppData directory.</param>
     public LocalMusicLibraryService(string? storagePath = null)
@@ -88,7 +88,7 @@ public sealed class LocalMusicLibraryService
                 foreach (var entry in _entries)
                 {
                     ct.ThrowIfCancellationRequested();
-                    entry.Tags ??= LocalMusicMetadataReader.TryRead(entry.Path)?.Tags;
+                    entry.Tags ??= LocalMusicMetadataReader.TryRead(LocalLocations.Resolve(entry.Path))?.Tags;
                 }
                 return Snapshot(_entries);
             }, ct).ConfigureAwait(false);
@@ -112,7 +112,7 @@ public sealed class LocalMusicLibraryService
         try
         {
             await EnsureLoadedAsync(ct).ConfigureAwait(false);
-            var next = _entries.Where(e => paths != null && !paths.Contains(e.Path)).ToList();
+            var next = _entries.Where(e => paths != null && !paths.Contains(LocalLocations.Resolve(e.Path))).ToList();
             if (next.Count != _entries.Count)
             {
                 await Task.Run(() => SaveAsync(next, ct), ct).ConfigureAwait(false);
@@ -176,7 +176,7 @@ public sealed class LocalMusicLibraryService
     private ImportBatch Collect(IEnumerable<string> inputs, bool recursive, CancellationToken cancellationToken)
     {
         var entries = new List<LibraryEntry>(_entries);
-        var known = new HashSet<string>(entries.Select(e => e.Path), StringComparer.OrdinalIgnoreCase);
+        var known = new HashSet<string>(entries.SelectMany(e => new[] { e.Path, LocalLocations.Resolve(e.Path) }), StringComparer.OrdinalIgnoreCase);
         var visitedDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var encounteredFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int added = 0, duplicates = 0, skipped = 0;
@@ -256,7 +256,7 @@ public sealed class LocalMusicLibraryService
         catch (Exception ex) when (IsPathError(ex)) { return false; }
     }
 
-    private static bool HasLinkedAncestor(string path)
+    internal static bool HasLinkedAncestor(string path)
     {
         for (var parent = Directory.GetParent(path); parent is not null; parent = parent.Parent)
             if (parent.Exists && (parent.Attributes & FileAttributes.ReparsePoint) != 0) return true;

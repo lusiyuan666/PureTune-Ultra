@@ -11,6 +11,8 @@ namespace CloudLitePlayer.Services;
 /// </summary>
 internal static class BackgroundAudioBuffer
 {
+    internal static string DirectoryOverride = "";
+    internal static string Location => string.IsNullOrWhiteSpace(DirectoryOverride) ? AppPaths.AudioTempDirectory : DirectoryOverride;
     private const int MaxBytes = 128 * 1024 * 1024;
     private static readonly Lazy<HttpClient> QqAudio = new(() =>
         new HttpClient(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false }));
@@ -48,8 +50,9 @@ internal static class BackgroundAudioBuffer
                 response.Content.Headers.ContentLength is not long length || length is <= 1024 or > MaxBytes)
                 return null;
             using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            Directory.CreateDirectory(AppPaths.AudioTempDirectory);
-            var path = Path.Combine(AppPaths.AudioTempDirectory, $"background-{Guid.NewGuid():N}.tmp");
+            var directory = Location;
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, $"background-{Guid.NewGuid():N}.tmp");
             // BASS_FILE_HANDLE needs a synchronous, seekable handle. Only the
             // decoder worker writes this file, never the UI or mixer callback.
             file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,

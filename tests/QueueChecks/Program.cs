@@ -100,6 +100,7 @@ internal static class QueueChecks
 
     private static void Main()
     {
+        UltraChecks.Run().GetAwaiter().GetResult();
         CrossChecks.Run().GetAwaiter().GetResult();
         ListeningChecks.Run().GetAwaiter().GetResult();
         UpdateChecks.Run().GetAwaiter().GetResult();

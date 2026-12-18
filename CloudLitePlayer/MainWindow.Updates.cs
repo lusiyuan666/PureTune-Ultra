@@ -118,6 +118,7 @@ public partial class MainWindow
                 UpdateFeed.Number(BuildInfo.Version) > UpdateFeed.Number(result.Version)
                     ? $"已是最新 · 本机版本高于公开版 v{result.Version}" : "已是最新版本";
             UpdateConfig.Log(channel + " " + message);
+            _lastUpdateDetails = $"{channel} · {_updateFeed.Steps} · {message}";
             UpdateStateLabel.Text = message;
             ViewUpdateButton.Visibility = result.Offer != null ? Visibility.Visible : Visibility.Collapsed;
             CheckUpdateButton.Content = "检查更新";
@@ -129,6 +130,7 @@ public partial class MainWindow
         {
             string reason = UpdateFeed.Explain(ex);
             UpdateConfig.Log($"{channel} {ex.GetType().Name} {reason}");
+            _lastUpdateDetails = $"{channel} · {_updateFeed.Steps} · {reason}";
             UpdateStateLabel.Text = "检查失败 · " + reason;
             CheckUpdateButton.Content = "重试";
             ViewUpdateButton.Visibility = Visibility.Collapsed;

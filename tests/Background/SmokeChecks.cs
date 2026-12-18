@@ -1,0 +1,151 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using System.Windows.Media;
+using CloudLitePlayer.Models;
+using CloudLitePlayer.Services;
+using Windows.Media.Control;
+
+namespace CloudLitePlayer;
+
+public partial class MainWindow
+{
+    [DllImport("user32.dll")]
+    private static extern int GetGuiResources(IntPtr process, uint flags);
+
+    internal async Task SmokeAsync(bool media)
+    {
+        Loaded -= MainWindow_Loaded;
+        _fullscreenWatchTimer.Stop();
+        ShowActivated = false;
+        ShowInTaskbar = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Top = Left = -16000;
+        Width = 1160;
+        Height = 740;
+        Show();
+        await Task.Delay(250);
+        static void Expect(bool ok, string name)
+        {
+            if (!ok) throw new InvalidOperationException(name);
+        }
+
+        string prefix = "UltraTest-" + Environment.ProcessId;
+        var row = new TrackItem { Source=MusicSource.Local, Id=3000, Name=prefix, Artists="offline",
+            DurationMs=100000, LocalFilePath=Path.Combine(AppPaths.DataDirectory, "absent.wav") };
+        if (media)
+        {
+            _smtc = new SmtcService();
+            Expect(_smtc.Initialize(new WindowInteropHelper(this).Handle), "SMTC startup");
+            _settings.LastTrack = SavedTrackSnapshot.FromTrack(row);
+            _settings.LastPositionSeconds = 24;
+            RestoreLastPlaybackState();
+            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            async Task Verify(string title, bool timeline)
+            {
+                var watch = Stopwatch.StartNew();
+                string last = "session unavailable";
+                while (watch.Elapsed.TotalSeconds < 6)
+                {
+                    await Task.Delay(180);
+                    foreach (var session in manager.GetSessions())
+                    {
+                        if (!session.SourceAppUserModelId.Contains("PureTune",StringComparison.OrdinalIgnoreCase)) continue;
+                        var data = await session.TryGetMediaPropertiesAsync();
+                        if (data.Title != title) continue;
+                        var state = session.GetPlaybackInfo().PlaybackStatus;
+                        double position = session.GetTimelineProperties().Position.TotalSeconds;
+                        last = $"paused={state} thumbnail={data.Thumbnail != null} position={position:F2}";
+                        if (data.Thumbnail != null && state == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused &&
+                            (!timeline || Math.Abs(position-24) < 1))
+                        {
+                            Console.WriteLine("PASS shell " + last);
+                            return;
+                        }
+                    }
+                }
+                throw new Exception(last);
+            }
+            await Verify(prefix, true);
+            for (int n=1;n<=8;n++)
+            {
+                var item = new TrackItem { Source=MusicSource.Local, Id=3000+n, Name=prefix+"-"+n,
+                    Artists="offline",DurationMs=100000,LocalFilePath=Path.Combine(AppPaths.DataDirectory,n+".wav") };
+                _pendingResumeTrack = null;
+                _player.SetQueueAndSelect([item],item);
+                OnTrackChanged(item);
+                _ = LoadArtworkAndAmbientAsync(item,default);
+            }
+            await Task.Delay(700);
+            await Verify(prefix + "-8", false);
+            Expect(TaskbarItemInfo.Description.Contains(prefix+"-8"), "stale taskbar");
+            ResetEmptyQueue();
+            _smtc.Dispose();
+            return;
+        }
+
+        await OpenDeviceLists();
+        Expect(OnMix && DeviceBar.IsVisible, "library entry");
+        DeviceName.Text = "Offline";
+        DeviceAction_Click(new System.Windows.Controls.Button { Tag="new" },new RoutedEventArgs());
+        await Task.Delay(400);
+        Expect(ActiveMix?.Name == "Offline", "create local list");
+        var other = new TrackItem { Source=MusicSource.Local, Id=3100, Name="second",
+            Artists="test", LocalFilePath=Path.Combine(AppPaths.DataDirectory,"second.wav") };
+        await AddDeviceSongs(ActiveMix!.Key,[row,other,row],false);
+        Expect(_allTracksInView.Count==2 && SortablePlaylist(row) == null && SortablePlaylist(_allTracksInView[0])==_deviceDrag, "list insertion");
+        await ReorderDevice(0,1);
+        Expect(_allTracksInView[0].Id==other.Id,"device reorder");
+        var removal = RemoveDeviceSongs([other]);
+        await Task.Delay(300);
+        Expect(_orderDecision != null && RoamPrompt.IsVisible,"delete guard");
+        RoamAccept.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        await removal.WaitAsync(TimeSpan.FromSeconds(3));
+        Expect(_allTracksInView.Count==1, "device removal");
+        Console.WriteLine("PASS isolated device create, append, duplicate, reorder, remove");
+        var raw = new List<LyricLine>{ new(){ Time=TimeSpan.Zero,Text="test", Words=[new LyricWord(0,4,0,1000)] } };
+        SetLyricSweep(raw, 4000);
+        SweepMode.SelectedIndex=2;
+        Expect(_lyrics[0].Words.Count == 0 && raw[0].Words.Count==1, "line mode must retain word data");
+        SweepMode.SelectedIndex=1;
+        Expect(_lyrics[0].Words.Count == 1, "precise mode");
+        SweepMode.SelectedIndex=0;
+        Console.WriteLine("PASS real word data restored without a second download");
+        var proc = Process.GetCurrentProcess();
+        int gdi = GetGuiResources(proc.Handle,0);
+        foreach (int count in new[]{500,5000})
+        {
+            var rows = Enumerable.Range(0,count).Select(i=>new TrackItem{Id=10000+i,Source=MusicSource.Local,
+                Name="Offline "+i,DurationMs=6000,LocalFilePath=row.LocalFilePath}).ToArray();
+            _player.SetQueueAndSelect(rows,rows[count-5]);
+            _queueRowsDirty=true;
+            var watch = Stopwatch.StartNew();
+            SetQueueOpen(true);
+            double open = watch.Elapsed.TotalMilliseconds;
+            await Task.Delay(800);
+            Expect(QueueListBox.Items.Count==count && QueueListBox.SelectedItem == rows[count-5], "queue locate");
+            _player.SetQueueAndSelect(rows,rows[count/2]);
+            RefreshQueueList();
+            await Task.Delay(600);
+            Expect(QueueListBox.SelectedItem == rows[count/2], "queue relocation");
+            QueueListBox.ScrollIntoView(rows[count/2]);
+            await Task.Delay(700);
+            double TopOfRow() => ((FrameworkElement)QueueListBox.ItemContainerGenerator.ContainerFromIndex(count/2)).TranslatePoint(new Point(),this).Y;
+            double y=TopOfRow();
+            await Task.Delay(350);
+            double diff=TopOfRow()-y;
+            Expect(Math.Abs(diff)<0.01, "unstable row");
+            SetQueueOpen(false);
+            await Task.Delay(450);
+            Console.WriteLine($"PASS {count} queue openCallMs={open:F2} deltaY={diff:F3}");
+        }
+        for (int i=0;i<10;i++) { SetQueueOpen(true); await Task.Delay(70); SetQueueOpen(false); await Task.Delay(70); }
+        await Task.Delay(650);
+        var growth=GetGuiResources(proc.Handle,0)-gdi;
+        Console.WriteLine("GDI handle growth " + growth);
+        Expect(growth < 64,"GDI growth");
+    }
+}

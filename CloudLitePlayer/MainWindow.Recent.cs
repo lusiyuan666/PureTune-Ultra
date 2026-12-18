@@ -22,7 +22,7 @@ public partial class MainWindow
     // Do not retain selection, imported flags, mutable row indices or account state.
     private static TrackItem HistoryCopy(TrackItem t) => new()
     {
-        Source = t.Source, Id = t.Id, ExternalId = t.ExternalId, MediaMid = t.MediaMid,
+        Source = t.Source, Id = t.Id, CloudSongId = t.CloudSongId, CloudOwnerId = t.CloudOwnerId, ExternalId = t.ExternalId, MediaMid = t.MediaMid,
         Name = t.Name, Artists = t.Artists, PrimaryArtistName = t.PrimaryArtistName,
         PrimaryArtistId = t.PrimaryArtistId, ExternalArtistId = t.ExternalArtistId,
         ArtistList = t.ArtistList.ToList(), AlbumId = t.AlbumId, ExternalAlbumId = t.ExternalAlbumId,
@@ -32,7 +32,7 @@ public partial class MainWindow
 
     private static (MusicSource, string) HistoryKey(TrackItem t) =>
         (t.Source, t.IsLocal ? t.LocalFilePath.ToUpperInvariant() :
-            t.Source == MusicSource.QQ && !string.IsNullOrEmpty(t.ExternalId) ? t.ExternalId : t.Id.ToString());
+            t.CloudSongId > 0 ? DevicePlaylistStore.Key(t) : t.Source == MusicSource.QQ && !string.IsNullOrEmpty(t.ExternalId) ? t.ExternalId : t.Id.ToString());
 
     private static List<TrackItem> ReadDeviceHistory()
     {
@@ -118,6 +118,8 @@ public partial class MainWindow
         ReplaceCurrentTracks(rows);
     }
 
+    private string HistoryOwner(MusicSource source) => source == MusicSource.QQ ? $"q{_qq.AccountId}" : $"n{_api.CurrentUser.UserId}";
+
     private async Task OpenHistoryAsync(MusicSource? source)
     {
         if (source == MusicSource.Local) source = MusicSource.Netease;
@@ -179,19 +181,31 @@ public partial class MainWindow
                 ViewSubtitleText.Text = "账号已变化，请重新点击「云端全部」";
                 return;
             }
+            _settings.RecentSync[HistoryOwner(source.Value)] = DateTime.Now;
+            AppSettingsService.SaveAsync(_settings);
             DisplayHistory(rows, source);
         }
         catch (Exception ex)
         {
             if (!Current()) return;
             var name = source.HasValue ? PlatformName(source.Value) : "本机";
-            ViewSubtitleText.Text = ex switch
+            string error = ex switch
             {
                 UnauthorizedAccessException => $"请先登录{name}，再点击「云端全部」",
                 OperationCanceledException => $"{name}读取超时，点击当前选项重试",
                 HttpRequestException => $"{name}连接失败，请检查网络或登录状态后重试",
                 _ => $"{name}暂时无法读取，点击当前选项重试"
             };
+            var fallback = await _deviceHistory;
+            if (!Current()) return;
+            string last = source.HasValue && _settings.RecentSync.TryGetValue(HistoryOwner(source.Value), out var when)
+                ? $" · 上次成功 {when:MM-dd HH:mm}" : "";
+            _historySource = null;
+            CloudTab.IsChecked = false;
+            DeviceTab.IsChecked = true;
+            HistoryProviders.Visibility = Visibility.Collapsed;
+            DisplayHistory(fallback.Select(HistoryCopy).ToList(), null);
+            ViewSubtitleText.Text = "已显示本机记录 · " + error.Replace("当前选项", "云端全部") + last;
         }
         finally
         {

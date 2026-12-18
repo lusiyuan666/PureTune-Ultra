@@ -10,9 +10,28 @@ internal static class LocalArtwork
     private const string Prefix = "local-art:";
     private static readonly ConditionalWeakTable<string, string> Paths = new();
 
+    private static readonly Dictionary<long,int> Revisions = [];
+    private static int _generation;
+    internal static int Generation => Volatile.Read(ref _generation);
+    internal static void Changed(long id)
+    {
+        lock (Revisions) Revisions[id] = Revisions.GetValueOrDefault(id) + 1;
+        Interlocked.Increment(ref _generation);
+    }
+    internal static string ManualPath(long id) => Path.Combine(AppPaths.DataDirectory, "UserCovers", $"{id:X16}.png");
+    internal static Stream? Manual(string key)
+    {
+        if (key.Length < Prefix.Length + 16 || !Paths.TryGetValue(key, out _) ||
+            !long.TryParse(key.AsSpan(Prefix.Length, 16), System.Globalization.NumberStyles.HexNumber, null, out var id))
+            return null;
+        var path = ManualPath(id);
+        return File.Exists(path) ? File.OpenRead(path) : null;
+    }
+
     public static string Register(string path, long id)
     {
         var key = $"{Prefix}{(id == 0 ? LocalMusicLibraryService.GetStableId(path) : id):X16}";
+        lock (Revisions) if (Revisions.TryGetValue(id, out var version)) key += "/" + version;
         Paths.Add(key, path);
         return key;
     }
@@ -21,8 +40,9 @@ internal static class LocalArtwork
 
     internal static Stream? OpenMappedPicture(string key)
     {
-        if (!Paths.TryGetValue(key, out string? path) ||
-            Path.GetExtension(path).ToLowerInvariant() is not (".m4a" or ".m4b" or ".mp4"))
+        if (!Paths.TryGetValue(key, out string? path)) return null;
+        path = LocalLocations.Resolve(path);
+        if (Path.GetExtension(path).ToLowerInvariant() is not (".m4a" or ".m4b" or ".mp4"))
             return null;
 
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.RandomAccess);
@@ -37,6 +57,7 @@ internal static class LocalArtwork
     public static IEnumerable<byte[]> ReadPictures(string key)
     {
         if (!Paths.TryGetValue(key, out string? path)) yield break;
+        path = LocalLocations.Resolve(path);
         if (LocalMusicMetadataReader.TryRead(path, picture: true)?.Picture is { Length: > 0 } embedded)
             yield return embedded;
 

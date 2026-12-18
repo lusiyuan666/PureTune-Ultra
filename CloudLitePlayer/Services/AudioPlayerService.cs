@@ -36,7 +36,7 @@ public class AudioPlayerService : IDisposable
     private double _lastObservedPosSec = -1;
     private long _lastPosAdvanceTickMs;
     private bool _reconnectSignaledForCurrentStall;
-    private (MusicSource Source, long Id, TimeSpan Position)? _resumePoint;
+    private (MusicSource Source, long Id, long Cloud, long Owner, TimeSpan Position)? _resumePoint;
     private long _resumeRevision;
 
     public TrackItem? CurrentTrack => (_currentIndex >= 0 && _currentIndex < _queue.Count) ? _queue[_currentIndex] : null;
@@ -90,13 +90,13 @@ public class AudioPlayerService : IDisposable
 
     /// <summary>返回当前曲目尚未完成恢复的断点，身份包含音乐源，成功接入后清除。</summary>
     public TimeSpan? GetResumePosition(TrackItem track) =>
-        CurrentTrack?.Source == track.Source && CurrentTrack.Id == track.Id &&
-        _resumePoint is { } point && point.Source == track.Source && point.Id == track.Id
+        SameSong(CurrentTrack, track) &&
+        _resumePoint is { } point && point.Source == track.Source && point.Id == track.Id && point.Cloud == track.CloudSongId && point.Owner == track.CloudOwnerId
             ? point.Position : null;
 
     private void RememberResumePosition(TrackItem track, TimeSpan position)
     {
-        _resumePoint = (track.Source, track.Id, position < TimeSpan.Zero ? TimeSpan.Zero : position);
+        _resumePoint = (track.Source, track.Id, track.CloudSongId, track.CloudOwnerId, position < TimeSpan.Zero ? TimeSpan.Zero : position);
         ++_resumeRevision;
     }
 
@@ -109,7 +109,7 @@ public class AudioPlayerService : IDisposable
 
     private void DiscardResumePositionForOtherTrack(TrackItem? track)
     {
-        if (_resumePoint is { } point && (track == null || point.Source != track.Source || point.Id != track.Id))
+        if (_resumePoint is { } point && (track == null || point.Source != track.Source || point.Id != track.Id || point.Cloud != track.CloudSongId || point.Owner != track.CloudOwnerId))
             ClearResumePosition();
     }
 
@@ -202,7 +202,7 @@ public class AudioPlayerService : IDisposable
                 _prefetchTriggeredForTrackId = 0;
                 foreach (var t in _queue) t.IsPlaying = false;
                 AcceptSelection(nextTrack);
-                var idx = _queue.FindIndex(t => t.Id == nextTrack.Id && t.Source == nextTrack.Source);
+                var idx = _queue.FindIndex(t => SameSong(t, nextTrack));
                 if (idx >= 0)
                 {
                     _currentIndex = idx;
@@ -230,7 +230,7 @@ public class AudioPlayerService : IDisposable
             _dispatcher.BeginInvoke(() =>
             {
                 if (generation != _playbackGeneration || !_engine.IsCurrentTransition(transition) ||
-                    CurrentTrack?.Id != track.Id || CurrentTrack.Source != track.Source)
+                    !SameSong(CurrentTrack, track))
                     return;
 
                 // 原生 EOF 已清除句柄；即使暂停先于 Dispatcher 消费，也要保留断点供下次手动恢复。
@@ -345,10 +345,10 @@ public class AudioPlayerService : IDisposable
     {
         ResetOrder();
         var replacement = tracks.ToList();
-        bool changed = !_queue.SequenceEqual(replacement) || CurrentTrack?.Id != selected.Id || CurrentTrack?.Source != selected.Source;
+        bool changed = !_queue.SequenceEqual(replacement) || !SameSong(CurrentTrack, selected);
         foreach (var t in _queue) t.IsPlaying = false;
         _queue = replacement;
-        _currentIndex = _queue.FindIndex(t => t.Id == selected.Id && t.Source == selected.Source);
+        _currentIndex = _queue.FindIndex(t => SameSong(t, selected));
         if (_currentIndex < 0 && _queue.Count > 0)
             _currentIndex = 0;
         DiscardResumePositionForOtherTrack(CurrentTrack);
@@ -359,11 +359,11 @@ public class AudioPlayerService : IDisposable
 
     public void AppendToQueue(IEnumerable<TrackItem> tracks)
     {
-        var existingIds = _queue.Select(t => (t.Source, t.Id)).ToHashSet();
+        var existingIds = _queue.Select(t => (t.Source, t.Id, t.CloudSongId, t.CloudOwnerId)).ToHashSet();
         bool changed = false;
         foreach (var t in tracks)
         {
-            if (existingIds.Add((t.Source, t.Id)))
+            if (existingIds.Add((t.Source, t.Id, t.CloudSongId, t.CloudOwnerId)))
             {
                 _queue.Add(t);
                 changed = true;
@@ -392,10 +392,10 @@ public class AudioPlayerService : IDisposable
             return false; // 之前队列为空，调用方可直接起播
         }
 
-        if (_queue[_currentIndex].Id == track.Id && _queue[_currentIndex].Source == track.Source)
+        if (SameSong(_queue[_currentIndex], track))
             return true;
 
-        int existingIdx = _queue.FindIndex(t => t.Id == track.Id && t.Source == track.Source);
+        int existingIdx = _queue.FindIndex(t => SameSong(t, track));
         if (existingIdx >= 0)
         {
             _queue.RemoveAt(existingIdx);
@@ -501,7 +501,7 @@ public class AudioPlayerService : IDisposable
 
         foreach (var t in _queue) t.IsPlaying = false;
         AcceptSelection(track);
-        var idx = _queue.FindIndex(t => t.Id == track.Id && t.Source == track.Source);
+        var idx = _queue.FindIndex(t => SameSong(t, track));
         if (idx >= 0)
         {
             _currentIndex = idx;
@@ -580,8 +580,8 @@ public class AudioPlayerService : IDisposable
     private TrackItem? _playNext;
     private TrackItem? _preparingNext;
 
-    private static bool SameSong(TrackItem? a, TrackItem? b) =>
-        a != null && b != null && a.Source == b.Source && a.Id == b.Id;
+    internal static bool SameSong(TrackItem? a, TrackItem? b) =>
+        a != null && b != null && a.Source == b.Source && a.Id == b.Id && a.CloudSongId == b.CloudSongId && a.CloudOwnerId == b.CloudOwnerId;
 
     private void ResetOrder()
     {
@@ -647,8 +647,8 @@ public class AudioPlayerService : IDisposable
     {
         int index = after == null ? _queue.Count : _queue.IndexOf(after) + 1;
         if (after != null && index == 0) return 0;
-        var seen = _queue.Select(t => (t.Source, t.Id)).ToHashSet();
-        var added = tracks.Where(t => seen.Add((t.Source, t.Id))).ToList();
+        var seen = _queue.Select(t => (t.Source, t.Id, t.CloudSongId, t.CloudOwnerId)).ToHashSet();
+        var added = tracks.Where(t => seen.Add((t.Source, t.Id, t.CloudSongId, t.CloudOwnerId))).ToList();
         if (added.Count == 0) return 0;
         _queue.InsertRange(index, added);
         if (_currentIndex < 0) _currentIndex = 0;
