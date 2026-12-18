@@ -8,27 +8,32 @@ namespace CloudLitePlayer;
 
 public partial class MainWindow
 {
-    // Layered HWNDs bypass the standard WPF D3D9 present path, at the cost of
-    // extra surface transfers. Keep remote and software-rendered sessions on
-    // the normal path in Auto, with a command-line escape hatch before Show().
-    internal static bool UseLayeredWindow(string? choice, int hz, int tier, bool remote,
-        bool software, bool standardOverride, bool memorySaver = false, double dpiScale = 1) => !standardOverride && choice switch
+    // The choice is a preference. Check the presentation cost before WPF creates
+    // the HWND, including for saved "Layered" choices from earlier releases.
+    internal static (bool Layered, string? Reason) ResolvePresentation(string? choice, int hz, int tier,
+        bool remote, bool software, bool standardOverride, bool memorySaver = false, double dpiScale = 1)
     {
-        "Standard" => false,
-        "Layered" => true,
-        // A 1160 x 740 DIP window at 150% already transfers ~1.9M pixels per layered frame.
-        // Prefer normal GPU presentation here. Explicit Layered remains available.
-        _ => hz >= 120 && tier >= 2 && !remote && !software && !memorySaver && dpiScale < 1.5
-    };
+        if (standardOverride) return (false, "本次启动指定了标准窗口。");
+        if (choice == "Standard") return (false, null);
+        if (remote) return (false, "远程桌面使用标准窗口。");
+        if (software || tier < 2) return (false, "当前图形加速能力有限，使用标准窗口更流畅。");
+        // At 150% our default window covers ~1.93M pixels. Transferring the
+        // layered surface during transitions costs more than normal presentation.
+        if (dpiScale >= 1.5) return (false, "缩放达到 150% 时，使用标准窗口减少掉帧。");
+        return (choice == "Layered" || (hz >= 120 && !memorySaver), null);
+    }
 
-    private bool WantsLayeredWindow(bool standardOverride) =>
-        UseLayeredWindow(_settings.WindowPresentation, _monitorRefreshHz, RenderCapability.Tier >> 16,
-            SystemParameters.IsRemoteSession, RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly, standardOverride,
+    private readonly bool _standardWindowOverride =
+        Environment.GetCommandLineArgs().Contains("--standard-window", StringComparer.OrdinalIgnoreCase);
+
+    private (bool Layered, string? Reason) PreferredPresentation() =>
+        ResolvePresentation(_settings.WindowPresentation, _monitorRefreshHz, RenderCapability.Tier >> 16,
+            SystemParameters.IsRemoteSession, RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly, _standardWindowOverride,
             _settings.AutoBackgroundSaver && _settings.DeepSaver, VisualTreeHelper.GetDpi(this).DpiScaleX);
 
     private void ConfigurePresentation()
     {
-        if (!WantsLayeredWindow(Environment.GetCommandLineArgs().Contains("--standard-window", StringComparer.OrdinalIgnoreCase)))
+        if (!PreferredPresentation().Layered)
             return;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -41,9 +46,12 @@ public partial class MainWindow
     private void ShowPresentationStatus()
     {
         var current = AllowsTransparency ? "分层窗口" : "标准窗口";
-        PresentationStatus.Text = WantsLayeredWindow(false) != AllowsTransparency
-            ? $"当前为{current}。退出并重新打开播放器后生效。"
-            : $"当前为{current}。自动模式会根据缩放比例、刷新率和显卡选择，均保留玻璃特效。";
+        var (layered, reason) = PreferredPresentation();
+        string target = layered ? "分层窗口" : "标准窗口";
+        string status = layered == AllowsTransparency
+            ? $"当前为{current}。"
+            : $"当前为{current}，重启后切换到{target}。";
+        PresentationStatus.Text = status + (reason ?? "两种窗口均保留液态玻璃和动画。");
     }
 
     private void PresentationMode_Changed(object sender, SelectionChangedEventArgs e)

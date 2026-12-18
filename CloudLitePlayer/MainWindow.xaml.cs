@@ -336,6 +336,9 @@ public partial class MainWindow : Window
             if (HwndSource.FromHwnd(new WindowInteropHelper(this).Handle) is HwndSource src)
             {
                 src.AddHook(WndProcHook);
+                const int extendedStyle = -20, layered = 0x00080000;
+                bool nativeLayered = (GetExtendedStyle(src.Handle, extendedStyle) & layered) != 0;
+                DiagnosticLogger.Info("Presentation", $"Layered={nativeLayered} | DPI={dpi.PixelsPerInchX:0} | Tier={RenderCapability.Tier >> 16}");
                 _showInstanceMsg = App.RegisterWindowMessageW(App.ShowInstanceMessageName);
                 try
                 {
@@ -619,7 +622,11 @@ public partial class MainWindow : Window
                     CurrentFpsText.Text = FormatFpsStatusText(_settings.TargetFps);
                 if (_settings.TargetFps <= 0)
                     ApplyAmbientFrameRate(_settings.TargetFps);
-                if (_isSettingsOpen) RefreshProfile();
+                if (_isSettingsOpen)
+                {
+                    RefreshProfile();
+                    ShowPresentationStatus();
+                }
             }
         }
         catch { }
@@ -6524,6 +6531,7 @@ public partial class MainWindow : Window
     #region Immersive Lyrics View & Ambient Animations
 
     private int _lyricsTransitionGeneration;
+    private BitmapCache? _lyricsShellCache;
 
     private void AnimateLyricsLayer(int generation, Action completed)
     {
@@ -6536,6 +6544,15 @@ public partial class MainWindow : Window
         double targetY = opening ? 0 : 48;
 
         // Cache the cover independently. A full-layer cache is rebuilt as the lyric highlight changes.
+        // Only cache the home layer while both pages are visible. This is a live
+        // WPF cache, so progress, glass and hover updates still invalidate it.
+        if (MainShellGrid.CacheMode == null && (RenderCapability.Tier >> 16) >= 2 &&
+            RenderOptions.ProcessRenderMode != RenderMode.SoftwareOnly && !PlaybackVisualsSuspended)
+        {
+            _lyricsShellCache = new BitmapCache { SnapsToDevicePixels = true, EnableClearType = !_lowDpiText };
+            MainShellGrid.CacheMode = _lyricsShellCache;
+        }
+
         ImmersiveLyricsLayer.Opacity = opacity;
         LyricsLayerTranslate.Y = y;
         ImmersiveLyricsLayer.Visibility = Visibility.Visible;
@@ -6565,6 +6582,11 @@ public partial class MainWindow : Window
             if (!opening) ImmersiveLyricsLayer.Visibility = Visibility.Collapsed;
             ImmersiveLyricsLayer.BeginAnimation(OpacityProperty, null);
             LyricsLayerTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            // A reversal hands the cache to the new animation. Only its final
+            // completion can release it, and only if we still own the cache.
+            if (_lyricsShellCache != null && MainShellGrid.CacheMode == _lyricsShellCache)
+                MainShellGrid.CacheMode = null;
+            _lyricsShellCache = null;
             completed();
         };
         ImmersiveLyricsLayer.BeginAnimation(OpacityProperty, fade);
@@ -9355,6 +9377,7 @@ public partial class MainWindow : Window
             return;
         ClosePlayerFlyouts();
         bool skins = ReferenceEquals(sender, SkinBtn);
+        if (!skins) ShowPresentationStatus();
         BeginPanel(skins);
         PreparePreferenceCards(skins ? SkinScroll : SettingsScroll);
         _isSettingsOpen = true;

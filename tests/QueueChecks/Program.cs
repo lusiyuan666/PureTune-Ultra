@@ -178,21 +178,31 @@ internal static class QueueChecks
         Console.WriteLine("PASS bounded advance, shuffle, single loop, stale queue, cancellation and no duplicates");
     }
 
+    private static void CheckPresentation()
+    {
+        static bool UsesLayered(string preference, double scale = 1, int hz = 160, int tier = 2,
+            bool remote = false, bool software = false, bool forcedStandard = false, bool saver = false) =>
+            CloudLitePlayer.MainWindow.ResolvePresentation(preference, hz, tier, remote, software, forcedStandard, saver, scale).Layered;
+
+        foreach (var preference in new[] { "Auto", "Layered" })
+        {
+            Require(UsesLayered(preference) && UsesLayered(preference, 1.25), $"Eligible {preference} window");
+            Require(!UsesLayered(preference, 1.5) && !UsesLayered(preference, 2), $"High DPI {preference}");
+            Require(!UsesLayered(preference, remote: true) && !UsesLayered(preference, software: true) &&
+                !UsesLayered(preference, tier: 1), $"Limited rendering {preference}");
+            Require(!UsesLayered(preference, forcedStandard: true), $"Command line override {preference}");
+        }
+        Require(!UsesLayered("Standard") && !UsesLayered("Auto", hz: 60) && !UsesLayered("Auto", saver: true) &&
+            UsesLayered("Layered", saver: true) && UsesLayered("Layered", hz: 60), "Preference vs auto routing");
+        var saved = CloudLitePlayer.MainWindow.ResolvePresentation("Layered", 160, 2, false, false, false, dpiScale: 1.5);
+        Require(!saved.Layered && saved.Reason?.Contains("150%") == true, "Explain high-DPI fallback");
+        Console.WriteLine("PASS presentation selection, saved preferences, high DPI and standard override");
+    }
+
     private static void Main()
     {
         CheckAdvance().GetAwaiter().GetResult();
-        Require(CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false) &&
-            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false,dpiScale:1.5) &&
-            CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false,dpiScale:1.25) &&
-            CloudLitePlayer.MainWindow.UseLayeredWindow("Layered",160,2,false,false,false,dpiScale:2) &&
-            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",60,2,false,false,false) &&
-            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,true,false,false) &&
-            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,true,false) &&
-            !CloudLitePlayer.MainWindow.UseLayeredWindow("Standard",160,2,false,false,false) &&
-            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,2,false,false,false,true) &&
-            CloudLitePlayer.MainWindow.UseLayeredWindow("Layered",160,2,false,false,false,true) &&
-            !CloudLitePlayer.MainWindow.UseLayeredWindow("Auto",160,1,false,false,false) &&
-            !CloudLitePlayer.MainWindow.UseLayeredWindow("Layered",160,2,false,false,true), "Presentation routing");
+        CheckPresentation();
         UltraChecks.Run().GetAwaiter().GetResult();
         CrossChecks.Run().GetAwaiter().GetResult();
         ListeningChecks.Run().GetAwaiter().GetResult();

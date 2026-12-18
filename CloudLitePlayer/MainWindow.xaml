@@ -5578,7 +5578,7 @@
                                 <TextBlock x:Name="PresentationStatus" TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0" Foreground="{DynamicResource GlassDetailText}"/>
                             </StackPanel>
                             <ComboBox x:Name="PresentationMode" Style="{StaticResource PreferencePicker}" AutomationProperties.Name="窗口呈现方式" SelectionChanged="PresentationMode_Changed" HorizontalAlignment="Right" VerticalAlignment="Center" Width="120">
-                                <ComboBoxItem Content="自动"/><ComboBoxItem Content="标准窗口"/><ComboBoxItem Content="分层窗口"/>
+                                <ComboBoxItem Content="自动"/><ComboBoxItem Content="标准窗口"/><ComboBoxItem Content="优先分层" ToolTip="高缩放、远程桌面或图形加速不足时自动使用标准窗口"/>
                             </ComboBox>
                         </Grid>
                         <StackPanel Margin="0,0,0,6">

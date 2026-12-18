@@ -1109,11 +1109,13 @@ public partial class MainWindow
         {
             OpenLyricsView_Click(this,new RoutedEventArgs());
             Pump(i==3?760:95);
+            if (i == 3) AssertLook(MainShellGrid.CacheMode == null, "release home cache after opening");
             CloseLyricsView_Click(this,new RoutedEventArgs());
             Pump(i==3?760:120);
         }
         AssertLook(MainShellGrid.IsVisible && !_isLyricsViewOpen && !ImmersiveLyricsLayer.IsVisible && !VolumeCard.IsVisible,"transition");
-        Console.WriteLine("PASS rapid switching and animated close");
+        AssertLook(MainShellGrid.CacheMode == null && _lyricsShellCache == null, "release home cache after reversed transitions");
+        Console.WriteLine("PASS rapid switching, animated close and home cache release");
 
         _lyrics = Enumerable.Range(0,350).Select(i => new LyricLine
         {
@@ -1213,6 +1215,14 @@ public partial class MainWindow
         AssertLook(LyricsItemsControl.ItemsSource==null,"closing releases virtualized cues");
         Console.WriteLine("PASS 350 variable-height lyric lines, first/last, seeks and manual scrolling");
         SettingsBtn_Click(SettingsBtn,new RoutedEventArgs()); Pump(480);
+        var originalPresentation = PresentationMode.SelectedIndex;
+        PresentationMode.SelectedIndex = 2;
+        AssertLook(_settings.WindowPresentation == "Layered" &&
+            PresentationStatus.Text.Contains(AllowsTransparency ? "当前为分层窗口" : "当前为标准窗口"),
+            "show the active presentation separately from the saved preference");
+        AssertLook(PresentationStatus.Text.Contains("重启") == (PreferredPresentation().Layered != AllowsTransparency),
+            "only request restart when the effective presentation changes");
+        PresentationMode.SelectedIndex = originalPresentation;
         foreach(var picker in new[]{PresentationMode,LaunchChoice,SweepMode})
         {
             picker.BringIntoView(); Pump(60);
