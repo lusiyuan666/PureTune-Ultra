@@ -228,6 +228,7 @@ public partial class MainWindow : Window
         bool lowDpi = dpi.DpiScaleY < 1.5;
         if (_lowDpiText == lowDpi) return;
         _lowDpiText = lowDpi;
+        if (_isSettingsOpen) PreparePreferenceCards(_skinDraft == null ? SettingsScroll : SkinScroll);
         Resources["HeadingStyle"] = Resources[lowDpi ? "SmoothHeading" : "NativeHeading"];
         ApplyPlayerFonts();
         TextOptions.SetTextFormattingMode(this, lowDpi ? TextFormattingMode.Display : TextFormattingMode.Ideal);
@@ -5921,11 +5922,20 @@ public partial class MainWindow : Window
 
     private void SweepButton_Click(object sender, RoutedEventArgs e)
     {
-        string Mark(int mode) => SongSweepMode == mode ? "✓  " : "    ";
-        UseDefaultSweep.Content = Mark(-1) + "跟随全局 · " + SweepLabel(GlobalSweepMode);
-        AutoSweep.Content = Mark(0) + SweepLabel(0);
-        RealSweep.Content = Mark(1) + SweepLabel(1);
-        LineSweep.Content = Mark(2) + SweepLabel(2);
+        void Choice(Button button, int mode, string text)
+        {
+            bool selected = SongSweepMode == mode;
+            button.Content = text;
+            button.SetResourceReference(Control.ForegroundProperty, selected ? "LyricAccent" : "LyricInk");
+            if (selected) button.SetResourceReference(Control.BackgroundProperty, "LyricShade");
+            else button.ClearValue(Control.BackgroundProperty);
+            button.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            System.Windows.Automation.AutomationProperties.SetItemStatus(button, selected ? "已选中" : "");
+        }
+        Choice(UseDefaultSweep, -1, "跟随全局 · " + SweepLabel(GlobalSweepMode));
+        Choice(AutoSweep, 0, SweepLabel(0));
+        Choice(RealSweep, 1, SweepLabel(1));
+        Choice(LineSweep, 2, SweepLabel(2));
         SweepPopup.IsOpen = true;
         _idleHideTimer.Stop();
     }
@@ -6091,8 +6101,7 @@ public partial class MainWindow : Window
         RefreshCoverQueue();
         _lastUiTrack = (track.Source, track.Id);
         SyncPlayingFlags(_allTracksInView);
-        if (QualityPopup.IsOpen && (QualityPopup.PlacementTarget == BigQualityBadge || QualityPopup.PlacementTarget == MiniQualityBadge))
-            QualityPopup.IsOpen = false;
+        if (_qualityAnchor == BigQualityBadge || _qualityAnchor == MiniQualityBadge) CloseQualityMenu();
         UpdateQualityBadgeTexts();
         UpdateBigLikeVisual(track);
         var timingKey = LyricTimingKey(track);
@@ -7221,21 +7230,22 @@ public partial class MainWindow : Window
         QualOptSky.Visibility = QualOptDolby.Visibility = isQQ ? Visibility.Collapsed : Visibility.Visible;
         OptMarkSky.Content = QualitySymbol(AudioQuality.Sky, source);
         OptMarkDolby.Content = QualitySymbol(AudioQuality.Dolby, source);
-        CheckSky.Visibility = activeQ == AudioQuality.Sky ? Visibility.Visible : Visibility.Collapsed;
-        CheckDolby.Visibility = activeQ == AudioQuality.Dolby ? Visibility.Visible : Visibility.Collapsed;
         OptMarkSpatial.Content = QualitySymbol(AudioQuality.Spatial, source);
         OptMarkMaster.Content = QualitySymbol(AudioQuality.Master, source);
         var record = _player.CurrentTrack;
         bool same = record?.Source == source;
-        RecordingLock.Visibility = same && record!.CloudSongId == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RecordingLock.Visibility = same && record is { CloudSongId: 0, IsLocal: false } ? Visibility.Visible : Visibility.Collapsed;
         RecordingLock.IsChecked = same && _settings.SourceLocks.Contains(DevicePlaylistStore.Key(record!));
         QualityPlaybackStatus.Text = same ? QualityStatus(source) + $"\n曲目来源 · {(record!.CloudSongId > 0 ? "网易云盘" : PlatformName(source))}　首选 · {activeQ.ToDisplayName(source)}" : "";
         QualityPlaybackStatus.Visibility = QualityPlaybackStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var accent = isQQ ? BrushQQGreen : BrushNeteaseRed;
+        var accent = _qualityLight
+            ? FreezeBrush(isQQ ? Color.FromRgb(0, 100, 64) : Color.FromRgb(174, 17, 50))
+            : isQQ ? BrushQQGreen : FreezeBrush(Color.FromRgb(255, 133, 152));
         var accentBg = isQQ ? BrushQQGreenBg : BrushNeteaseRedBg;
-        var gold = BrushVipGold;
+        var gold = _qualityLight ? FreezeBrush(Color.FromRgb(122, 74, 6)) : BrushVipGold;
         var goldBg = BrushVipGoldBg;
+        QualBadgeTextSky.Foreground = QualBadgeTextDolby.Foreground = gold;
 
         if (isQQ)
         {
@@ -7327,25 +7337,13 @@ public partial class MainWindow : Window
             QualSubStandard.Text = "128kbps 流畅省流";
         }
 
-        CheckMaster.Foreground = accent;
-        CheckSky.Foreground = CheckDolby.Foreground = CheckSpatial.Foreground = accent;
-        CheckHiRes.Foreground = accent;
-        CheckLossless.Foreground = accent;
-        CheckExHigh.Foreground = accent;
-        CheckHigher.Foreground = accent;
-        CheckStandard.Foreground = accent;
-
-        CheckMaster.Visibility = activeQ == AudioQuality.Master ? Visibility.Visible : Visibility.Collapsed;
-        CheckSpatial.Visibility = activeQ == AudioQuality.Spatial ? Visibility.Visible : Visibility.Collapsed;
-        CheckHiRes.Visibility = activeQ == AudioQuality.HiRes ? Visibility.Visible : Visibility.Collapsed;
-        CheckLossless.Visibility = activeQ == AudioQuality.Lossless ? Visibility.Visible : Visibility.Collapsed;
-        CheckExHigh.Visibility = activeQ == AudioQuality.ExHigh ? Visibility.Visible : Visibility.Collapsed;
-        CheckHigher.Visibility = !isQQ && activeQ == AudioQuality.Higher ? Visibility.Visible : Visibility.Collapsed;
-        CheckStandard.Visibility = activeQ == AudioQuality.Standard ? Visibility.Visible : Visibility.Collapsed;
-
-        // Use only cached metadata. Opening this menu never sends a probe per tier.
-        void Describe(Button button, TextBlock label, AudioQuality tier)
+        RecordingLock.Resources["ThemeAccentBrush"] = accent;
+        void Describe(Button button, TextBlock label, ContentControl choice, AudioQuality tier)
         {
+            bool preferred = activeQ == tier;
+            choice.Foreground = accent;
+            choice.Visibility = preferred ? Visibility.Visible : Visibility.Collapsed;
+            button.Background = preferred ? accentBg : Brushes.Transparent;
             bool? file = !same ? null : isQQ ? _qq.HasFileTier(record!.ExternalId, tier)
                 : (record!.ReportedTiers & (1 << (int)tier)) != 0 ? true : null;
             bool access = HasMembershipForQuality(source, tier);
@@ -7354,21 +7352,22 @@ public partial class MainWindow : Window
             string hint = actual ? "当前播放" : file == false ? "未见此档" :
                 !access ? "需会员" : file == true ? "有音源" : "待确认";
             label.Text = hint;
-            button.Opacity = actual || access && file != false ? 1 : .66;
-            button.ToolTip = hint + " · " + tier.ToDisplayName(source) +
-                (actual ? "" : "\n可保存为首选，能否播放取决于账号权限和实际下发");
+            button.Opacity = preferred || actual || access && file != false ? 1 : .78;
+            System.Windows.Automation.AutomationProperties.SetHelpText(button, actual
+                ? "当前播放 · " + tier.ToDisplayName(source)
+                : (preferred ? "首选 · " : "") + hint + " · 播放档位取决于账号和音源");
         }
-        Describe(QualOptMaster, QualBadgeTextMaster, AudioQuality.Master);
-        Describe(QualOptSpatial, QualBadgeTextSpatial, AudioQuality.Spatial);
-        Describe(QualOptSky, QualBadgeTextSky, AudioQuality.Sky);
-        Describe(QualOptDolby, QualBadgeTextDolby, AudioQuality.Dolby);
-        Describe(QualOptHiRes, QualBadgeTextHiRes, AudioQuality.HiRes);
-        Describe(QualOptLossless, QualBadgeTextLossless, AudioQuality.Lossless);
-        Describe(QualOptExHigh, QualBadgeTextExHigh, AudioQuality.ExHigh);
+        Describe(QualOptMaster, QualBadgeTextMaster, CheckMaster, AudioQuality.Master);
+        Describe(QualOptSpatial, QualBadgeTextSpatial, CheckSpatial, AudioQuality.Spatial);
+        Describe(QualOptSky, QualBadgeTextSky, CheckSky, AudioQuality.Sky);
+        Describe(QualOptDolby, QualBadgeTextDolby, CheckDolby, AudioQuality.Dolby);
+        Describe(QualOptHiRes, QualBadgeTextHiRes, CheckHiRes, AudioQuality.HiRes);
+        Describe(QualOptLossless, QualBadgeTextLossless, CheckLossless, AudioQuality.Lossless);
+        Describe(QualOptExHigh, QualBadgeTextExHigh, CheckExHigh, AudioQuality.ExHigh);
         QualBadgeStandard.Background = QualBadgeHigher.Background = accentBg;
         QualBadgeTextStandard.Foreground = QualBadgeTextHigher.Foreground = accent;
-        Describe(QualOptStandard, QualBadgeTextStandard, AudioQuality.Standard);
-        if (!isQQ) Describe(QualOptHigher, QualBadgeTextHigher, AudioQuality.Higher);
+        Describe(QualOptStandard, QualBadgeTextStandard, CheckStandard, AudioQuality.Standard);
+        if (!isQQ) Describe(QualOptHigher, QualBadgeTextHigher, CheckHigher, AudioQuality.Higher);
     }
 
     private void ProgressTrack_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -9055,7 +9054,6 @@ public partial class MainWindow : Window
         Resources["GlassPopupTint"] = light ? Tint(28, 51) : Tint(55, 86);
         Resources["GlassSettingsGroup"] = off ? FindResource("ThemeSettingsCardBrush") : light ? Tint(36, 62) : Tint(46, 75);
         Resources["GlassSettingsTile"] = off ? FindResource("ThemeSettingsBgBrush") : light ? Tint(40, 67) : Tint(60, 85);
-        Resources["GlassQualityTint"] = FreezeBrush(Color.FromArgb(off ? (byte)255 : clear ? (byte)176 : (byte)208, 18, 18, 25));
 
         SetSidebarLensMaterial(off, clear);
         SetPlayerLiveGlassActive(clear);
@@ -9130,12 +9128,9 @@ public partial class MainWindow : Window
     private void AmbientPopup_Opened(object sender, EventArgs e)
     {
         if (NormalizedGlassIntensity == "Off" || !ShellAmbientHost.IsVisible) return;
-        var card = sender == QualityPopup ? QualityCard : SearchSuggestCard;
-        var brush = sender == QualityPopup ? QualityAmbient : SuggestAmbient;
-        brush.Drawing = CreatePopupBackdrop();
-        if (card == SearchSuggestCard)
-            SearchSuggestTranslate.Changed += SearchTravelChanged;
-        SyncPopupRegion(card, brush);
+        SuggestAmbient.Drawing = CreatePopupBackdrop();
+        SearchSuggestTranslate.Changed += SearchTravelChanged;
+        SyncPopupRegion(SearchSuggestCard, SuggestAmbient);
     }
 
     private void SearchTravelChanged(object? sender, EventArgs e)
@@ -9153,10 +9148,8 @@ public partial class MainWindow : Window
 
     private void AmbientPopup_Closed(object sender, EventArgs e)
     {
-        var brush = sender == QualityPopup ? QualityAmbient : SuggestAmbient;
-        if (sender == SearchSuggestPopup)
-            SearchSuggestTranslate.Changed -= SearchTravelChanged;
-        brush.Drawing = null;
+        SearchSuggestTranslate.Changed -= SearchTravelChanged;
+        SuggestAmbient.Drawing = null;
     }
 
     private void SetGlassLayersVisible(bool visible)
@@ -9343,8 +9336,19 @@ public partial class MainWindow : Window
     private void WhatsNewBackdrop_MouseDown(object sender, MouseButtonEventArgs e) => CloseWhatsNew_Click(sender, e);
     private void WhatsNewCard_MouseDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
 
-    // Cache the viewport during the fade only. A tall panel bitmap would be
-    // invalidated by hover and live labels while the user scrolls.
+    // Keep the glass live and cache individual foreground cards at native scale.
+    // Hover and live labels can then invalidate one card without repainting the page.
+    private void PreparePreferenceCards(ScrollViewer viewer)
+    {
+        if (viewer.Content is not PanningScrollPresenter { Child: StackPanel sections }) return;
+        foreach (FrameworkElement card in sections.Children)
+        {
+            if (card is TextBlock) continue;
+            if (card.CacheMode is BitmapCache cache && cache.EnableClearType == !_lowDpiText) continue;
+            card.CacheMode = new BitmapCache { EnableClearType = !_lowDpiText };
+        }
+    }
+
     private void SettingsBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_isSettingsOpen)
@@ -9352,18 +9356,14 @@ public partial class MainWindow : Window
         ClosePlayerFlyouts();
         bool skins = ReferenceEquals(sender, SkinBtn);
         BeginPanel(skins);
+        PreparePreferenceCards(skins ? SkinScroll : SettingsScroll);
         _isSettingsOpen = true;
 
         FontChooser.Visibility = Visibility.Collapsed;
         SettingsOverlay.Visibility = Visibility.Visible;
-        SettingsContent.CacheMode = new BitmapCache { EnableClearType = !_lowDpiText };
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateGlassBackdropRects);
 
         var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = SharedEaseOutQuart };
-        fadeIn.Completed += (_, _) =>
-        {
-            if (_isSettingsOpen) SettingsContent.CacheMode = null;
-        };
         SettingsOverlay.BeginAnimation(OpacityProperty, fadeIn);
         SettingsCardTranslate.BeginAnimation(TranslateTransform.YProperty,
             new DoubleAnimation(18.0, 0.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = SharedEaseOutQuart });
@@ -9445,6 +9445,8 @@ public partial class MainWindow : Window
     {
         if (!_isSettingsOpen && SettingsOverlay.Visibility != Visibility.Visible)
             return;
+        if (_qualityAnchor == SettingsQQQualityBtn || _qualityAnchor == SettingsNeteaseQualityBtn)
+            CloseQualityMenu();
         if (_skinDraft != null) FinishSkinEdit(false);
         else FlushAppearance();
         _isSettingsOpen = false;
@@ -9452,13 +9454,11 @@ public partial class MainWindow : Window
         CancelWheelScroll(SettingsScroll);
         CancelWheelScroll(SkinScroll);
 
-        SettingsContent.CacheMode = new BitmapCache { EnableClearType = !_lowDpiText };
         var fadeOut = new DoubleAnimation(SettingsOverlay.Opacity, 0.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = SharedEaseInCubic };
         fadeOut.Completed += (_, _) =>
         {
             if (!_isSettingsOpen)
             {
-                SettingsContent.CacheMode = null;
                 SettingsOverlay.Visibility = Visibility.Collapsed;
                 SkinIllustration.Source = null;
                 QueueViewWarmup();
@@ -10804,6 +10804,8 @@ public partial class MainWindow : Window
 
     private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (_qualityAnchor is { } anchor && !QualityCard.IsMouseOver && !anchor.IsMouseOver)
+            CloseQualityMenu();
         DismissVolumeOutside(e);
         if (RoamPrompt.IsVisible)
         {
@@ -10959,9 +10961,9 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (QualityPopup.IsOpen && e.Key == Key.Escape)
+        if (_qualityAnchor != null && e.Key == Key.Escape)
         {
-            QualityPopup.IsOpen = false;
+            CloseQualityMenu();
             e.Handled = true;
             return;
         }
@@ -11083,7 +11085,7 @@ public partial class MainWindow : Window
             return;
 
         if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None && !SweepPopup.IsOpen && !LyricTimingPopup.IsOpen &&
-            !LyricsMatchPopup.IsOpen && !BatchActive && !QualityPopup.IsOpen && !AddToPlaylistPopup.IsOpen && !ClearQueuePrompt.IsOpen &&
+            !LyricsMatchPopup.IsOpen && !BatchActive && _qualityAnchor == null && !AddToPlaylistPopup.IsOpen && !ClearQueuePrompt.IsOpen &&
             !LoginOverlay.IsVisible && !SettingsOverlay.IsVisible && !WhatsNewOverlay.IsVisible &&
             !ArtistBioOverlay.IsVisible && !_isQueueOpen)
         {
@@ -11240,7 +11242,7 @@ public partial class MainWindow : Window
         DependencyObject? cur = origin;
         while (cur != null)
         {
-            if (cur is Slider)
+            if (cur is Slider slider && (!SkinScroll.IsAncestorOf(slider) || slider.IsMouseCaptureWithin))
                 return;
             if (cur is FrameworkElement fe && fe.ToolTip is string tip && tip.Contains("音量"))
                 return;
@@ -11248,6 +11250,7 @@ public partial class MainWindow : Window
         }
 
         // 查找最近的纵向可滚动 ScrollViewer（跳过横向歌单轮播栏，让纵滑直达外层 DiscoverView）
+        if (_qualityAnchor != null && !QualityCard.IsAncestorOf(origin)) CloseQualityMenu();
         ScrollViewer? targetSv = FindVerticalScrollViewer(origin);
         if (targetSv == null || targetSv.ScrollableHeight <= 0.5)
             return;
@@ -11352,9 +11355,10 @@ public partial class MainWindow : Window
             if (Math.Clamp(offset + delta, 0, limit) == offset)
                 return;
             var cadence = page?.WheelCadence ?? trackPanel?.WheelCadence;
+            bool preferences = viewer == SettingsScroll || viewer == SkinScroll;
             _globalSmoothScrolls[viewer] = motion = new WheelScrollMotion(horizontal, offset, trackPanel, cadence,
                 trackPanel?.UseLayoutRounding == true ? VisualTreeHelper.GetDpi(trackPanel).DpiScaleY :
-                (viewer == SettingsScroll || viewer == SkinScroll) ? VisualTreeHelper.GetDpi(viewer).DpiScaleY : 0);
+                preferences ? VisualTreeHelper.GetDpi(viewer).DpiScaleY : 0, preferencePanel: preferences);
         }
         motion.Add(delta, motion.TrackPanel?.DisplayedOffset ?? offset, limit, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
         if (startRendering)

@@ -179,6 +179,44 @@
         <Style x:Key="GlassFinish" TargetType="Border" BasedOn="{StaticResource FrostFinish}">
             <Setter Property="Visibility" Value="{DynamicResource GlassDitherVisibility}"/>
         </Style>
+        <Style x:Key="QualityRow" BasedOn="{StaticResource NavButtonStyle}" TargetType="Button">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <EventSetter Event="MouseEnter" Handler="QualityHelp_Changed"/>
+            <EventSetter Event="MouseLeave" Handler="QualityHelp_Changed"/>
+            <EventSetter Event="GotKeyboardFocus" Handler="QualityHelp_Changed"/>
+            <EventSetter Event="LostKeyboardFocus" Handler="QualityHelp_Changed"/>
+            <Setter Property="FocusVisualStyle">
+                <Setter.Value>
+                    <Style TargetType="Control">
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Control">
+                                    <Border CornerRadius="8" BorderBrush="{DynamicResource ThemeAccentBrush}" BorderThickness="1.5"/>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="QualityChoice" TargetType="ContentControl">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContentControl">
+                        <Grid Width="14" Height="14">
+                            <Ellipse Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5"/>
+                            <Ellipse Fill="{TemplateBinding Foreground}" Margin="3.5"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <!-- Same optical width at every tier so switching cannot move the progress rail. -->
         <Style x:Key="QualityMark" TargetType="ContentControl">
             <Setter Property="Width" Value="36"/>
@@ -4504,14 +4542,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="恢复经典歌词入场动画" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="从当前句开始，歌词随页面淡入并依次滑到位。收起途中重开或歌词稍后加载时，直接接上播放进度。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="打开设置后可立即滚动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="设置和皮肤页分别缓存各组内容，减少打开和滚动时的重复绘制。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="设置与皮肤滚动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="滚动条与内容同步移动。连续滚动和反向滚动按屏幕刷新节奏计算位置。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="滚轮滑动更连贯" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="连续滚动时速度变化更平缓，指针停在皮肤调节滑杆上时也能滚动页面。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="提前准备当前歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="播放器在前台空闲时准备当前句附近的歌词，打开时再核对进度，保留原有的景深和逐字高亮。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="音质菜单" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="本曲原音源锁定改用圆角开关。菜单随所在页面切换明暗，高亮行表示首选档位。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -6080,45 +6118,39 @@
         <!-- Ranked Audio Quality Selector Popup (Platform-Synced Official Tiers: NetEase / QQ Music) -->
         <Popup x:Name="LyricsMatchPopup" PlacementTarget="{Binding ElementName=LyricsMatchBtn}" Placement="Bottom"
                StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" Closed="LyricsMatch_Closed" VerticalOffset="6">
-            <Border Width="412" CornerRadius="18" BorderThickness="1" BorderBrush="{StaticResource GlassRim}"
+            <Border Width="412" CornerRadius="18" BorderThickness="1" BorderBrush="{DynamicResource LyricRail}" Background="{DynamicResource LyricMenuSurface}"
                     Padding="15,12" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="MatchPopup_KeyDown">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#FA37373E" Offset="0"/>
-                        <GradientStop Color="#F41A1A20" Offset="1"/>
-                    </LinearGradientBrush>
-                </Border.Background>
-                <StackPanel TextElement.Foreground="White">
+                <StackPanel TextElement.Foreground="{DynamicResource LyricInk}">
                     <DockPanel Margin="0,0,0,9">
-                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButtonStyle}" Padding="9,5" Foreground="#E8FFFFFF"
-                                x:Name="MatchResetButton" Background="#18FFFFFF" Content="重新自动匹配" ToolTip="清除手动选择，优先使用同名 LRC 歌词" Click="MatchReset_Click"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButtonStyle}" Padding="9,5" Foreground="{DynamicResource LyricInk}"
+                                x:Name="MatchResetButton" Background="{DynamicResource LyricShade}" Content="重新自动匹配" ToolTip="清除手动选择，优先使用同名 LRC 歌词" Click="MatchReset_Click"/>
                         <TextBlock Text="匹配歌词" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </DockPanel>
                     <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="搜索" Padding="12,5" Foreground="White" Background="#38FFFFFF"
+                        <Button DockPanel.Dock="Right" Content="搜索" Padding="12,5" Foreground="{DynamicResource LyricInk}" Background="{DynamicResource LyricRail}"
                                 IsDefault="False" Margin="7,0,0,0" Style="{StaticResource IconButtonStyle}" Click="MatchSearch_Click"/>
-                        <Button x:Name="MatchProvider" DockPanel.Dock="Left" Padding="10,5" Foreground="White" Background="#22FFFFFF"
+                        <Button x:Name="MatchProvider" DockPanel.Dock="Left" Padding="10,5" Foreground="{DynamicResource LyricInk}" Background="{DynamicResource LyricShade}"
                                 Height="32" Margin="0,0,7,0" ToolTip="切换 QQ 音乐 / 网易云音乐" Style="{StaticResource IconButtonStyle}"
                                 Click="MatchProvider_Click"/>
-                        <Border CornerRadius="9" Background="#17FFFFFF" Padding="9,0">
+                        <Border CornerRadius="9" Background="{DynamicResource LyricShade}" Padding="9,0">
                             <TextBox x:Name="MatchQuery" AutomationProperties.Name="搜索歌名和歌手" MaxLength="160" VerticalContentAlignment="Center"
-                                     FontSize="13" Background="Transparent" Foreground="White" CaretBrush="White" BorderThickness="0"/>
+                                     FontSize="13" Background="Transparent" Foreground="{DynamicResource LyricInk}" CaretBrush="{DynamicResource LyricInk}" BorderThickness="0"/>
                         </Border>
                     </DockPanel>
-                    <TextBlock x:Name="MatchStatus" Margin="2,10,2,4" FontSize="11.5" Foreground="#CAFFFFFF"
+                    <TextBlock x:Name="MatchStatus" Margin="2,10,2,4" FontSize="11.5" Foreground="{DynamicResource LyricSecondary}"
                                TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                     <ScrollViewer MaxHeight="270" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <ItemsControl x:Name="MatchResults">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Button Style="{StaticResource IconButtonStyle}" Padding="7,6" Tag="{Binding}" Height="52"
-                                            Foreground="White" HorizontalContentAlignment="Stretch" Click="MatchSelect_Click">
+                                            Foreground="{DynamicResource LyricInk}" HorizontalContentAlignment="Stretch" Click="MatchSelect_Click">
                                         <DockPanel Width="332">
                                             <TextBlock DockPanel.Dock="Right" Text="{Binding DurationText}" FontSize="12"
-                                                       Foreground="#CAFFFFFF" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                                       Foreground="{DynamicResource LyricSecondary}" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                             <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}" FontSize="13" Foreground="White" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock FontSize="11.5" Margin="0,2,0,0" Foreground="#CAFFFFFF" TextTrimming="CharacterEllipsis"><Run Text="{Binding Artists, Mode=OneWay}"/> · <Run Text="{Binding Album, Mode=OneWay}"/></TextBlock>
+                                                <TextBlock Text="{Binding Name}" FontSize="13" Foreground="{DynamicResource LyricInk}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock FontSize="11.5" Margin="0,2,0,0" Foreground="{DynamicResource LyricSecondary}" TextTrimming="CharacterEllipsis"><Run Text="{Binding Artists, Mode=OneWay}"/> · <Run Text="{Binding Album, Mode=OneWay}"/></TextBlock>
                                             </StackPanel>
                                         </DockPanel>
                                     </Button>
@@ -6132,20 +6164,20 @@
         <Popup x:Name="SweepPopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
                PlacementTarget="{Binding ElementName=SweepButton}" Placement="Bottom" VerticalOffset="5"
                Closed="LyricTimingPopup_Closed">
-            <Border CornerRadius="16" Background="#ED222228" Padding="9" BorderThickness="1" BorderBrush="{StaticResource GlassRim}"
+            <Border CornerRadius="16" Padding="9" BorderThickness="1" BorderBrush="{DynamicResource LyricRail}" Background="{DynamicResource LyricMenuSurface}"
                     KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="TimingMenu_PreviewKeyDown">
                 <StackPanel Width="170">
                     <StackPanel.Resources>
                         <Style TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
-                            <Setter Property="Foreground" Value="White"/>
+                            <Setter Property="Foreground" Value="{DynamicResource LyricInk}"/>
                             <Setter Property="Padding" Value="10,7"/>
                             <Setter Property="HorizontalContentAlignment" Value="Left"/>
                             <Setter Property="FontSize" Value="12"/>
                         </Style>
                     </StackPanel.Resources>
-                    <TextBlock Foreground="#C8FFFFFF" FontSize="11" Margin="10,4,0,6" Text="仅应用于这首歌"/>
+                    <TextBlock Foreground="{DynamicResource LyricSecondary}" FontSize="11" Margin="10,4,0,6" Text="仅应用于这首歌"/>
                     <Button x:Name="UseDefaultSweep" Tag="-1" Click="SongSweep_Click"/>
-                    <Border Background="#28FFFFFF" Height="1" Margin="8,4"/>
+                    <Border Background="{DynamicResource LyricShade}" Height="1" Margin="8,4"/>
                     <Button x:Name="AutoSweep" Tag="0" Click="SongSweep_Click" ToolTip="没有逐字时间时按行估算"/>
                     <Button x:Name="RealSweep" Tag="1" Click="SongSweep_Click" ToolTip="没有逐字时间时显示逐行歌词"/>
                     <Button x:Name="LineSweep" Tag="2" Click="SongSweep_Click"/>
@@ -6155,26 +6187,20 @@
         <Popup x:Name="LyricTimingPopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
                PlacementTarget="{Binding ElementName=LyricTimingButton}" Placement="Bottom"
                VerticalOffset="5" HorizontalOffset="-4" Closed="LyricTimingPopup_Closed">
-            <Border CornerRadius="18" Padding="13,11" BorderBrush="{StaticResource GlassRim}" BorderThickness="1"
+            <Border CornerRadius="18" Padding="13,11" BorderBrush="{DynamicResource LyricRail}" Background="{DynamicResource LyricMenuSurface}" BorderThickness="1"
                     KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="TimingMenu_PreviewKeyDown">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.9,1">
-                        <GradientStop Offset="0" Color="#ED35353C"/>
-                        <GradientStop Offset="1" Color="#D518181D"/>
-                    </LinearGradientBrush>
-                </Border.Background>
                 <Border.Resources>
                     <Style x:Key="TimingArrow" TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
                         <Setter Property="Width" Value="33"/>
                         <Setter Property="Height" Value="28"/>
-                        <Setter Property="Background" Value="#1FFFFFFF"/>
-                        <Setter Property="Foreground" Value="White"/>
+                        <Setter Property="Background" Value="{DynamicResource LyricShade}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource LyricInk}"/>
                     </Style>
                 </Border.Resources>
                 <StackPanel>
-                    <TextBlock x:Name="LyricTimingSource" Text="暂无歌词" FontSize="11.5" Foreground="#CCFFFFFF" Margin="0,0,0,7"/>
+                    <TextBlock x:Name="LyricTimingSource" Text="暂无歌词" FontSize="11.5" Foreground="{DynamicResource LyricSecondary}" Margin="0,0,0,7"/>
                     <StackPanel x:Name="SongLyricTimingControls" Orientation="Horizontal" IsEnabled="False">
-                        <TextBlock Text="本曲" Foreground="White" Width="58" VerticalAlignment="Center" FontSize="12.5"/>
+                        <TextBlock Text="本曲" Foreground="{DynamicResource LyricInk}" Width="58" VerticalAlignment="Center" FontSize="12.5"/>
                         <Button x:Name="SongLyricBack" Tag="-1" Style="{StaticResource TimingArrow}"
                                 ToolTip="歌词快了，回退 0.1 秒" AutomationProperties.Name="本曲歌词回退 0.1 秒"
                                 Click="SongLyricTiming_Click">
@@ -6184,7 +6210,7 @@
                         </Button>
                         <Button x:Name="SongLyricTimingValue" Content="0.0 秒" Tag="0" MinWidth="66" Padding="4" Height="28"
                                 ToolTip="点击重置本曲歌词时间" AutomationProperties.Name="重置本曲歌词时间"
-                                Foreground="White" FontWeight="SemiBold" Style="{StaticResource IconButtonStyle}" Click="SongLyricTiming_Click"/>
+                                Foreground="{DynamicResource LyricInk}" FontWeight="SemiBold" Style="{StaticResource IconButtonStyle}" Click="SongLyricTiming_Click"/>
                         <Button x:Name="SongLyricForward" Tag="1" Style="{StaticResource TimingArrow}"
                                 ToolTip="歌词慢了，快进 0.1 秒" AutomationProperties.Name="本曲歌词快进 0.1 秒"
                                 Click="SongLyricTiming_Click">
@@ -6194,7 +6220,7 @@
                         </Button>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                        <TextBlock Text="全局" Foreground="White" Width="58" VerticalAlignment="Center" FontSize="12.5"/>
+                        <TextBlock Text="全局" Foreground="{DynamicResource LyricInk}" Width="58" VerticalAlignment="Center" FontSize="12.5"/>
                         <Button x:Name="PopupGlobalLyricBack" Tag="-1" Style="{StaticResource TimingArrow}"
                                 ToolTip="歌词快了，回退 0.1 秒" AutomationProperties.Name="全局歌词回退 0.1 秒"
                                 Click="GlobalLyricTiming_Click">
@@ -6204,7 +6230,7 @@
                         </Button>
                         <Button x:Name="PopupGlobalLyricTimingValue" Content="0.0 秒" Tag="0" MinWidth="66" Padding="4" Height="28"
                                 ToolTip="点击重置全局歌词时间" AutomationProperties.Name="重置全局歌词时间"
-                                Foreground="White" FontWeight="SemiBold" Style="{StaticResource IconButtonStyle}" Click="GlobalLyricTiming_Click"/>
+                                Foreground="{DynamicResource LyricInk}" FontWeight="SemiBold" Style="{StaticResource IconButtonStyle}" Click="GlobalLyricTiming_Click"/>
                         <Button x:Name="PopupGlobalLyricForward" Tag="1" Style="{StaticResource TimingArrow}"
                                 ToolTip="歌词慢了，快进 0.1 秒" AutomationProperties.Name="全局歌词快进 0.1 秒"
                                 Click="GlobalLyricTiming_Click">
@@ -6213,194 +6239,229 @@
                                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                         </Button>
                     </StackPanel>
-                    <Border Height="1" Background="#26FFFFFF" Margin="0,10,0,8"/>
+                    <Border Height="1" Background="{DynamicResource LyricShade}" Margin="0,10,0,8"/>
                     <DockPanel>
-                        <TextBlock Text="点数值归零" Foreground="#BAFFFFFF" FontSize="11" DockPanel.Dock="Right"/>
-                        <TextBlock x:Name="LyricTimingTotal" Foreground="#DCFFFFFF" FontSize="11"/>
+                        <TextBlock Text="点数值归零" Foreground="{DynamicResource LyricSecondary}" FontSize="11" DockPanel.Dock="Right"/>
+                        <TextBlock x:Name="LyricTimingTotal" Foreground="{DynamicResource LyricSecondary}" FontSize="11"/>
                     </DockPanel>
                 </StackPanel>
             </Border>
         </Popup>
 
-        <Popup x:Name="QualityPopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
-               Placement="Bottom" VerticalOffset="6" Opened="AmbientPopup_Opened" Closed="AmbientPopup_Closed">
-            <Grid x:Name="QualityCard" Width="278">
-                <Border CornerRadius="14" IsHitTestVisible="False">
-                    <Border.Background>
-                        <DrawingBrush x:Name="QualityAmbient" ViewboxUnits="Absolute" Stretch="Fill"/>
-                    </Border.Background>
-                </Border>
-                <Border Background="{DynamicResource GlassQualityTint}" BorderBrush="{DynamicResource GlassLensEdge}" BorderThickness="1" CornerRadius="14" Padding="6">
-                <ScrollViewer MaxHeight="500" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel>
-                    <TextBlock x:Name="QualityPopupHeaderText" Text="网易云音乐 · 选择音质" FontSize="11" Foreground="#D8FFFFFF" Margin="10,6,10,4"/>
-                        <TextBlock x:Name="QualityPlaybackStatus" TextWrapping="Wrap" Visibility="Collapsed"
-                                   Foreground="#E6FFFFFF" FontSize="11" Margin="10,0,10,6"/>
+        <!-- Sample the visible page in place. Only the outline and labels move during reveal. -->
+        <Canvas x:Name="QualityLayer" Panel.ZIndex="985" ClipToBounds="True"
+                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+            <Grid x:Name="QualityCard" Width="290" Visibility="Collapsed" Opacity="0"
+                  KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle">
+                <Grid>
+                    <Grid.Clip>
+                        <RectangleGeometry x:Name="QualityMask" RadiusX="20" RadiusY="20"/>
+                    </Grid.Clip>
+                    <Grid x:Name="QualityBackdrop" IsHitTestVisible="False">
+                        <Grid.Effect>
+                            <BlurEffect x:Name="QualityBlur" KernelType="Gaussian" RenderingBias="Performance"/>
+                        </Grid.Effect>
+                        <!-- The home viewport is transparent between cards. Composite the ambient
+                             paint BEFORE blurring so sharp text cannot leak through those gaps. -->
+                        <Rectangle>
+                            <Rectangle.Fill>
+                                <VisualBrush x:Name="QualityAmbient" ViewboxUnits="Absolute" Stretch="Fill"/>
+                            </Rectangle.Fill>
+                        </Rectangle>
+                        <Rectangle>
+                            <Rectangle.Fill>
+                                <VisualBrush x:Name="QualityReflection" ViewboxUnits="Absolute" Stretch="Fill"/>
+                            </Rectangle.Fill>
+                        </Rectangle>
+                    </Grid>
+                    <Border x:Name="QualityTint"/>
+                    <Border Style="{StaticResource GlassFinish}"/>
+                    <DockPanel Margin="8" x:Name="QualityBody">
+                        <DockPanel.RenderTransform><TranslateTransform x:Name="QualitySlide"/></DockPanel.RenderTransform>
+                        <TextBlock DockPanel.Dock="Bottom" x:Name="QualityHelp" Margin="10,4,10,5"
+                                   FontSize="11" Foreground="{DynamicResource QualitySecondary}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <ScrollViewer x:Name="QualityScroll" MaxHeight="500"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                            <TextBlock x:Name="QualityPopupHeaderText" Text="网易云音乐 · 选择音质" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}" Margin="10,7,10,5" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="QualityPlaybackStatus" TextWrapping="Wrap" Visibility="Collapsed"
+                                           Foreground="{DynamicResource QualitySecondary}" FontSize="11" LineHeight="16" Margin="10,0,10,7"/>
 
-                    <CheckBox x:Name="RecordingLock" Margin="10,4,6,8" Content="本曲只播放原音源" Foreground="White" ToolTip="从下次播放这首歌生效，不自动换平台" Click="RecordingLock_Click"/>
-                                <!-- Tier 1: Master (网易云: 超清母带 / QQ: 臻品母带 2.0) -->
-                    <Button x:Name="QualOptMaster" Tag="Master" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkMaster" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleMaster" Text="超清母带" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeMaster" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextMaster" Text="SVIP" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubMaster" Text="至高 192kHz/24bit 母带级还原" FontSize="10.5" Foreground="#80FFFFFF"/>
-                            </StackPanel>
-                            <TextBlock x:Name="CheckMaster" Text="✓" Foreground="{DynamicResource ThemeAccentBrush}" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
+                            <CheckBox x:Name="RecordingLock" Style="{StaticResource MinimalToggleSwitchStyle}"
+                                      Margin="10,1,10,5" Padding="0" MinHeight="32" FontSize="12" HorizontalAlignment="Stretch"
+                                      Content="本曲只播放原音源" Foreground="{DynamicResource QualityInk}" Click="RecordingLock_Click"
+                                      MouseEnter="QualityHelp_Changed" MouseLeave="QualityHelp_Changed"
+                                      GotKeyboardFocus="QualityHelp_Changed" LostKeyboardFocus="QualityHelp_Changed"
+                                      AutomationProperties.Name="本曲只播放原音源" AutomationProperties.HelpText="从下次播放这首歌生效，不自动换平台"/>
+                            <Border Height="1" Background="{DynamicResource ThemeTrackBgBrush}" Margin="10,0,10,5"/>
+                                        <!-- Tier 1: Master (网易云: 超清母带 / QQ: 臻品母带 2.0) -->
+                            <Button x:Name="QualOptMaster" Tag="Master" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkMaster" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleMaster" Text="超清母带" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeMaster" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextMaster" Text="SVIP" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubMaster" Text="至高 192kHz/24bit 母带级还原" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckMaster" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
 
-                    <!-- Tier 2: Spatial (网易云: 高清臻音 / QQ: 臻品全景声) -->
-                    <Button x:Name="QualOptSky" Tag="Sky" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkSky" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleSky" Text="沉浸环绕声" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeSky" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextSky" Text="会员" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubSky" Text="环绕声版本 · 以实际下发为准" FontSize="10.5" Foreground="#80FFFFFF"/>
-                            </StackPanel>
-                            <TextBlock x:Name="CheckSky" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
+                            <!-- Tier 2: Spatial (网易云: 高清臻音 / QQ: 臻品全景声) -->
+                            <Button x:Name="QualOptSky" Tag="Sky" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkSky" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleSky" Text="沉浸环绕声" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeSky" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextSky" Text="会员" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubSky" Text="环绕声版本 · 以实际下发为准" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckSky" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
 
-                    <Button x:Name="QualOptDolby" Tag="Dolby" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkDolby" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleDolby" Text="臻音全景" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeDolby" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextDolby" Text="会员" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubDolby" Text="全景声版本 · 以实际下发为准" FontSize="10.5" Foreground="#80FFFFFF"/>
-                            </StackPanel>
-                            <TextBlock x:Name="CheckDolby" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
+                            <Button x:Name="QualOptDolby" Tag="Dolby" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkDolby" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleDolby" Text="臻音全景" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeDolby" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextDolby" Text="会员" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubDolby" Text="全景声版本 · 以实际下发为准" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckDolby" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
 
-                    <Button x:Name="QualOptSpatial" Tag="Spatial" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkSpatial" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleSpatial" Text="高清臻音" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeSpatial" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextSpatial" Text="SVIP" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubSpatial" Text="Spatial Audio 空间立体声" FontSize="10.5" Foreground="#80FFFFFF"/>
-                            </StackPanel>
-                            <TextBlock x:Name="CheckSpatial" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
+                            <Button x:Name="QualOptSpatial" Tag="Spatial" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkSpatial" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleSpatial" Text="高清臻音" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeSpatial" Background="#28E5B55C" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextSpatial" Text="SVIP" FontSize="9" FontWeight="Bold" Foreground="#E5B55C"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubSpatial" Text="Spatial Audio 空间立体声" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckSpatial" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
 
-                    <!-- Tier 3: Hi-Res (网易云: Hi-Res / QQ: Hi-Res 品质) -->
-                    <Button x:Name="QualOptHiRes" Tag="HiRes" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkHiRes" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleHiRes" Text="Hi-Res" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeHiRes" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextHiRes" Text="VIP" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubHiRes" Text="高解析度无损 · 96kHz/24bit" FontSize="10.5" Foreground="#80FFFFFF"/>
-                            </StackPanel>
-                            <TextBlock x:Name="CheckHiRes" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
+                            <!-- Tier 3: Hi-Res (网易云: Hi-Res / QQ: Hi-Res 品质) -->
+                            <Button x:Name="QualOptHiRes" Tag="HiRes" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkHiRes" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleHiRes" Text="Hi-Res" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeHiRes" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextHiRes" Text="VIP" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubHiRes" Text="高解析度无损 · 96kHz/24bit" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckHiRes" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
 
-                    <!-- Tier 4: Lossless (网易云: 无损 / QQ: SQ 无损品质) -->
-                    <Button x:Name="QualOptLossless" Tag="Lossless" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkLossless" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleLossless" Text="无损" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeLossless" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextLossless" Text="VIP" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubLossless" Text="SQ 级 FLAC 无损音质" FontSize="10.5" Foreground="#80FFFFFF"/>
-                            </StackPanel>
-                            <TextBlock x:Name="CheckLossless" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
+                            <!-- Tier 4: Lossless (网易云: 无损 / QQ: SQ 无损品质) -->
+                            <Button x:Name="QualOptLossless" Tag="Lossless" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkLossless" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleLossless" Text="无损" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeLossless" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextLossless" Text="VIP" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubLossless" Text="SQ 级 FLAC 无损音质" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckLossless" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
 
-                    <!-- Tier 5: ExHigh (网易云: 极高 / QQ: HQ 高品质) -->
-                    <Button x:Name="QualOptExHigh" Tag="ExHigh" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkExHigh" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleExHigh" Text="极高" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeExHigh" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextExHigh" Text="VIP" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubExHigh" Text="320kbps 高品质" FontSize="10.5" Foreground="#80FFFFFF"/>
-                            </StackPanel>
-                            <TextBlock x:Name="CheckExHigh" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Visible"/>
-                        </Grid>
-                    </Button>
+                            <!-- Tier 5: ExHigh (网易云: 极高 / QQ: HQ 高品质) -->
+                            <Button x:Name="QualOptExHigh" Tag="ExHigh" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkExHigh" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleExHigh" Text="极高" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeExHigh" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextExHigh" Text="VIP" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubExHigh" Text="320kbps 高品质" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckExHigh" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
 
-                    <!-- Tier 6: Higher (仅网易云官方独有：较高 192kbps；QQ 音乐模式自动隐藏) -->
-                    <Button x:Name="QualOptHigher" Tag="Higher" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkHigher" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleHigher" Text="较高" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeHigher" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextHigher" Text="" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubHigher" Text="192kbps 清晰流畅" FontSize="10.5" Foreground="#80FFFFFF"/>
-                            </StackPanel>
-                            <TextBlock x:Name="CheckHigher" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
+                            <!-- Tier 6: Higher (仅网易云官方独有：较高 192kbps；QQ 音乐模式自动隐藏) -->
+                            <Button x:Name="QualOptHigher" Tag="Higher" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkHigher" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleHigher" Text="较高" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeHigher" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextHigher" Text="" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubHigher" Text="192kbps 清晰流畅" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckHigher" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
 
-                    <!-- Tier 7: Standard (网易云: 标准 / QQ: 标准品质) -->
-                    <Button x:Name="QualOptStandard" Tag="Standard" Style="{StaticResource NavButtonStyle}" Padding="10,7" Click="QualityOption_Click">
-                        <Grid Width="242">
-                            <ContentControl x:Name="OptMarkStandard" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="#F5F5F7"/>
-                            <StackPanel Margin="42,0,16,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="QualTitleStandard" Text="标准" FontSize="12.5" FontWeight="SemiBold" Foreground="#F5F5F7"/>
-                                    <Border x:Name="QualBadgeStandard" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="QualBadgeTextStandard" Text="" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
-                                    </Border>
-                                </StackPanel>
-                                <TextBlock x:Name="QualSubStandard" Text="128kbps 流畅省流" FontSize="10.5" Foreground="#80FFFFFF"/>
+                            <!-- Tier 7: Standard (网易云: 标准 / QQ: 标准品质) -->
+                            <Button x:Name="QualOptStandard" Tag="Standard" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
+                                <Grid MaxWidth="242">
+                                    <ContentControl x:Name="OptMarkStandard" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>
+                                    <StackPanel Margin="43,0,19,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QualTitleStandard" Text="标准" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}"/>
+                                            <Border x:Name="QualBadgeStandard" Background="#28FA2D48" CornerRadius="4" Padding="4,0.5" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="QualBadgeTextStandard" Text="" FontSize="9" FontWeight="Bold" Foreground="#FA2D48"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="QualSubStandard" Text="128kbps 流畅省流" FontSize="10.5" Foreground="{DynamicResource QualitySecondary}"/>
+                                    </StackPanel>
+                                    <ContentControl x:Name="CheckStandard" Style="{StaticResource QualityChoice}"/>
+                                </Grid>
+                            </Button>
                             </StackPanel>
-                            <TextBlock x:Name="CheckStandard" Text="✓" Foreground="#FF375F" FontWeight="Bold" FontSize="14"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
-                        </Grid>
-                    </Button>
-                </StackPanel></ScrollViewer>
-                </Border>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Grid>
+                <Canvas IsHitTestVisible="False">
+                    <Path x:Name="QualityRim" IsHitTestVisible="False" StrokeThickness="1.3" Stretch="None">
+                        <Path.Stroke>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint=".65,1">
+                                <GradientStop Color="#EDFFFFFF" Offset="0"/>
+                                <GradientStop Color="#48FFFFFF" Offset=".48"/>
+                                <GradientStop Color="#90FFFFFF" Offset="1"/>
+                            </LinearGradientBrush>
+                        </Path.Stroke>
+                    </Path>
+                </Canvas>
             </Grid>
-        </Popup>
+        </Canvas>
 
         <!-- In-App QR Login Overlay（扫码登录：网易云 / QQ 音乐 共用一个面板，不再弹独立窗口） -->
         <Grid x:Name="LoginOverlay" Visibility="Collapsed" Background="#B206060A" Focusable="True"
@@ -6686,13 +6747,13 @@
             <TextBlock x:Name="ToastText" Foreground="#F5F5F7" FontSize="13"/>
         </Border>
         <Popup x:Name="ClearQueuePrompt" StaysOpen="False" AllowsTransparency="True" Placement="Bottom" PopupAnimation="Fade">
-            <Border CornerRadius="16" Padding="18,14" Margin="6" Background="#F1292831" BorderThickness="1" BorderBrush="#55FFFFFF">
+            <Border CornerRadius="16" Padding="18,14" Margin="6" Background="{DynamicResource QueueMenuSurface}" BorderThickness="1" BorderBrush="{DynamicResource GlassLensEdge}">
                 <StackPanel>
-                    <TextBlock Text="清空待播清单？" FontSize="15" FontWeight="SemiBold" Foreground="White"/>
-                    <TextBlock Text="将停止播放，保留歌单和喜欢的歌曲。" Margin="0,6,0,12" Foreground="#DEFFFFFF"/>
+                    <TextBlock Text="清空待播清单？" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource QueueMenuText}"/>
+                    <TextBlock Text="将停止播放，保留歌单和喜欢的歌曲。" Margin="0,6,0,12" Foreground="{DynamicResource QueueMenuText}" Opacity=".8"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <Button Style="{StaticResource IconButtonStyle}" Content="取消" Padding="12,5" Foreground="White" Click="CancelClearQueue_Click"/>
-                        <Button Style="{StaticResource IconButtonStyle}" Content="确认清空" Padding="12,5" Foreground="#FF8398" Click="ConfirmClearQueue_Click"/>
+                        <Button Style="{StaticResource IconButtonStyle}" Content="取消" Padding="12,5" Foreground="{DynamicResource QueueMenuText}" Click="CancelClearQueue_Click"/>
+                        <Button Style="{StaticResource IconButtonStyle}" Content="确认清空" Padding="12,5" Foreground="{DynamicResource QueueMenuDanger}" Click="ConfirmClearQueue_Click"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

@@ -329,7 +329,7 @@ public partial class MainWindow
     {
         _lyricsPress = null;
         CloseMiniAdd();
-        QualityPopup.IsOpen = false;
+        CloseQualityMenu();
         CloseVolumeCard();
         _lyricsVolumeBadgeTimer?.Stop();
         if (BigVolumeBadge != null) SetLyricsVolumeBadge(false, 180);

@@ -86,13 +86,7 @@ public partial class MainWindow
     {
         if (sender is not Button button || button.Tag is not string tag ||
             !Enum.TryParse<MusicSource>(tag, out var source)) return;
-        _qualityPopupSource = source;
-        QualityPopup.HorizontalOffset = 0;
-        QualityPopup.VerticalOffset = 6;
-        QualityPopup.PlacementTarget = button;
-        QualityPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-        UpdateQualityPopupForSource(source);
-        QualityPopup.IsOpen = true;
+        ToggleQualityMenu(button, source);
     }
 
     private void RefreshQualitySettings()
@@ -124,7 +118,7 @@ public partial class MainWindow
         if (source == MusicSource.QQ && quality == AudioQuality.Higher) quality = AudioQuality.ExHigh;
         if (source == MusicSource.QQ && quality is AudioQuality.Sky or AudioQuality.Dolby) return;
         bool changed = GetPreferredQuality(source) != quality;
-        QualityPopup.IsOpen = false;
+        CloseQualityMenu();
         if (source == MusicSource.QQ) _settings.QQQuality = quality;
         else _settings.Quality = quality;
         if (_activeSource == source) _player.Quality = quality;

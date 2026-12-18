@@ -123,14 +123,88 @@ public partial class MainWindow
         shot("add");
         ClosePlayerFlyouts();
         click(MiniQualityBadge);
-        pump(160);
-        AssertLook(QualityPopup.IsOpen && _qualityPopupSource==MusicSource.QQ,"quality popup source");
-        var bmp=new RenderTargetBitmap((int)Math.Ceiling(QualityCard.ActualWidth),(int)Math.Ceiling(QualityCard.ActualHeight),96,96,PixelFormats.Pbgra32);
-        bmp.Render(QualityCard);
-        var enc=new PngBitmapEncoder();
-        enc.Frames.Add(BitmapFrame.Create(bmp));
-        using(var output=File.Create(Path.Combine(dir,"quality.png"))) enc.Save(output);
-        QualityPopup.IsOpen=false;
+        click(MiniQualityBadge);
+        AssertLook(!QualityCard.IsVisible && _qualityAnchor == null && QualityReflection.Visual == null, "dismiss before layout");
+        click(MiniQualityBadge);
+        AssertLook(_qualityAnchor == MiniQualityBadge && _qualityPopupSource == MusicSource.QQ, "quality click should open QQ popup");
+        pump(80);
+        AssertLook(QualityCard.IsVisible && QualityMask.Rect.Width > 0 && QualityMask.Rect.Width < QualityCard.ActualWidth &&
+                   QualityAmbient.Visual == ShellPaint && QualityReflection.Visual == MainViewportLayer && QualityBlur.Radius > 0, $"quality glass reveal vis={QualityCard.IsVisible} mask={QualityMask.Rect} w={QualityCard.ActualWidth} blur={QualityBlur.Radius} alpha={QualityCard.Opacity} view={QualityReflection.Viewbox} glass={NormalizedGlassIntensity}");
+        var aligned = QualityReflection.Viewbox;
+        pump(230);
+        AssertLook(aligned == QualityReflection.Viewbox && aligned == QualityAmbient.Viewbox && QualityMask.Rect.Size == QualityCard.RenderSize,
+                   "quality sampling must not travel with the reveal");
+        AssertLook(_qualityAnchor == MiniQualityBadge && _qualityPopupSource==MusicSource.QQ,"quality popup source");
+        void CaptureQuality(string filename)
+        {
+            var bmp=new RenderTargetBitmap((int)RootGrid.ActualWidth,(int)RootGrid.ActualHeight,96,96,PixelFormats.Pbgra32);
+            bmp.Render(RootGrid);
+            var area=QualityCard.TranslatePoint(new Point(), RootGrid);
+            var crop=new CroppedBitmap(bmp,new Int32Rect((int)area.X,(int)area.Y,
+                (int)Math.Ceiling(QualityCard.ActualWidth),(int)Math.Ceiling(QualityCard.ActualHeight)));
+            var enc=new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(crop));
+            using var output=File.Create(Path.Combine(dir,filename));
+            enc.Save(output);
+        }
+        var toggleStyle = FindResource("MinimalToggleSwitchStyle");
+        AssertLook(RecordingLock.Style == toggleStyle && RecordingLock.IsVisible &&
+                   RecordingLock.Template.FindName("Track",RecordingLock) is Border { CornerRadius.TopLeft: > 0 } &&
+                   RecordingLock.Template.FindName("Caption",RecordingLock) is TextBlock text &&
+                   text.ActualWidth > 100 && RecordingLock.ActualWidth > 200, "quality capsule and label");
+        AssertLook(QualOptMaster.ToolTip == null && QualityHelp.IsVisible &&
+                   new[]{CheckMaster,CheckSpatial,CheckHiRes,CheckLossless,CheckExHigh,CheckStandard}.Count(e=>e.IsVisible)==1,
+                   "quality hint and selected tier");
+        CaptureQuality("quality.png");
+        string lockKey = DevicePlaylistStore.Key(song);
+        bool oldLock = _settings.SourceLocks.Contains(lockKey);
+        foreach (bool enabled in new[]{!oldLock,oldLock})
+        {
+            RecordingLock.IsChecked=enabled;
+            RecordingLock.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            UpdateQualityPopupForSource(MusicSource.QQ);
+            pump(60);
+            AssertLook(RecordingLock.IsChecked==enabled && _settings.SourceLocks.Contains(lockKey)==enabled,
+                       "original source toggle");
+            if (enabled) CaptureQuality("quality-locked.png");
+        }
+        UpdateQualityPopupForSource(MusicSource.Netease);
+        pump(65);
+        AssertLook(!RecordingLock.IsVisible, "wrong platform offered the current track lock");
+        CaptureQuality("quality-netease.png");
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        Console.WriteLine("PASS quality switch on/off, selected tier and platform isolation");
+        var oldLook = Look;
+        click(MiniQualityBadge);
+        pump(55);
+        AssertLook(_qualityAnchor == null && !QualityCard.IsHitTestVisible && QualityCard.Opacity is >0 and <1, "quality close");
+        click(MiniQualityBadge);
+        pump(305);
+        AssertLook(QualityCard.IsVisible && QualityCard.Opacity == 1 && QualityReflection.Visual != null, "interrupted close");
+        CloseQualityMenu();
+        pump(230);
+        AssertLook(!QualityCard.IsVisible && QualityReflection.Visual == null && QualityAmbient.Visual == null, "quality backdrop release");
+        foreach (bool light in new[] {true,false})
+        {
+            ChangeLook(oldLook with { Mode=light ? "Light" : "Dark", LyricsMode=light ? "Dark" : "Light", Glass="High" });
+            pump(260);
+            click(MiniQualityBadge);
+            pump(325);
+            AssertLook(QualityTint.Background is SolidColorBrush fill && (fill.Color.R>128)==light && fill.Color.A<255 &&
+                       QualTitleMaster.Foreground is SolidColorBrush ink && (ink.Color.R<128)==light, "quality contrast");
+            CaptureQuality(light ? "quality-light.png" : "quality-dark.png");
+            CloseQualityMenu();
+            pump(210);
+        }
+        ChangeLook(oldLook with { Mode="Light", Glass="Off" });
+        pump(120);
+        click(MiniQualityBadge);
+        pump(285);
+        AssertLook(QualityTint.Background is SolidColorBrush { Color.A: 255, Color.R: >200 } &&
+                   QualityAmbient.Visual == null && QualityReflection.Visual == null, "opaque fallback follows the light skin");
+        CloseQualityMenu();
+        pump(210);
+        ChangeLook(oldLook);
         AssertLook(Equals(MiniQualityMark.Content, BigQualityMark.Content),"quality mismatch");
         click(MiniAddBtn);
         pump(40);
@@ -183,6 +257,10 @@ public partial class MainWindow
         AssertLook(MiniQualityMark.Parent == MiniQualityBadge && BigQualityMark.Parent == BigQualityBadge &&
             Equals(MiniQualityMark.Content,QualitySymbol(AudioQuality.ExHigh,MusicSource.QQ)) && Equals(BigQualityMark.Content,MiniQualityMark.Content) &&
             BigQualityBadge.ToolTip.ToString()!.Contains("实际播放"), "quality fallback");
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        AssertLook(CheckLossless.Visibility == Visibility.Visible && CheckExHigh.Visibility == Visibility.Collapsed &&
+                   QualBadgeTextExHigh.Text == "当前播放" && QualBadgeTextLossless.Text != "当前播放",
+                   "source fallback must not move the preferred tier");
         _actualTrackQuality=null;
         foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master})
         {
@@ -251,6 +329,12 @@ public partial class MainWindow
         click(QueueBtn);
         pump(730);
         CheckScroll(QueueListBox);
+        click(MainClearButton);
+        pump(110);
+        AssertLook(ClearQueuePrompt.Child is Border { Background: SolidColorBrush surface } &&
+                   (surface.Color.R>128) == IsCurrentThemeLight, "clear prompt follows home skin");
+        CancelClearQueue_Click(MainClearButton, new RoutedEventArgs());
+        pump(170);
         click(QueueBtn);
         pump(575);
         _player.ClearQueue();
@@ -264,8 +348,20 @@ public partial class MainWindow
         _player.Quality=GetPreferredQuality(_activeSource);
         UpdateQualityBadgeTexts();
         click(SettingsBtn);
-        pump(330);
+        pump(70);
+        AssertLook(SettingsContent.CacheMode == null && SettingsScroll.Content is
+                   Helpers.PanningScrollPresenter { Child: StackPanel groups } &&
+                   groups.Children.OfType<Border>().Count(c => c.CacheMode is BitmapCache { RenderAtScale: 1 }) >= 7,
+                   "settings must cache individual cards, not the whole scroll viewport");
         CheckPanelScroll(SettingsScroll,pump);
+        SettingsQQQualityBtn.BringIntoView();
+        pump(130);
+        click(SettingsQQQualityBtn);
+        pump(300);
+        AssertLook(_qualityAnchor == SettingsQQQualityBtn && QualityReflection.Visual == SettingsOverlay &&
+                   _qualityLight == IsCurrentThemeLight, "settings quality theme");
+        CloseQualityMenu();
+        pump(230);
         AssertLook(AdaptiveCard.IsChecked == true && _settings.Profile == PowerProfile.Adaptive, "adaptive default");
         var glass = _settings.GlassIntensity;
         var visualMotion = _settings.EnableAmbientMotion;
@@ -366,6 +462,17 @@ public partial class MainWindow
         expander.IsExpanded=true;
         pump(80);
         CheckPanelScroll(SkinScroll,pump);
+        var slider = new[] { TuneStrength, TuneSaturation, TuneBrightness, TuneTransition, TuneR, TuneImageBlur }
+            .First(s => s.IsVisible);
+        double sliderValue = slider.Value;
+        var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount,-120)
+            { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+        slider.RaiseEvent(wheel);
+        pump(300);
+        AssertLook(wheel.Handled && SkinScroll.VerticalOffset > 0 && slider.Value == sliderValue,
+                   "scroll above appearance slider");
+        SkinScroll.ScrollToTop();
+        pump(45);
         foreach(Button tab in SkinTabs.Children)
         {
             click(tab);pump(65);
@@ -599,6 +706,30 @@ public partial class MainWindow
         }
         ChangeLook(saved with { LyricsBackdrop="Artwork", LyricsMode="Light", LyricsHighlight="Cover" });
         pump(240);
+        foreach (bool light in new[] {false,true})
+        {
+            var restore=Look;
+            ChangeLook(restore with { Mode=light ? "Dark" : "Light", LyricsMode=light ? "Light" : "Dark", Glass="High" });
+            pump(260);
+            ToggleQualityMenu(BigQualityBadge, MusicSource.Netease);
+            pump(315);
+            AssertLook(_qualityLight == light && QualityReflection.Visual == ImmersiveLyricsLayer &&
+                       QualityTint.Background is SolidColorBrush tint && (tint.Color.R>128)==light,
+                       "independent lyrics quality palette");
+            shot(light ? "lyrics-quality-light" : "lyrics-quality-dark");
+            CloseQualityMenu();
+            pump(220);
+            foreach (var popup in new[]{LyricTimingPopup, SweepPopup, LyricsMatchPopup})
+            {
+                popup.IsOpen = true;
+                pump(90);
+                AssertLook(popup.Child is Border { Background: SolidColorBrush menu } && (menu.Color.R>128)==light,
+                    "lyric popup contrast " + popup.Name);
+                popup.IsOpen=false;
+            }
+            ChangeLook(restore);
+            pump(240);
+        }
         var active=(FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(1);
         var glyph=FindDescendant<CloudLitePlayer.Helpers.KaraokeText>(active)!;
         var painted=sample(glyph);
@@ -1077,7 +1208,7 @@ public partial class MainWindow
         BeginLyricBrowse();
         LyricsScrollViewer.ScrollToVerticalOffset(1700);
         Pump(240);
-        AssertLook(_browsingLyrics && LyricsScrollViewer.VerticalOffset>1000,"manual scroll overrides auto alignment");
+        AssertLook(_browsingLyrics && LyricsScrollViewer.VerticalOffset>1000,$"manual scroll overrides auto alignment browsing={_browsingLyrics} offset={LyricsScrollViewer.VerticalOffset}");
         CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(480);
         AssertLook(LyricsItemsControl.ItemsSource==null,"closing releases virtualized cues");
         Console.WriteLine("PASS 350 variable-height lyric lines, first/last, seeks and manual scrolling");

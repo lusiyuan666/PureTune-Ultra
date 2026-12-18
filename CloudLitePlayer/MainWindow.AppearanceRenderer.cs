@@ -136,6 +136,8 @@ public partial class MainWindow
                 Resources[key] = FreezeBrush(color);
         }
         Set("LyricInk", ink);
+        var menu = light ? Color.FromRgb(250, 250, 253) : Color.FromRgb(32, 33, 40);
+        Set("LyricMenuSurface", WithAlpha(menu, NormalizedGlassIntensity == "Off" ? 255 : 239));
         Set("LyricSecondary", WithAlpha(ink, 182));
         Set("LyricAccent", accent);
         Set("LyricShade", WithAlpha(ink, 26));

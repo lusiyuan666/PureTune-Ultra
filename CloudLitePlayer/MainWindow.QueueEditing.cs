@@ -145,6 +145,11 @@ public partial class MainWindow
     private void QueueClear_Click(object sender, RoutedEventArgs e)
     {
         if (_player.Queue.Count == 0) return;
+        bool lyric = ImmersiveLyricsLayer.IsAncestorOf((Button)sender);
+        bool light = lyric ? LyricsAreLight : IsCurrentThemeLight;
+        ClearQueuePrompt.Resources["QueueMenuSurface"] = FindResource(lyric ? "LyricMenuSurface" : "ThemeSettingsBgBrush");
+        ClearQueuePrompt.Resources["QueueMenuText"] = FindResource(lyric ? "LyricInk" : "ThemeTextPrimary");
+        ClearQueuePrompt.Resources["QueueMenuDanger"] = light ? BrushNeteaseRed : FreezeBrush(System.Windows.Media.Color.FromRgb(255, 143, 157));
         ClearQueuePrompt.PlacementTarget = (Button)sender;
         ClearQueuePrompt.IsOpen = true;
     }

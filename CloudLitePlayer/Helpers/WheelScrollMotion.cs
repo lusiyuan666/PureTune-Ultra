@@ -2,7 +2,7 @@ namespace CloudLitePlayer.Helpers;
 
 // Each input contributes a finite impulse; overlapping inputs add without
 // restarting older impulses or competing to set the viewer's offset.
-internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, TrackScrollPanel? trackPanel, WheelInputCadence? cadence, double pixelScale = 0)
+internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, TrackScrollPanel? trackPanel, WheelInputCadence? cadence, double pixelScale = 0, bool preferencePanel = false)
 {
     internal const double DistancePerDetent = 110.4;
     private readonly List<(double Start, double Distance, double Duration)> _steps = [];
@@ -29,7 +29,8 @@ internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, T
             : _unroundedTarget;
         if (next != _target)
         {
-            double duration = cadence?.Duration(now, delta) ?? (Horizontal ? 0.23 : 0.175);
+            double duration = preferencePanel ? 0.220 :
+                cadence?.Duration(now, delta) ?? (Horizontal ? 0.23 : 0.175);
             // Keep new detents (especially reversals) on the same clock as the
             // in-flight movement after a delayed frame.
             double start = _previousFrame.HasValue ? _frameSeconds + (now - _lastTickSeconds) : now;
@@ -72,10 +73,13 @@ internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, T
                 _steps.RemoveAt(i);
             else
             {
-                // Velocity starts at zero, peaks at 1/4 duration, then coasts to rest.
                 double tail = 1 - progress;
                 double squared = tail * tail;
-                remaining += distance * squared * squared * (1 + 4 * progress);
+                // Symmetric cubic easing keeps successive wheel pulses overlapping
+                // through the midpoint instead of alternating sharp peaks and lulls.
+                remaining += distance * (preferencePanel
+                    ? squared * (1 + 2 * progress)
+                    : squared * squared * (1 + 4 * progress));
             }
         }
         return _target - remaining;

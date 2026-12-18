@@ -96,6 +96,23 @@ internal static class QueueChecks
             motion.Add(900, 0, 799.8, 24);
             Require(motion.OffsetAt(25) == 799.8 && motion.Finished, "fractional bottom unreachable");
 
+            // A steady wheel should not alternate fast and slow pulses at the same frame rate.
+            var preferences = new WheelScrollMotion(false, 0, null, new WheelInputCadence(), dpi, preferencePanel:true);
+            double displayed = 0;
+            var speeds = new List<double>();
+            for (int frame=0; frame<200; frame++)
+            {
+                double t = frame / 160d;
+                if (frame % 15 == 0) preferences.Add(step, displayed, 2500, t);
+                double position = preferences.OffsetAtFrame(TimeSpan.FromSeconds(t), t, 160);
+                if (frame >= 40) speeds.Add(position-displayed);
+                displayed = position;
+            }
+            Require(speeds.Min() > 0 && speeds.Max() / speeds.Min() < 1.2, "uneven continuous panel wheel");
+            preferences.Add(-step, displayed, 2500, 1.25);
+            Require(Math.Abs(preferences.OffsetAt(1.25) - displayed) < 1e-7, "panel jumps on reversal");
+            Require(Math.Abs(preferences.OffsetAt(1.5) - Math.Round((displayed-step)*dpi)/dpi) < 1e-7 &&
+                    preferences.Finished, "reversed panel scroll did not settle");
             var timed = new WheelScrollMotion(false, 0, null, new WheelInputCadence(), dpi);
             var reference = new WheelScrollMotion(false, 0, null, new WheelInputCadence(), dpi);
             timed.Add(step, 0, 800, 0);
