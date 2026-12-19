@@ -43,6 +43,7 @@ internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, T
     // Use their intended display times so the panel does not race ahead and then stall.
     private TimeSpan? _previousFrame;
     private double _frameSeconds;
+    private double _requestedSeconds;
     private double _lastTickSeconds;
 
     internal double OffsetAtFrame(TimeSpan frame, double now, int refreshHz)
@@ -51,13 +52,21 @@ internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, T
         _previousFrame = frame;
         _lastTickSeconds = now;
         if (elapsed <= 0 || elapsed >= 0.1)
-            _frameSeconds = now;
+            _frameSeconds = _requestedSeconds = now;
+        else if (preferencePanel && refreshHz >= 90)
+        {
+            // A missed refresh in the steep part of the curve used to double the
+            // next displacement. Recover one lost interval over four frames. Keep
+            // the same time bound when the renderer stays behind or the rate changes.
+            _requestedSeconds = Math.Clamp(_requestedSeconds + elapsed, now - 0.025, now + 0.025);
+            _frameSeconds = Math.Max(now - 0.025, Math.Min(_requestedSeconds, _frameSeconds + 1.25 / refreshHz));
+        }
         else
         {
             // Bound a single hitch to two refresh periods, without accumulating
             // a long tail when the renderer is consistently slower than the screen.
             double step = Math.Min(elapsed, 2d / Math.Max(1, refreshHz));
-            _frameSeconds = Math.Clamp(_frameSeconds + step, now - 0.025, now + 0.025);
+            _frameSeconds = _requestedSeconds = Math.Clamp(_frameSeconds + step, now - 0.025, now + 0.025);
         }
         return OffsetAt(_frameSeconds);
     }

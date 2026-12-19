@@ -485,6 +485,26 @@ public partial class MainWindow
         if (SystemParameters.ClientAreaAnimation) Check(_flowX?.IsPaused == false && _flowY?.IsPaused == false, "Failed to resume flow");
         Console.WriteLine("PASS home motion");
 
+        Click(SettingsBtn);
+        Pump(320);
+        bool hadCache = _preferenceCache != null;
+        AddWheelScroll(SettingsScroll, 200, false);
+        Pump(55);
+        Cover(42);
+        Check(_isSettingsOpen && _preferenceCache == null && MainViewportLayer.CacheMode == null &&
+              SidebarClipHost.CacheMode == null && !_globalSmoothScrolls.ContainsKey(SettingsScroll),
+              "Background kept the preferences cache or wheel clock");
+        double heldOffset = SettingsScroll.VerticalOffset;
+        Pump(240);
+        Cover(0);
+        Pump(100);
+        Check((_preferenceCache != null) == hadCache && Math.Abs(SettingsScroll.VerticalOffset - heldOffset) < .01,
+              "Preferences did not resume at their held offset");
+        CloseSettingsPanel();
+        Pump(250);
+        Check(_preferenceCache == null, "Panel cache remained after close");
+        Console.WriteLine("PASS preferences release and restore while covered");
+
         var rows = Enumerable.Range(0, 560).Select(i => new TrackItem
         {
             Source = MusicSource.Local, Id = 1000 + i, LocalFilePath = wav, Name = "Row " + i, DurationMs = 100000

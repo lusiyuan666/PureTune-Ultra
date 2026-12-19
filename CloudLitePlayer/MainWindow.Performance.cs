@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using CloudLitePlayer.Services;
 
@@ -35,8 +36,49 @@ public partial class MainWindow
         RefreshProfile();
     }
 
+    // The live glass samples MainViewportLayer. Reuse that layer at native scale
+    // while the modal is open. WPF still invalidates changed pixels on a song or
+    // theme change. Keep the pill refraction, scrolling controls and drift live.
+    private BitmapCache? _preferenceCache;
+
+    private void SyncPreferenceCache()
+    {
+        if (!_isSettingsOpen || !FastForeground || PlaybackVisualsSuspended ||
+            (RenderCapability.Tier >> 16) < 2 || SystemParameters.IsRemoteSession ||
+            RenderOptions.ProcessRenderMode == System.Windows.Interop.RenderMode.SoftwareOnly)
+        {
+            ReleasePreferenceCache();
+            return;
+        }
+
+        if (_preferenceCache != null && _preferenceCache.EnableClearType == _lowDpiText)
+            ReleasePreferenceCache();
+        if (_preferenceCache == null)
+        {
+            _preferenceCache = new BitmapCache { EnableClearType = !_lowDpiText };
+            _preferenceCache.Freeze();
+        }
+
+        MainViewportLayer.CacheMode ??= _preferenceCache;
+        SidebarClipHost.CacheMode ??= _preferenceCache;
+        if (_skinDraft != null)
+            SkinPreview.CacheMode ??= _preferenceCache;
+        else if (SkinPreview.CacheMode == _preferenceCache)
+            SkinPreview.CacheMode = null;
+    }
+
+    private void ReleasePreferenceCache()
+    {
+        if (_preferenceCache == null) return;
+        if (MainViewportLayer.CacheMode == _preferenceCache) MainViewportLayer.CacheMode = null;
+        if (SidebarClipHost.CacheMode == _preferenceCache) SidebarClipHost.CacheMode = null;
+        if (SkinPreview.CacheMode == _preferenceCache) SkinPreview.CacheMode = null;
+        _preferenceCache = null;
+    }
+
     private void RefreshProfile()
     {
+        if (_isSettingsOpen) SyncPreferenceCache();
         bool adaptive = _settings.Profile == PowerProfile.Adaptive;
         AdaptiveOptions.IsEnabled = adaptive;
         AdaptiveOptions.Opacity = adaptive ? 1 : 0.55;

@@ -48,6 +48,17 @@ public partial class MainWindow
         if (!ok) throw new InvalidOperationException(name);
     }
 
+    private void CheckPreferenceCache(bool fast, bool skin = false)
+    {
+        bool enabled = fast && (RenderCapability.Tier >> 16) >= 2 && !SystemParameters.IsRemoteSession &&
+            RenderOptions.ProcessRenderMode != System.Windows.Interop.RenderMode.SoftwareOnly;
+        AssertLook((_preferenceCache != null) == enabled, "foreground cache policy");
+        AssertLook(MainViewportLayer.CacheMode == _preferenceCache && SidebarClipHost.CacheMode == _preferenceCache &&
+            SkinPreview.CacheMode == (skin ? _preferenceCache : null), "preference cache ownership");
+        AssertLook(PlayerPillLiveRefractHost.CacheMode == null && SettingsContent.CacheMode == null &&
+            ShellAmbientHost.CacheMode == null, "moving glass or scrolling viewport was flattened");
+    }
+
     private void CheckPanelScroll(ScrollViewer viewer,Action<int> pump)
     {
         AssertLook(viewer.Content is Helpers.PanningScrollPresenter && viewer.ScrollableHeight>30, viewer.Name+" pan");
@@ -353,6 +364,7 @@ public partial class MainWindow
                    Helpers.PanningScrollPresenter { Child: StackPanel groups } &&
                    groups.Children.OfType<Border>().Count(c => c.CacheMode is BitmapCache { RenderAtScale: 1 }) >= 7,
                    "settings must cache individual cards, not the whole scroll viewport");
+        CheckPreferenceCache(true);
         CheckPanelScroll(SettingsScroll,pump);
         SettingsQQQualityBtn.BringIntoView();
         pump(130);
@@ -375,6 +387,7 @@ public partial class MainWindow
             AssertLook(_settings.GlassIntensity == glass && _settings.EnableAmbientMotion == visualMotion,
                 "performance changed appearance");
             AssertLook(AdaptiveOptions.IsEnabled == (mode == PowerProfile.Adaptive), "automatic controls");
+            CheckPreferenceCache(mode is PowerProfile.Adaptive or PowerProfile.Extreme);
         }
         foreach (var toggle in new[]{ DetectGames, AutoGame, RestoreGame, ShowUsage })
         {
@@ -413,6 +426,17 @@ public partial class MainWindow
         CloseSettingsPanel();
         AssertLook(_usageTimer?.IsEnabled == false, "usage timer left running");
         pump(300);
+        CheckPreferenceCache(false);
+        // Reopen mid-fade. A stale completion must not release the new surfaces.
+        click(SettingsBtn); pump(80);
+        AddWheelScroll(SettingsScroll, 120, false);
+        CloseSettingsPanel(); pump(45);
+        click(SkinBtn); pump(280);
+        CheckPreferenceCache(true, true);
+        AssertLook(!_globalSmoothScrolls.ContainsKey(SettingsScroll) && SkinBody.IsVisible, "stale settings scroll");
+        CloseSettingsPanel(); pump(220);
+        CheckPreferenceCache(false);
+        Console.WriteLine("PASS preference surface lifecycle, performance changes, rapid reopen and interrupted scrolling");
     }
 
     private void CheckSkins(Action<string> shot, Action<int> pump, Action<Button> click)
@@ -461,6 +485,7 @@ public partial class MainWindow
         AssertLook(SettingsCard.RenderSize==size,"panel shrank after collapse");
         expander.IsExpanded=true;
         pump(80);
+        CheckPreferenceCache(true, true);
         CheckPanelScroll(SkinScroll,pump);
         var slider = new[] { TuneStrength, TuneSaturation, TuneBrightness, TuneTransition, TuneR, TuneImageBlur }
             .First(s => s.IsVisible);
@@ -557,6 +582,7 @@ public partial class MainWindow
         AssertLook(_compareOriginal && _settings.Appearance==before,"draft leaked");
         click(CancelSkinButton);pump(260);
         AssertLook(Look==before && _skinDraft==null && !SkinBody.IsVisible,"cancel");
+        CheckPreferenceCache(false);
         click(SkinBtn);pump(290);click(SkinLyricsTab);click(CoverLyricInk);click(LyricsLightChoice);click(ApplySkinButton);pump(240);
         AssertLook(Look.LyricsHighlight=="Cover" && LyricsAreLight && _settings.Appearance==Look,"commit");
         var migrated=(before with { Mode="Light",LyricsMode="Follow",LyricsBackdrop="Follow",LyricsHighlight="Auto" }).Independent(false);

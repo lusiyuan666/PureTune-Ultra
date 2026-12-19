@@ -113,6 +113,37 @@ internal static class QueueChecks
             Require(Math.Abs(preferences.OffsetAt(1.25) - displayed) < 1e-7, "panel jumps on reversal");
             Require(Math.Abs(preferences.OffsetAt(1.5) - Math.Round((displayed-step)*dpi)/dpi) < 1e-7 &&
                     preferences.Finished, "reversed panel scroll did not settle");
+            foreach (int hz in new[] { 90, 120, 144, 160, 165, 240 })
+            {
+                // Drop one refresh at peak velocity. No frame should pay for two.
+                var scroll = new WheelScrollMotion(false, 0, null, null, dpi, preferencePanel: true);
+                scroll.Add(6 * step, 0, 2500, 0);
+                double end = Math.Round(6 * step * dpi) / dpi;
+                int missed = (int)Math.Round(.11 * hz);
+                double last = 0;
+                for (int i = 0; i <= .26 * hz; i++)
+                {
+                    if (i == missed) continue;
+                    double t = (double)i / hz;
+                    double position = scroll.OffsetAtFrame(TimeSpan.FromSeconds(t), t, hz);
+                    double maxStep = end * 1.5 / (.220 * hz);
+                    Require(position >= last && position - last <= maxStep * 1.251, $"panel jump at {hz} Hz");
+                    if (i == missed + 4)
+                        Require(Math.Abs(position - scroll.OffsetAt(t)) < .002, "late panel did not catch up");
+                    last = position;
+                }
+                Require(scroll.Finished && Math.Abs(last - end) < 1e-6, "delayed scroll missed its endpoint");
+            }
+
+            var turn = new WheelScrollMotion(false, 0, null, null, dpi, preferencePanel: true);
+            turn.Add(step, 0, 800, 0);
+            for (int i = 0; i < 16; i++)
+                turn.OffsetAtFrame(TimeSpan.FromSeconds(i / 160d), i / 160d, 160);
+            double shown = turn.OffsetAtFrame(TimeSpan.FromSeconds(.1125), .1125, 160);
+            turn.Add(-step, shown, 800, .1125);
+            Require(turn.OffsetAtFrame(TimeSpan.FromSeconds(.11875), .11875, 160) < shown, "panel reversal after hitch");
+            Require(turn.OffsetAtFrame(TimeSpan.FromSeconds(2), 2, 160) == 0 && turn.Finished, "suspended panel tail");
+
             var timed = new WheelScrollMotion(false, 0, null, new WheelInputCadence(), dpi);
             var reference = new WheelScrollMotion(false, 0, null, new WheelInputCadence(), dpi);
             timed.Add(step, 0, 800, 0);

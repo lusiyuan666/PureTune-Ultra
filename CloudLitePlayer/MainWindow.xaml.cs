@@ -228,7 +228,11 @@ public partial class MainWindow : Window
         bool lowDpi = dpi.DpiScaleY < 1.5;
         if (_lowDpiText == lowDpi) return;
         _lowDpiText = lowDpi;
-        if (_isSettingsOpen) PreparePreferenceCards(_skinDraft == null ? SettingsScroll : SkinScroll);
+        if (_isSettingsOpen)
+        {
+            PreparePreferenceCards(_skinDraft == null ? SettingsScroll : SkinScroll);
+            SyncPreferenceCache();
+        }
         Resources["HeadingStyle"] = Resources[lowDpi ? "SmoothHeading" : "NativeHeading"];
         ApplyPlayerFonts();
         TextOptions.SetTextFormattingMode(this, lowDpi ? TextFormattingMode.Display : TextFormattingMode.Ideal);
@@ -8379,6 +8383,7 @@ public partial class MainWindow : Window
 
     private void SuspendPlaybackVisuals()
     {
+        ReleasePreferenceCache();
         _usageTimer?.Stop();
         StartIdleProbe();
         RefreshTrayState();
@@ -9401,6 +9406,7 @@ public partial class MainWindow : Window
         BeginPanel(skins);
         PreparePreferenceCards(skins ? SkinScroll : SettingsScroll);
         _isSettingsOpen = true;
+        SyncPreferenceCache();
 
         FontChooser.Visibility = Visibility.Collapsed;
         SettingsOverlay.Visibility = Visibility.Visible;
@@ -9503,6 +9509,7 @@ public partial class MainWindow : Window
             if (!_isSettingsOpen)
             {
                 SettingsOverlay.Visibility = Visibility.Collapsed;
+                ReleasePreferenceCache();
                 SkinIllustration.Source = null;
                 QueueViewWarmup();
             }
