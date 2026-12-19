@@ -90,10 +90,10 @@ public partial class MainWindow
         if (CurrentPlaybackQuality(song) is not { } quality)
             return "实际音质待音源确认";
         var status = $"实际播放 · {PlatformName(_playingSource)} · {quality.ToDisplayName(_playingSource)}";
+        if (_qualityChangeCts is { IsCancellationRequested: false }) return status + "\n正在切换音质";
         if (_playingSource != source) return status + "\n原音源不可用，已切换平台";
         var preferred = GetPreferredQuality(source);
         if (preferred.IncludesStream(source, quality)) return status;
-        if (_qualityChangeCts != null) return status + "\n正在切换音质";
         if (_qualityFallback.Requested == preferred && _qualityFallback.Reason is { } reason)
             return status + "\n" + reason;
         if (preferred == AudioQuality.HiRes && song.ReportedTiers != 0 && !CanOfferHiRes(source))

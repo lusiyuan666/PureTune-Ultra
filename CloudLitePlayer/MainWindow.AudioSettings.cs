@@ -154,8 +154,6 @@ public partial class MainWindow
             else _settings.Quality = quality;
             if (_activeSource == source) _player.Quality = quality;
             AppSettingsService.SaveAsync(_settings);
-            UpdateQualityBadgeTexts();
-            UpdateQualityPopupForSource(source);
         }
 
         bool affectsCurrentTrack = _player.CurrentTrack?.Source == source;
@@ -167,12 +165,14 @@ public partial class MainWindow
         _playbackRevisions.Advance(source);
         InvalidatePlaybackArtifacts(source);
         // 首次起播仍由 PlayTrackAsync 独占提交；它会发现新偏好并重新取链。
-        if (_startingTrackCts != null && ReferenceEquals(_startingTrackCts, _playTrackCts)) return;
-        if (_player.CurrentTrack is TrackItem track && track.Source == source)
+        bool starting = _startingTrackCts != null && ReferenceEquals(_startingTrackCts, _playTrackCts);
+        if (!starting && _player.CurrentTrack?.Source == source)
         {
             _ = ApplyQualityToCurrentTrackAsync(quality, source, retry: !changed);
             return;
         }
+        UpdateQualityBadgeTexts();
+        if (starting) return;
         if (_player.PeekNextTrack()?.Source == source) PrefetchAfterQualityChange();
         ShowToast($"已保存{(source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐")}目标音质：{quality.PreferenceName(source)}");
     }
@@ -197,6 +197,9 @@ public partial class MainWindow
         string target = quality.PreferenceName(source);
         try
         {
+            // The old stream stays active until the replacement opens. Publish the new
+            // preference only after registering this request, never as a failed fallback.
+            UpdateQualityBadgeTexts();
             bool local = _player.NetworkStreamingUnsupported;
             bool openFailed = false;
             var resolved = await PlaybackPreparation.PrepareAsync(() =>
@@ -258,7 +261,6 @@ public partial class MainWindow
             var actual = resolved.ActualQuality;
             if (local) _bufferedAudio[resolved.Key] = new(resolved.Url, actual, resolved.QualityNote);
             MarkAudioSource(resolved);
-            UpdateQualityBadgeTexts();
             string result = actual is { } granted ? granted.ToDisplayName(_playingSource) : "音源未报告";
             if (_playingSource != source) result = PlatformName(_playingSource) + " · " + result;
             ShowToast(_playingSource == source && actual != null && !quality.IncludesStream(source, actual)

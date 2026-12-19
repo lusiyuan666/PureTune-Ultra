@@ -429,6 +429,25 @@ public partial class MainWindow
         Select(first);
         Confirm(first, AudioQuality.Master);
         Verify("Hi-Res");
+        _settings.QQQuality = AudioQuality.Spatial;
+        using (var change = _qualityChangeCts = new CancellationTokenSource())
+        {
+            UpdateQualityBadgeTexts();
+            Verify("Hi-Res");
+            foreach (var badge in new[] { MiniQualityBadge, BigQualityBadge })
+            {
+                string label = System.Windows.Automation.AutomationProperties.GetName(badge);
+                AssertLook(label == badge.ToolTip as string && label.Contains("正在切换音质") &&
+                    label.Contains("实际播放 · QQ 音乐 · 臻品母带") && !label.Contains("首选音质暂不可用"),
+                    "quality switch reported a premature fallback");
+            }
+            change.Cancel();
+            UpdateQualityBadgeTexts();
+            AssertLook(!QualityStatus(first.Source).Contains("正在切换音质"), "cancelled switch still pending");
+            _qualityChangeCts = null;
+        }
+        _settings.QQQuality = AudioQuality.Master;
+        UpdateQualityBadgeTexts();
         var start = _startingTrackCts = BeginTrackWork(next);
         Select(next);
         OnTrackChanged(next);
