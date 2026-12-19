@@ -1,11 +1,11 @@
 {
-  "version": "1.2.31",
+  "version": "1.2.43",
   "channel": "stable",
-  "publishedAt": "2026-12-17T15:13:34.6618801+00:00",
-  "notes": "修复切歌后 Windows 任务栏和系统媒体卡片残留旧歌名、封面的问题，优化主页及歌词页大幅拖动时的流畅度，校正 SQ、HQ 字标。新增歌曲评论、经典歌词背景与游戏后台省内存选项。更新说明可立即关闭。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.31/PureTune-1.2.31-Setup-x64.exe",
-  "sha256": "facc59a269ba3267eb9d7d66f9b2a327ae78f01d53b10a9e3a2e686b8375dbd4",
-  "size": 63403794,
+  "publishedAt": "2026-12-19T12:16:24.7463298+00:00",
+  "notes": "歌词跳转更自然。点击或拖动进度条后，整列歌词快速滚向目标句，逐渐减速停稳。修复连续跳转、手动翻看后回弹、翻译和长句错位，以及从歌曲中段打开歌词页时先显示错误位置的问题。\n\n从 1.2.31 升级还会获得以下改进。\n• 本机歌单可混排本地、QQ 音乐和网易云歌曲。新增网易云音乐云盘、本地文件重新定位和 AAC、Opus、WMA 支持。\n• 新增四档性能模式和游戏场景识别。改进设置、皮肤和队列滚动，高缩放屏幕优先使用标准窗口。\n• 音质菜单跟随所在页面明暗，区分首选与实际音质，可为单曲锁定原音源。歌词显示模式也可按歌曲记忆。\n\n本次为 Windows x64 正式版。请沿用原安装目录覆盖升级，保留曲库、队列和设置。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.43/PureTune-1.2.43-Setup-x64.exe",
+  "sha256": "94e51480d93a38da18dc3b69567640c81b41ab8e5cc25c1408672ba05bb7536d",
+  "size": 63512127,
   "minVersion": "1.2.13",
   "force": false
 }
