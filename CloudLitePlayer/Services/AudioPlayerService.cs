@@ -23,6 +23,10 @@ public class AudioPlayerService : IDisposable
     private Func<bool>? _preloadIsValid;
     private double _targetVolume = 0.75;
     private TimeSpan? _pendingSeekTarget;
+    private Task<bool>? _bufferingSeek;
+    internal bool IsWaitingForSeek => _bufferingSeek is { IsCompleted: false };
+    internal event Action? SeekUnavailable;
+    internal string DecodedFormat => IsCurrentTrackLoaded ? _engine.DecodedFormat : "";
     private DateTime _seekHoldUntil = DateTime.MinValue;
     private bool _uiUpdatesSuspended;
     private bool _disposed;
@@ -112,6 +116,7 @@ public class AudioPlayerService : IDisposable
     private void ClearResumePosition()
     {
         _resumePoint = null;
+        _bufferingSeek = null;
         ++_resumeRevision;
         _pendingSeekTarget = null;
     }
@@ -126,6 +131,7 @@ public class AudioPlayerService : IDisposable
     {
         var position = Position;
         if (_pendingSeekTarget is not { } target) return position;
+        if (IsWaitingForSeek) return target;
         if (Math.Abs((position - target).TotalSeconds) >= 1.2 && DateTime.UtcNow <= _seekHoldUntil)
             return target;
         _pendingSeekTarget = null;
@@ -556,6 +562,7 @@ public class AudioPlayerService : IDisposable
         _playCts?.Cancel();
         _playCts?.Dispose();
         _playCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _bufferingSeek = null;
         _pendingGeneration = ++_playbackGeneration;
         return (_pendingGeneration, _playCts.Token);
     }
@@ -576,7 +583,13 @@ public class AudioPlayerService : IDisposable
 
         _pendingGeneration = 0;
         // 取消的半开连接可能仍保留旧句柄；只有本次开流持有的断点才可被消费。
-        if (resumeRevision == _resumeRevision && (ok || _engine.HasLoadedTrack(track))) ClearResumePosition();
+        if (_engine.HasLoadedTrack(track))
+        {
+            // An in-flight open captures its own position. Replay the newest user seek on the attached stream.
+            var newerTarget = resumeRevision != _resumeRevision ? GetResumePosition(track) : null;
+            ClearResumePosition();
+            if (newerTarget is { } target) Seek(target);
+        }
         IsPlaying = _engine.HasLoadedTrack(track) && _engine.IsPlaying;
         if (IsPlaying) _timer.Start(); else _timer.Stop();
         PlayStateChanged?.Invoke(IsPlaying);
@@ -921,8 +934,28 @@ public class AudioPlayerService : IDisposable
         ListeningInterrupted?.Invoke();
         _pendingSeekTarget = position;
         _seekHoldUntil = DateTime.UtcNow.AddMilliseconds(900);
-        _engine.Seek(position);
+        _bufferingSeek = null;
+        if (_pendingGeneration == 0 && IsCurrentTrackLoaded)
+        {
+            var attempt = _engine.SeekWhenBufferedAsync(position);
+            if (!attempt.IsCompleted)
+            {
+                _bufferingSeek = attempt;
+                _ = FinishBufferedSeekAsync(attempt, CurrentTrack, _playbackGeneration);
+            }
+        }
         PositionUpdated?.Invoke(position, Duration);
+    }
+
+    private async Task FinishBufferedSeekAsync(Task<bool> attempt, TrackItem track, long generation)
+    {
+        bool reached = await attempt;
+        if (_bufferingSeek != attempt) return;
+        _bufferingSeek = null;
+        if (_disposed || generation != _playbackGeneration || !SameSong(track, CurrentTrack) || !IsCurrentTrackLoaded) return;
+        _pendingSeekTarget = null;
+        PositionUpdated?.Invoke(Position, Duration);
+        if (!reached) SeekUnavailable?.Invoke();
     }
 
     public TrackItem? GetNextTrack(bool manual = false)

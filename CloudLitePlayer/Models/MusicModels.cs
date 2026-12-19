@@ -20,6 +20,14 @@ public enum AudioQuality
 
 public static class AudioQualityExtensions
 {
+    // QQ merged its old preference into Master. Netease's separate HR level keeps its ID.
+    internal static AudioQuality ForQqPreference(this AudioQuality q) => q switch
+    {
+        AudioQuality.HiRes => AudioQuality.Master,
+        AudioQuality.Higher or AudioQuality.Sky or AudioQuality.Dolby => AudioQuality.ExHigh,
+        _ => Enum.IsDefined(q) ? q : AudioQuality.ExHigh
+    };
+
     public static string ToApiLevel(this AudioQuality q) => q switch
     {
         AudioQuality.Standard => "standard",
@@ -54,7 +62,7 @@ public static class AudioQualityExtensions
         {
             return q switch
             {
-                AudioQuality.Master => "臻品母带 2.0",
+                AudioQuality.Master => "臻品母带",
                 AudioQuality.Spatial => "臻品全景声",
                 AudioQuality.HiRes => "Hi-Res 品质",
                 AudioQuality.Lossless => "SQ 无损",
@@ -70,7 +78,7 @@ public static class AudioQualityExtensions
             AudioQuality.Spatial => "高清臻音",
             AudioQuality.Sky => "沉浸环绕声",
             AudioQuality.Dolby => "臻音全景",
-            AudioQuality.HiRes => "Hi-Res",
+            AudioQuality.HiRes => "HR 高解析无损",
             AudioQuality.Lossless => "无损",
             AudioQuality.ExHigh => "极高",
             AudioQuality.Higher => "较高",
@@ -90,7 +98,7 @@ public static class AudioQualityExtensions
             AudioQuality.Spatial => "高清臻音",
             AudioQuality.Sky => "沉浸环绕声",
             AudioQuality.Dolby => "臻音全景",
-            AudioQuality.HiRes => "Hi-Res",
+            AudioQuality.HiRes => "HR 高解析无损",
             AudioQuality.Lossless => "无损音质",
             AudioQuality.ExHigh => "极高音质",
             AudioQuality.Higher => "较高音质",
@@ -235,6 +243,8 @@ public class TrackItem : INotifyPropertyChanged
     public long DurationMs { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public int ReportedTiers { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int HiResSampleRate { get; set; }
     public int Fee { get; set; }
     public int Index { get; set; }
     public string IndexText => Index > 0 ? Index.ToString("D2") : string.Empty;

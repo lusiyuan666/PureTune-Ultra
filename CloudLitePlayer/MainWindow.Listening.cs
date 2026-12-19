@@ -10,7 +10,7 @@ public partial class MainWindow
     // State transitions and the playback timer all run on the dispatcher. Background
     // workers receive immutable events, never a pointer to the current UI selection.
     private readonly ListeningSession _listening = new();
-    private PlaybackCacheKey? _preloadedRecording;
+    private PlaybackResolution? _preloadedRecording;
     private CancellationTokenSource _qqReports = new();
     private CancellationTokenSource _neteaseReports = new();
     private Task _listeningTail = Task.CompletedTask;
@@ -41,10 +41,12 @@ public partial class MainWindow
         _ => false
     };
 
-    private void PreloadRecording(TrackItem track, string url, bool local, PlaybackCacheKey key)
+    private void PreloadRecording(TrackItem track, PlaybackResolution resolved, bool local)
     {
-        if (!IsPlaybackCurrent(key)) return;
-        _preloadedRecording = key;
+        var key = resolved.Key;
+        if (!IsPlaybackCurrent(key) || string.IsNullOrEmpty(resolved.Url)) return;
+        var url = resolved.Url;
+        _preloadedRecording = resolved;
         var prepare = !local && PlaybackVisualsSuspended && _settings.AutoBackgroundSaver &&
                       _player.Duration - _player.Position > TimeSpan.FromSeconds(10)
             ? BackgroundAudioBuffer.Prepare(url, _api) : null;

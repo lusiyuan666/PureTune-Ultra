@@ -306,6 +306,7 @@ public partial class MainWindow : Window
         UserPlaylistsList.ItemsSource = _createdPlaylists;
         FavPlaylistsList.ItemsSource = _favPlaylists;
         FavAlbumsList.ItemsSource = _collectedAlbums;
+        InitializeSidebarChoices();
         InitializeSidebarLens();
         EnableThumbTracking(LocalCards);
         EnableThumbTracking(TracksListBox);
@@ -316,6 +317,7 @@ public partial class MainWindow : Window
         EnableRowOrdering(CoverQueueList);
         Deactivated += (_, _) => { ClearDrag(); ClosePlayerFlyouts(); };
         ImmersiveTrackInfoPanel.SizeChanged += (_, _) => SyncCoverQueueSize();
+        ImmersiveControlsPanel.SizeChanged += (_, _) => UpdateFullscreenProportions();
         DiscoverPlaylistsGrid.ItemsSource = _discoverPlaylists;
         DiscoverPlaylistsRow2Grid.ItemsSource = _discoverPlaylistsRow2;
         TopListsGrid.ItemsSource = _topLists;
@@ -412,6 +414,7 @@ public partial class MainWindow : Window
         _player.ListeningInterrupted += _listening.Interrupt;
         _player.PlayStateChanged += OnPlayStateChanged;
         _player.PositionUpdated += OnPositionUpdated;
+        _player.SeekUnavailable += () => ShowToast("目标位置还未缓冲完成，已保留当前播放位置");
         _player.PlaybackError += msg => Dispatcher.Invoke(() => ShowToast($"播放失败：{msg}"));
         _player.RequestPlayTrack += track => Dispatcher.Invoke(async () =>
             await PlayTrackAsync(track, _player.GetResumePosition(track)?.TotalSeconds ?? 0));
@@ -1243,7 +1246,7 @@ public partial class MainWindow : Window
     private void RenderUserHeader(UserProfile user)
     {
         UserNameText.Text = user.Nickname;
-        UserSubText.Text = user.VipType > 0 ? "黑胶 VIP · 已登录" : "已登录网易云音乐";
+        UserSubText.Text = user.VipType > 0 ? "黑胶 VIP" : "网易云音乐";
         LogoutBtn.Visibility = Visibility.Visible;
         AvatarPlaceholder.Visibility = Visibility.Collapsed;
         UpdateDiscoverGreeting(user.Nickname);
@@ -1681,8 +1684,7 @@ public partial class MainWindow : Window
             !_activeViewKey.StartsWith("qq_album_", StringComparison.Ordinal))
             FavAlbumsList.SelectedItem = null;
 
-        var cloudVisibility = _activeSource == MusicSource.Netease ? Visibility.Visible : Visibility.Collapsed;
-        NavCloudDiskBtn.Visibility = cloudVisibility;
+        ApplySidebarChoices();
         UpdateLocalMusicVisibility();
         UpdateHistoryVisibility();
         QueueSidebarLens();
@@ -2371,7 +2373,7 @@ public partial class MainWindow : Window
     private async void SingleArtist_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        if (sender is FrameworkElement fe && fe.Tag is ArtistRef artist)
+        if (sender is FrameworkContentElement { Tag: ArtistRef artist })
         {
             if (artist.IsLocal)
             {
@@ -3617,12 +3619,10 @@ public partial class MainWindow : Window
         UserNameText.Text = !logged
             ? "未登录 QQ 音乐"
             : string.IsNullOrEmpty(_qq.Nickname) ? "QQ 音乐" : _qq.Nickname;
-        UserSubText.Text = logged
-            ? (_qq.IsVip
-                ? $"{_qq.VipLabel} · 已登录"
-                : (string.IsNullOrEmpty(_qq.Nickname) ? "已登录 QQ 音乐" : "已登录 QQ 音乐 · 点头像可退出"))
-            : "点击扫码登录 QQ 音乐";
-        if (logged && _qq.NeedsLogin) UserSubText.Text = "登录已失效 · 点头像重新扫码";
+        UserSubText.Text = !logged ? "点击扫码登录 QQ 音乐"
+            : _qq.NeedsLogin ? "登录失效 · 重新扫码"
+            : _qq.IsVip ? _qq.VipLabel
+            : string.IsNullOrEmpty(_qq.Nickname) ? "普通用户" : "QQ 音乐";
         LogoutBtn.Visibility = logged ? Visibility.Visible : Visibility.Collapsed;
         UpdateDiscoverGreeting(logged ? _qq.Nickname : null);
         UpdateSourceVisuals();
@@ -3681,14 +3681,9 @@ public partial class MainWindow : Window
             catch { }
 
             // 昵称/头像可能在拉歌单时才补上，顺手把账号卡刷新一下（不覆盖 VIP 标签）
-            if (_activeSource == MusicSource.QQ && !string.IsNullOrEmpty(_qq.Nickname))
+            if (_activeSource == MusicSource.QQ && _qq.HasCookie && !string.IsNullOrEmpty(_qq.Nickname))
             {
-                UserNameText.Text = _qq.Nickname;
-                UserSubText.Text = _qq.IsVip
-                    ? $"{_qq.VipLabel} · 已登录"
-                    : "已登录 QQ 音乐 · 点头像可退出";
-                UpdateDiscoverGreeting(_qq.Nickname);
-                UpdateSourceVisuals();
+                RenderQQUserHeader(true);
                 if (!string.IsNullOrEmpty(_qq.AvatarUrl) && UserAvatarBrush.ImageSource == null)
                 {
                     AvatarPlaceholder.Visibility = Visibility.Collapsed;
@@ -4753,8 +4748,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private void MarkAudioSource(PlaybackCacheKey key)
+    private (AudioQuality Requested, string? Reason) _qualityFallback;
+
+    private void MarkAudioSource(PlaybackResolution resolved)
     {
+        var key = resolved.Key;
+        _actualQualityTrackId = key.Id;
+        _qualityCloud = (key.CloudSongId, key.CloudOwnerId);
+        _actualQualitySource = key.Source;
+        _actualTrackQuality = resolved.ActualQuality;
+        _qualityFallback = (key.Quality, resolved.QualityNote);
         _playingSource = key.AudioSource;
         StartListening(key);
         if (key.AudioSource != key.Source)
@@ -4870,13 +4873,14 @@ public partial class MainWindow : Window
         if (track.Source == MusicSource.QQ)
         {
             bool knownExpired = _qq.NeedsLogin;
-            var (url, actual, error) = await _qq.GetSongUrlAsync(track.ExternalId, quality, track.MediaMid, ct);
+            var stream = await _qq.ResolveAudioAsync(track.ExternalId, quality, track.MediaMid, ct,
+                recheck: forceRefresh && quality == AudioQuality.Master && track.Source == key.Source);
             if (!knownExpired && _qq.NeedsLogin && !ct.IsCancellationRequested)
             {
                 if (_activeSource == MusicSource.QQ) RenderQQUserHeader(true);
                 RefreshSettingsDynamicInfo();
             }
-            return new(key, url, actual, error);
+            return new(key, stream.Url, stream.ActualQuality, stream.Error, stream.QualityNote);
         }
         if (track.CloudSongId > 0)
         {
@@ -5171,7 +5175,7 @@ public partial class MainWindow : Window
                         token.ThrowIfCancellationRequested();
                         openFailed = !started;
                         if (!started) return buffered with { Url = null };
-                        _bufferedAudio[buffered.Key] = new(buffered.Url, buffered.ActualQuality);
+                        _bufferedAudio[buffered.Key] = new(buffered.Url, buffered.ActualQuality, buffered.QualityNote);
                         TrimBufferedAudio(buffered.Key);
                         return buffered;
                     }, IsPlaybackCurrent, ct);
@@ -5182,11 +5186,7 @@ public partial class MainWindow : Window
                         ShowToast(resolved.Error ?? $"《{track.Name}》暂无可用播放地址（可能需要 VIP 或版权受限）");
                     return;
                 }
-                _actualQualityTrackId = track.Id;
-                _qualityCloud = (track.CloudSongId, track.CloudOwnerId);
-                _actualQualitySource = track.Source;
-                _actualTrackQuality = resolved.ActualQuality;
-                MarkAudioSource(resolved.Key);
+                MarkAudioSource(resolved);
                 UpdateQualityBadgeTexts();
                 if (_isRoamingMode) _ = FetchMoreRoamTracksIfNeededAsync();
                 if (_isHeartbeatQueueActive && _player.Mode == PlayMode.Heartbeat)
@@ -5239,7 +5239,7 @@ public partial class MainWindow : Window
                 if (!string.IsNullOrEmpty(resolved.Url))
                 {
                     _prefetchedUrl = new(resolved, DateTime.UtcNow);
-                    PreloadRecording(candidate, resolved.Url, candidate.IsLocal, resolved.Key);
+                    PreloadRecording(candidate, resolved, candidate.IsLocal);
                     return;
                 }
             }
@@ -5269,7 +5269,7 @@ public partial class MainWindow : Window
             if (!cts.IsCancellationRequested && revision == _prefetchRevision &&
                 ReferenceEquals(currentTrack, _player.CurrentTrack) &&
                 (next.IsLocal || !_player.NetworkStreamingUnsupported) && IsPlaybackCurrent(resolved.Key))
-                PreloadRecording(next, resolved.Url, next.IsLocal, resolved.Key);
+                PreloadRecording(next, resolved, next.IsLocal);
         }
         catch { }
     }
@@ -5282,19 +5282,15 @@ public partial class MainWindow : Window
     {
         if (_isReallyExiting || _player.CurrentTrack is not { } selected || !AudioPlayerService.SameSong(track, selected)) return;
         var ct = BeginTrackWork(track).Token;
-        _actualQualityTrackId = track.Id;
-        _qualityCloud = (track.CloudSongId, track.CloudOwnerId);
-        _actualQualitySource = track.Source;
-        if (_preloadedRecording is { } next && next.IsTrack(track) && IsPlaybackCurrent(next))
+        if (_preloadedRecording is { } next && next.Key.IsTrack(track) && IsPlaybackCurrent(next.Key))
             MarkAudioSource(next);
         else
         {
+            _actualTrackQuality = null;
             SubmitListening(_listening.Finish());
             _playingSource = track.Source;
         }
         _preloadedRecording = null;
-        _actualTrackQuality = _prefetchedUrl is { } prefetched && prefetched.Resolution.Key.IsTrack(track) &&
-            IsPlaybackCurrent(prefetched.Resolution.Key) ? prefetched.Resolution.ActualQuality : null;
         _prefetchedUrl = null;
         UpdateQualityBadgeTexts();
 
@@ -5329,12 +5325,12 @@ public partial class MainWindow : Window
     {
         if (track.IsLocal) return resolved;
         if (_bufferedAudio.TryGetValue(resolved.Key, out var cached) && File.Exists(cached.Path))
-            return resolved with { Url = cached.Path, ActualQuality = cached.ActualQuality };
+            return cached.Resolve(resolved.Key);
         if (_audioPrefetchTask is { } pending && _audioPrefetchKey == resolved.Key)
         {
             await pending.WaitAsync(ct);
             if (_bufferedAudio.TryGetValue(resolved.Key, out var ready) && File.Exists(ready.Path))
-                return resolved with { Url = ready.Path, ActualQuality = ready.ActualQuality };
+                return ready.Resolve(resolved.Key);
         }
         ct.ThrowIfCancellationRequested();
         bool isQqUrl = PlaybackPreparation.IsQqCdnUrl(resolved.Url!);
@@ -5384,14 +5380,10 @@ public partial class MainWindow : Window
         }
         if (!track.IsLocal)
         {
-            _bufferedAudio[prepared.Key] = new(prepared.Url, prepared.ActualQuality);
+            _bufferedAudio[prepared.Key] = new(prepared.Url, prepared.ActualQuality, prepared.QualityNote);
             TrimBufferedAudio(prepared.Key);
         }
-        _actualQualityTrackId = track.Id;
-        _qualityCloud = (track.CloudSongId, track.CloudOwnerId);
-        _actualQualitySource = track.Source;
-        _actualTrackQuality = prepared.ActualQuality;
-        MarkAudioSource(prepared.Key);
+        MarkAudioSource(prepared);
         UpdateQualityBadgeTexts();
         _ = PrefetchNextTrackAudioAsync();
         if (_isRoamingMode) _ = FetchMoreRoamTracksIfNeededAsync();
@@ -5424,7 +5416,7 @@ public partial class MainWindow : Window
             pair.Key.Quality == key.Quality && IsPlaybackCurrent(pair.Key) && File.Exists(pair.Value.Path));
         if (cached.Value != null)
         {
-            PreloadRecording(next, cached.Value.Path, true, cached.Key);
+            PreloadRecording(next, cached.Value.Resolve(cached.Key), true);
             return Task.CompletedTask;
         }
         if (_audioPrefetchKey is { } pendingKey && pendingKey.IsTrack(next) &&
@@ -5455,10 +5447,10 @@ public partial class MainWindow : Window
                 bool adopted = _startingTrackCts != null && _audioPrefetchKey == resolved.Key &&
                     _player.CurrentTrack is { } active && resolved.Key.IsTrack(active);
                 if (!adopted && (revision != _prefetchRevision || !ReferenceEquals(currentTrack, _player.CurrentTrack))) return;
-                _bufferedAudio[resolved.Key] = new(file, resolved.ActualQuality);
+                _bufferedAudio[resolved.Key] = new(file, resolved.ActualQuality, resolved.QualityNote);
                 if (adopted) return;
                 if (_player.PeekNextTrack() is { } candidate && resolved.Key.IsTrack(candidate))
-                    PreloadRecording(next, file, true, resolved.Key);
+                    PreloadRecording(next, resolved with { Url = file }, true);
             }
             catch (OperationCanceledException) { }
             catch { }
@@ -5547,18 +5539,14 @@ public partial class MainWindow : Window
                                 cancellationToken: token, startPosition: seekPos);
                             token.ThrowIfCancellationRequested();
                             if (!started) return buffered with { Url = null };
-                            _bufferedAudio[buffered.Key] = new(buffered.Url, buffered.ActualQuality);
+                            _bufferedAudio[buffered.Key] = new(buffered.Url, buffered.ActualQuality, buffered.QualityNote);
                             TrimBufferedAudio(buffered.Key);
                             return buffered;
                         }, IsPlaybackCurrent, ct);
                     EnsureCurrentRequest();
                     if (transportRevision != _transportRevision) return;
                     if (string.IsNullOrEmpty(resolved.Url)) continue;
-                    _actualQualityTrackId = track.Id;
-                    _qualityCloud = (track.CloudSongId, track.CloudOwnerId);
-                    _actualQualitySource = track.Source;
-                    _actualTrackQuality = resolved.ActualQuality;
-                    MarkAudioSource(resolved.Key);
+                    MarkAudioSource(resolved);
                     UpdateQualityBadgeTexts();
                     if (!_player.IsPlaying) return;
 
@@ -6165,16 +6153,14 @@ public partial class MainWindow : Window
         _smtc?.UpdateMetadata(track.Name, track.Artists, track.Album);
         if (track.DurationMs > 0)
             _smtc?.UpdateTimeline(TimeSpan.Zero, TimeSpan.FromMilliseconds(track.DurationMs));
-        MiniTitleText.Text = BigTitleText.Text = track.Name;
-        MiniArtistPlaceholder.Visibility = Visibility.Collapsed;
-        MiniArtistsControl.ItemsSource = track.ArtistList;
+        BigTitleText.Text = track.Name;
         SetImmersiveTrackCredits(track);
     }
 
     private void OnTrackChanged(TrackItem track)
     {
         PublishNowPlaying(track);
-        MiniImported.DataContext = track;
+        SetMiniCredits(track);
         SyncComments(track);
         // PlayTrackAsync can set the title before the engine advances its queue index.
         // Reconcile list highlights and the actual stream quality on the engine notification too.
@@ -7290,33 +7276,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string GetRequiredMembershipName(MusicSource source, AudioQuality q)
-    {
-        if (source == MusicSource.QQ)
-        {
-            return q is AudioQuality.Master or AudioQuality.Spatial or AudioQuality.HiRes
-                ? "QQ 音乐超级会员"
-                : "QQ 音乐绿钻 VIP";
-        }
-
-        return q is AudioQuality.Master or AudioQuality.Spatial or AudioQuality.Dolby or AudioQuality.Sky
-            ? "网易云 SVIP"
-            : "网易云黑胶 VIP";
-    }
-
-    /// <summary>
-    /// 音质切换立刻作用在当前歌曲上：重新取一次播放地址，就地换源并保留播放进度与暂停状态。
-    /// </summary>
     private bool HasMembershipForQuality(MusicSource source, AudioQuality q)
     {
         if (source == MusicSource.QQ)
         {
             if (q <= AudioQuality.Standard) return true;
             if (!_qq.HasCookie || !_qq.IsVip) return false;
-            bool isSvip = _qq.VipLabel.Contains("超级", StringComparison.OrdinalIgnoreCase) ||
-                          _qq.VipLabel.Contains("黑钻", StringComparison.OrdinalIgnoreCase);
-            if (q is AudioQuality.Master or AudioQuality.Spatial or AudioQuality.HiRes)
-                return isSvip;
+            if (q is AudioQuality.Master or AudioQuality.Spatial) return _qq.IsSuperVip;
             return true; // 绿钻支持 SQ 无损 / HQ 高品质
         }
         else
@@ -7334,7 +7300,9 @@ public partial class MainWindow : Window
         OptMarkHigher.Content = QualitySymbol(AudioQuality.Higher, source);
         OptMarkExHigh.Content = QualitySymbol(AudioQuality.ExHigh, source);
         OptMarkLossless.Content = QualitySymbol(AudioQuality.Lossless, source);
-        OptMarkHiRes.Content = QualitySymbol(AudioQuality.HiRes, source);
+        bool offerHr = CanOfferHiRes(source);
+        QualOptHiRes.Visibility = offerHr ? Visibility.Visible : Visibility.Collapsed;
+        if (offerHr) OptMarkHiRes.Content = QualitySymbol(AudioQuality.HiRes, source);
         QualOptSky.Visibility = QualOptDolby.Visibility = isQQ ? Visibility.Collapsed : Visibility.Visible;
         OptMarkSky.Content = QualitySymbol(AudioQuality.Sky, source);
         OptMarkDolby.Content = QualitySymbol(AudioQuality.Dolby, source);
@@ -7344,7 +7312,8 @@ public partial class MainWindow : Window
         bool same = record?.Source == source;
         RecordingLock.Visibility = same && record is { CloudSongId: 0, IsLocal: false } ? Visibility.Visible : Visibility.Collapsed;
         RecordingLock.IsChecked = same && _settings.SourceLocks.Contains(DevicePlaylistStore.Key(record!));
-        QualityPlaybackStatus.Text = same ? QualityStatus(source) + $"\n曲目来源 · {(record!.CloudSongId > 0 ? "网易云盘" : PlatformName(source))}　首选 · {activeQ.ToDisplayName(source)}" : "";
+        QualityPlaybackStatus.Text = same ? QualityStatus(source) + $"\n曲目来源 · {(record!.CloudSongId > 0 ? "网易云盘" : PlatformName(source))}　首选 · {activeQ.ToDisplayName(source)}"
+            : !isQQ && activeQ == AudioQuality.HiRes ? "首选 · HR 高解析无损（仅在有独立音源时显示）" : "";
         QualityPlaybackStatus.Visibility = QualityPlaybackStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var accent = _qualityLight
@@ -7359,42 +7328,34 @@ public partial class MainWindow : Window
         {
             QualityPopupHeaderText.Text = (_qq.HasCookie && _qq.IsVip)
                 ? $"QQ 音乐官方音质 · {_qq.VipLabel}"
-                : "QQ 音乐官方音质 · 未开通会员";
+                : "QQ 音乐音质 · 未确认会员权益";
         }
         else
         {
             QualityPopupHeaderText.Text = (_api.CurrentUser is { IsLoggedIn: true, VipType: > 0 })
                 ? "网易云音乐官方音质 · 黑胶 VIP"
-                : "网易云音乐官方音质 · 未开通 VIP";
+                : "网易云音乐音质 · 未确认 VIP 权益";
         }
 
+        QualTitleMaster.Text = AudioQuality.Master.ToDisplayName(source);
+        QualSubMaster.Text = "最高 192 kHz / 24 bit";
+        QualBadgeMaster.Background = goldBg;
+        QualBadgeTextMaster.Foreground = gold;
         if (isQQ)
         {
-            QualTitleMaster.Text = "臻品母带 2.0";
-            QualSubMaster.Text = "神经网络重构 · 192kHz/24bit";
-            QualBadgeTextMaster.Text = "超级会员";
-            QualBadgeMaster.Background = goldBg;
-            QualBadgeTextMaster.Foreground = gold;
-
             QualTitleSpatial.Text = "臻品全景声";
             QualSubSpatial.Text = "全景空间环绕音效";
             QualBadgeTextSpatial.Text = "超级会员";
             QualBadgeSpatial.Background = goldBg;
             QualBadgeTextSpatial.Foreground = gold;
 
-            QualTitleHiRes.Text = "Hi-Res 品质";
-            QualSubHiRes.Text = "高解析度无损 · 96kHz/24bit";
-            QualBadgeTextHiRes.Text = "超级会员";
-            QualBadgeHiRes.Background = goldBg;
-            QualBadgeTextHiRes.Foreground = gold;
-
-            QualTitleLossless.Text = "SQ 无损品质";
+            QualTitleLossless.Text = "无损品质";
             QualSubLossless.Text = "CD 级 FLAC 无损音质";
             QualBadgeTextLossless.Text = "绿钻";
             QualBadgeLossless.Background = accentBg;
             QualBadgeTextLossless.Foreground = accent;
 
-            QualTitleExHigh.Text = "HQ 高品质";
+            QualTitleExHigh.Text = "高品质";
             QualSubExHigh.Text = "320kbps MP3 / 192k OGG";
             QualBadgeTextExHigh.Text = "绿钻";
             QualBadgeExHigh.Background = accentBg;
@@ -7407,21 +7368,14 @@ public partial class MainWindow : Window
         }
         else
         {
-            QualTitleMaster.Text = "超清母带";
-            QualSubMaster.Text = "至高 192kHz/24bit 母带级还原";
-            QualBadgeTextMaster.Text = "SVIP";
-            QualBadgeMaster.Background = goldBg;
-            QualBadgeTextMaster.Foreground = gold;
-
             QualTitleSpatial.Text = "高清臻音";
             QualSubSpatial.Text = "Spatial Audio 空间立体声";
             QualBadgeTextSpatial.Text = "SVIP";
             QualBadgeSpatial.Background = goldBg;
             QualBadgeTextSpatial.Foreground = gold;
 
-            QualTitleHiRes.Text = "Hi-Res";
-            QualSubHiRes.Text = "高解析度无损 · 96kHz/24bit";
-            QualBadgeTextHiRes.Text = "VIP";
+            QualSubHiRes.Text = offerHr && record!.HiResSampleRate > 0
+                ? $"独立音源 · {record.HiResSampleRate / 1000.0:0.###} kHz" : "独立高解析音源";
             QualBadgeHiRes.Background = accentBg;
             QualBadgeTextHiRes.Foreground = accent;
 
@@ -7455,9 +7409,13 @@ public partial class MainWindow : Window
             bool? file = !same ? null : isQQ ? _qq.HasFileTier(record!.ExternalId, tier)
                 : (record!.ReportedTiers & (1 << (int)tier)) != 0 ? true : null;
             bool access = HasMembershipForQuality(source, tier);
-            bool actual = same && record!.Id == _actualQualityTrackId && source == _actualQualitySource &&
-                _qualityCloud == (record.CloudSongId, record.CloudOwnerId) && _playingSource == source && tier == _actualTrackQuality;
-            string hint = actual ? "当前播放" : file == false ? "未见此档" :
+            bool actual = same && _playingSource == source && CurrentPlaybackQuality(record) == tier;
+            if (actual && tier == AudioQuality.Master && _player.DecodedFormat is { Length: > 0 } format)
+                QualSubMaster.Text = "实际音源 · " + format;
+            if (actual && tier == AudioQuality.HiRes && _player.DecodedFormat is { Length: > 0 } hiFormat)
+                QualSubHiRes.Text = "实际音源 · " + hiFormat;
+            bool retry = preferred && CanRetryQuality(source, tier);
+            string hint = actual ? "当前播放" : retry ? "点击重试" : file == false ? "未见此档" :
                 !access ? "需会员" : file == true ? "有音源" : "待确认";
             label.Text = hint;
             button.Opacity = preferred || actual || access && file != false ? 1 : .78;
@@ -7469,13 +7427,15 @@ public partial class MainWindow : Window
         Describe(QualOptSpatial, QualBadgeTextSpatial, CheckSpatial, AudioQuality.Spatial);
         Describe(QualOptSky, QualBadgeTextSky, CheckSky, AudioQuality.Sky);
         Describe(QualOptDolby, QualBadgeTextDolby, CheckDolby, AudioQuality.Dolby);
-        Describe(QualOptHiRes, QualBadgeTextHiRes, CheckHiRes, AudioQuality.HiRes);
+        if (offerHr) Describe(QualOptHiRes, QualBadgeTextHiRes, CheckHiRes, AudioQuality.HiRes);
+        else CheckHiRes.Visibility = Visibility.Collapsed;
         Describe(QualOptLossless, QualBadgeTextLossless, CheckLossless, AudioQuality.Lossless);
         Describe(QualOptExHigh, QualBadgeTextExHigh, CheckExHigh, AudioQuality.ExHigh);
         QualBadgeStandard.Background = QualBadgeHigher.Background = accentBg;
         QualBadgeTextStandard.Foreground = QualBadgeTextHigher.Foreground = accent;
         Describe(QualOptStandard, QualBadgeTextStandard, CheckStandard, AudioQuality.Standard);
         if (!isQQ) Describe(QualOptHigher, QualBadgeTextHigher, CheckHigher, AudioQuality.Higher);
+        _ = CheckMissingTiersAsync(source, record);
     }
 
     private void ProgressTrack_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -9390,10 +9350,25 @@ public partial class MainWindow : Window
         LyricsEntry.Margin = new Thickness(gap, 0, gap, 0);
     }
 
+    private double LyricsToolbarClearance => ImmersiveTopBar.Margin.Top + ImmersiveTopBar.Height + 4;
+
     private void UpdateFullscreenProportions()
     {
         // Scale immersive lyrics artwork proportionally on large/fullscreen displays
         double coverSize = Math.Clamp(Math.Min(ActualWidth * 0.28, ActualHeight * 0.46), 280, 440);
+        // The title can wrap. Keep the controls independent of a last-moment cover
+        // reduction so measuring the controls cannot feed back into their own width.
+        ImmersiveTransportPanel.MaxWidth = coverSize + 6;
+        double pageHeight = ImmersiveContentGrid.ActualHeight;
+        double controls = ImmersiveControlsPanel.ActualHeight + ImmersiveControlsPanel.Margin.Top;
+        if (pageHeight > 0 && ImmersiveControlsPanel.ActualHeight > 0)
+        {
+            double top = LyricsToolbarClearance;
+            coverSize = Math.Min(coverSize, Math.Max(220, Math.Floor(pageHeight - controls - top - 14)));
+            double slack = Math.Max(0, pageHeight - controls - coverSize);
+            double inset = Math.Clamp(2 * top - slack, 0, slack);
+            ImmersiveLeftColumn.Margin = new Thickness(0, inset, 0, 0);
+        }
         BigCoverContainer.Width = coverSize;
         BigCoverContainer.Height = coverSize;
         SyncCoverQueueSize();
@@ -9402,7 +9377,6 @@ public partial class MainWindow : Window
         BigCoverClip.Rect = new Rect(0, 0, coverSize, coverSize);
         BigCoverClip.RadiusX = coverRadius;
         BigCoverClip.RadiusY = coverRadius;
-        ImmersiveTransportPanel.MaxWidth = coverSize + 6;
         if (_isCoverFocusMode && ImmersiveContentGrid.ActualWidth > 0)
         {
             ImmersiveLeftColumnTranslate.BeginAnimation(TranslateTransform.XProperty, null);
@@ -11349,6 +11323,12 @@ public partial class MainWindow : Window
 
         if (e.OriginalSource is not DependencyObject origin)
             return;
+        // A lyric or artist Run is a ContentElement, not a visual ancestor.
+        while (origin is ContentElement)
+        {
+            if (ScrollInputParent(origin) is not { } parent) return;
+            origin = parent;
+        }
 
         // 跳过音量滑杆区
         DependencyObject? cur = origin;
@@ -11356,7 +11336,7 @@ public partial class MainWindow : Window
         {
             if (cur is Slider slider && (!SkinScroll.IsAncestorOf(slider) || slider.IsMouseCaptureWithin))
                 return;
-            if (cur is FrameworkElement fe && fe.ToolTip is string tip && tip.Contains("音量"))
+            if (cur == MuteBtn || cur == VolumeCard || cur == BigVolumeArea)
                 return;
             cur = ScrollInputParent(cur);
         }

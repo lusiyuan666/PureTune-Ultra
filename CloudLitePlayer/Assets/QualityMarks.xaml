@@ -1,0 +1,216 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 20 × 11 DIP outlines. HR / HQ share the H, HQ / SQ share the same rounded Q. -->
+    <Geometry x:Key="QualityQ">F1
+        M14.5,0.85 A4.66,4.66 0 1 1 14.5,10.17 A4.66,4.66 0 1 1 14.5,0.85 Z
+        M14.5,2.54 A2.88,2.97 0 1 0 14.5,8.48 A2.88,2.97 0 1 0 14.5,2.54 Z
+        M14.94,7.4 A0.76,0.76 0 0 1 16.02,6.32 L18.9,9.2 A0.76,0.76 0 0 1 17.82,10.28 Z</Geometry>
+    <PathGeometry x:Key="QualityH" Figures="M0,1 H2 V4.6 H6 V1 H8 V10 H6 V6.25 H2 V10 H0 Z"/>
+    <GeometryGroup x:Key="QualityHR" FillRule="EvenOdd">
+        <StaticResource ResourceKey="QualityH"/>
+        <PathGeometry Figures="M10.5,1 H14.85 Q18.6,1 18.6,3.96 Q18.6,6.1 16.56,6.76 L19.07,10 H16.63
+            L14.4,7 H12.5 V10 H10.5 Z M12.5,2.63 V5.38 H14.77 Q16.54,5.38 16.54,4 Q16.54,2.63 14.77,2.63 Z"/>
+    </GeometryGroup>
+    <GeometryGroup x:Key="QualityHQ" FillRule="Nonzero">
+        <StaticResource ResourceKey="QualityH"/>
+        <StaticResource ResourceKey="QualityQ"/>
+    </GeometryGroup>
+    <GeometryGroup x:Key="QualitySQ" FillRule="Nonzero">
+        <PathGeometry Figures="M7.55,2.25 C6.75,1.35 5.55,0.85 3.98,0.85 C1.95,0.85 0.5,1.96 0.5,3.55
+            C0.5,5.35 1.85,5.94 3.84,6.32 C5.35,6.61 5.94,6.88 5.94,7.52
+            C5.94,8.19 5.25,8.62 4.12,8.62 C2.92,8.62 1.86,8.14 1.09,7.34 L0,8.57
+            C0.99,9.63 2.44,10.16 4.06,10.16 C6.36,10.16 7.78,9.07 7.78,7.39
+            C7.78,5.64 6.51,5.04 4.33,4.6 C2.88,4.31 2.33,4.07 2.33,3.45
+            C2.33,2.84 2.96,2.39 3.97,2.39 C4.99,2.39 5.8,2.7 6.5,3.37 Z"/>
+        <StaticResource ResourceKey="QualityQ"/>
+    </GeometryGroup>
+    <!-- 26 DIP square with two rows of vector lettering. Counters and the curved divider
+         stay open at 100% and do not depend on the user's UI font. -->
+    <DrawingImage x:Key="QualityHiRes">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="#FFCD32">
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,26,26" RadiusX="1.2" RadiusY="1.2"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <!-- Hi-Res -->
+                <GeometryDrawing Brush="#191817" Geometry="F0
+                    M2.82,3.83 H4.08 V6.68 H5.91 V3.83 H7.16 V10.83 H5.91 V7.90 H4.08 V10.83 H2.82 Z
+                    M7.98,3.83 H9.22 V5.11 H7.98 Z M8,5.79 H9.2 V10.83 H8 Z M9.88,7.06 H11.48 V8.19 H9.88 Z
+                    M12.16,3.83 H13.97 Q16.1,3.83 16.1,5.89 Q16.1,7.17 15.1,7.78
+                    L16.28,10.83 H14.91 L13.91,8.09 H13.41 V10.83 H12.16 Z
+                    M13.41,5 V6.96 H13.99 Q14.82,6.96 14.82,5.93 Q14.82,5 13.96,5 Z
+                    M20.02,8.65 H17.62 Q17.68,9.84 18.7,9.84 Q19.27,9.84 19.77,9.58 L19.94,10.57
+                    Q19.31,10.94 18.5,10.94 Q16.5,10.94 16.5,8.32 Q16.5,5.65 18.34,5.65
+                    Q20.18,5.65 20.02,8.65 Z M17.62,7.71 H18.96 Q18.92,6.65 18.29,6.65 Q17.71,6.65 17.62,7.71 Z
+                    M23.14,5.96 L22.96,6.96 Q22.46,6.7 22.01,6.7 Q21.51,6.7 21.51,7.09
+                    C21.51,7.72 23.32,7.59 23.32,9.28 Q23.32,10.94 21.56,10.94 Q20.82,10.94 20.25,10.63
+                    L20.47,9.57 Q21.08,9.89 21.63,9.89 Q22.18,9.89 22.18,9.44
+                    C22.18,8.72 20.36,8.88 20.36,7.19 Q20.36,5.65 22,5.65 Q22.65,5.65 23.14,5.96 Z"/>
+                <!-- The cutouts in the black band expose the same flat yellow. -->
+                <GeometryDrawing Brush="#191817" Geometry="F0
+                    M1.85,12.26 Q13,17.4 24.15,12.26 V24.12 H1.85 Z
+                    M2.93,22 L4.53,17 H5.82 L7.39,22 H6.25 L5.93,20.91 H4.32 L4.01,22 Z
+                    M4.58,19.98 H5.67 L5.13,17.98 Z
+                    M8,17 H9.07 V20.21 Q9.07,21.13 9.83,21.13 Q10.61,21.13 10.61,20.21 V17 H11.68
+                    V20.24 Q11.68,22.1 9.83,22.1 Q8,22.1 8,20.24 Z
+                    M12.62,17 H14.10 Q16.31,17 16.31,19.45 Q16.31,22 14.09,22 H12.62 Z
+                    M13.7,17.96 V21.04 H14.1 Q15.19,21.04 15.19,19.49 Q15.19,17.96 14.1,17.96 Z
+                    M17.13,17 H18.21 V22 H17.13 Z
+                    M21.05,16.9 Q23.09,16.9 23.09,19.5 Q23.09,22.1 21.05,22.1
+                    Q19.03,22.1 19.03,19.5 Q19.03,16.9 21.05,16.9 Z
+                    M21.05,17.88 Q20.14,17.88 20.14,19.5 Q20.14,21.12 21.05,21.12
+                    Q21.97,21.12 21.97,19.5 Q21.97,17.88 21.05,17.88 Z"/>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+    <!-- Two flat grooves keep the disc legible on glass without painted reflections. -->
+    <DrawingImage x:Key="QualityVinyl">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="#17181E">
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="13,13" RadiusX="13" RadiusY="13"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing>
+                    <GeometryDrawing.Pen>
+                        <Pen Brush="#60616C" Thickness="0.85"/>
+                    </GeometryDrawing.Pen>
+                    <GeometryDrawing.Geometry>
+                        <GeometryGroup>
+                            <EllipseGeometry Center="13,13" RadiusX="11.15" RadiusY="11.15"/>
+                            <EllipseGeometry Center="13,13" RadiusX="8.65" RadiusY="8.65"/>
+                        </GeometryGroup>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="#F32F48">
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="13,13" RadiusX="5.65" RadiusY="5.65"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="#FFFFFF">
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="13,13" RadiusX="1.55" RadiusY="1.55"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
+
+    <!-- Single-colour 26 × 26 marks inherit the ink of the actual host surface. -->
+    <Geometry x:Key="QualityStandardShape">M13.7,4.9 Q13.7,4.2 14.42,4.2 L20.95,5.9 V9.83 L15.7,8.47 V16.8 C15.7,19.4 13.3,21.35 10.25,21.35
+            C7.8,21.35 6,20 6,18.06 C6,15.2 10.2,13.32 13.7,14.5 Z</Geometry>
+    <Geometry x:Key="QualityHigherShape">M9,7 Q9,6.25 9.7,6.1 L21,3.9 Q21.7,3.8 21.7,4.6 V16.1 C21.7,18.1 19.7,19.65 17.4,19.65 C15.4,19.65 14.1,18.68 14.1,17.05
+            C14.1,15.06 16.9,13.7 19.8,14.12 V8.35 L10.9,10.12 V18.1 C10.9,20.17 8.86,21.9 6.6,21.9 C4.78,21.9 3.5,20.93 3.5,19.4
+            C3.5,17.37 6.12,15.76 9,16.17 Z</Geometry>
+    <Geometry x:Key="QualitySkyShape">M10.74,13 a2.26,2.26 0 1 0 4.52,0 a2.26,2.26 0 1 0 -4.52,0 Z</Geometry>
+    <Geometry x:Key="QualitySkyLine">M6.2,6.6 C2.28,9.8 2.28,16.2 6.2,19.4 M19.8,6.6 C23.72,9.8 23.72,16.2 19.8,19.4 M9,9.42 Q5.88,13 9,16.58 M17,9.42
+            Q20.12,13 17,16.58</Geometry>
+    <Geometry x:Key="QualityStageShape">M5.3,12 H7.18 Q8.6,12 8.6,13.5 V19.5 Q8.6,21 7.18,21 H6.4 A3.5,3.5 0 0 1 2.9,17.5 V14.4 A2.4,2.4 0 0 1 5.3,12 Z M20.7,12
+            H18.82 Q17.4,12 17.4,13.5 V19.5 Q17.4,21 18.82,21 H19.6 A3.5,3.5 0 0 0 23.1,17.5 V14.4 A2.4,2.4 0 0 0 20.7,12
+            Z</Geometry>
+    <Geometry x:Key="QualityStageLine">M4.8,14.6 V12.7 A8.2,8.2 0 0 1 21.2,12.7 V14.6 M11.2,12.3 V15 M14.8,10.2 V17.1</Geometry>
+    <Geometry x:Key="QualitySpatialLine">M4.5,11.5 V14.5 M8.75,8 V18 M13,5 V21 M17.25,9 V17 M21.5,11.5 V14.5</Geometry>
+    <Geometry x:Key="QualityPanoramaShape">M9.48,9 a3.52,3.52 0 1 0 7.04,0 a3.52,3.52 0 1 0 -7.04,0 Z M7,20.55 C7.6,13.31 18.4,13.31 19,20.55 Q19,21.15 18.4,21.15
+            H7.6 Q7,21.15 7,20.55 Z</Geometry>
+    <Geometry x:Key="QualityPanoramaLine">M6.3,9.05 C-0.22,11.26 3.87,14.46 12.99,14.46 C22.11,14.46 26.22,11.26 19.7,9.05</Geometry>
+    <Geometry x:Key="QualityOriginalLine">M5.7,19 V6 Q5.7,4 7.7,4 H15.3 L20.3,9 V20 Q20.3,22 18.3,22 H7.7 Q5.7,22 5.7,20 Z M15,4.6 V9.4 H19.8 M9.5,14 V16 M13,11.6
+            V18.4 M16.5,13.2 V16.8</Geometry>
+    <Geometry x:Key="QualityAdjustShape">M3.4,10 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0 Z M10.4,16 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0 Z
+            M17.4,9 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0 Z</Geometry>
+    <Geometry x:Key="QualityAdjustLine">M6,6 V20 M13,6 V20 M20,6 V20</Geometry>
+    <Geometry x:Key="QualityWave">M4,19.5 H6 M9.5,18.5 V20.5 M13,17 V22 M16.5,18.5 V20.5 M20,19.5 H22</Geometry>
+    <MatrixTransform x:Key="QualityLetterPlacement" Matrix="1.05,0,0,1.05,2.93,3.3"/>
+
+    <ControlTemplate x:Key="QualityMonoTemplate" TargetType="ContentControl">
+        <Canvas x:Name="QualityArtwork" Width="26" Height="26" HorizontalAlignment="Center"
+                VerticalAlignment="Center" SnapsToDevicePixels="False">
+            <Path x:Name="Silhouette" Fill="{TemplateBinding Foreground}" Data="{StaticResource QualityAdjustShape}"/>
+            <Path x:Name="Line" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.84" StrokeLineJoin="Round"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource QualityAdjustLine}"/>
+        </Canvas>
+        <ControlTemplate.Triggers>
+            <Trigger Property="Content" Value="标准">
+                <Setter TargetName="Silhouette" Property="Data" Value="{StaticResource QualityStandardShape}"/>
+                <Setter TargetName="Line" Property="Data" Value="{x:Null}"/>
+            </Trigger>
+            <Trigger Property="Content" Value="较高">
+                <Setter TargetName="Silhouette" Property="Data" Value="{StaticResource QualityHigherShape}"/>
+                <Setter TargetName="Line" Property="Data" Value="{x:Null}"/>
+            </Trigger>
+            <Trigger Property="Content" Value="环绕">
+                <Setter TargetName="Silhouette" Property="Data" Value="{StaticResource QualitySkyShape}"/>
+                <Setter TargetName="Line" Property="Data" Value="{StaticResource QualitySkyLine}"/>
+                <Setter TargetName="Line" Property="StrokeThickness" Value="1.78"/>
+            </Trigger>
+            <Trigger Property="Content" Value="臻音全景">
+                <Setter TargetName="Silhouette" Property="Data" Value="{StaticResource QualityStageShape}"/>
+                <Setter TargetName="Line" Property="Data" Value="{StaticResource QualityStageLine}"/>
+                <Setter TargetName="Line" Property="StrokeThickness" Value="1.76"/>
+            </Trigger>
+            <Trigger Property="Content" Value="臻音">
+                <Setter TargetName="Silhouette" Property="Data" Value="{x:Null}"/>
+                <Setter TargetName="Line" Property="Data" Value="{StaticResource QualitySpatialLine}"/>
+                <Setter TargetName="Line" Property="StrokeThickness" Value="2.4"/>
+            </Trigger>
+            <Trigger Property="Content" Value="全景">
+                <Setter TargetName="Silhouette" Property="Data" Value="{StaticResource QualityPanoramaShape}"/>
+                <Setter TargetName="Line" Property="Data" Value="{StaticResource QualityPanoramaLine}"/>
+                <Setter TargetName="Line" Property="StrokeThickness" Value="1.6"/>
+            </Trigger>
+            <Trigger Property="Content" Value="原音">
+                <Setter TargetName="Silhouette" Property="Data" Value="{x:Null}"/>
+                <Setter TargetName="Line" Property="Data" Value="{StaticResource QualityOriginalLine}"/>
+                <Setter TargetName="Line" Property="StrokeThickness" Value="1.7"/>
+            </Trigger>
+            <Trigger Property="Content" Value="HQ">
+                <Setter TargetName="Silhouette" Property="Data" Value="{StaticResource QualityHQ}"/>
+                <Setter TargetName="Line" Property="Data" Value="{StaticResource QualityWave}"/>
+                <Setter TargetName="Silhouette" Property="RenderTransform" Value="{StaticResource QualityLetterPlacement}"/>
+            </Trigger>
+            <Trigger Property="Content" Value="SQ">
+                <Setter TargetName="Silhouette" Property="Data" Value="{StaticResource QualitySQ}"/>
+                <Setter TargetName="Line" Property="Data" Value="{StaticResource QualityWave}"/>
+                <Setter TargetName="Silhouette" Property="RenderTransform" Value="{StaticResource QualityLetterPlacement}"/>
+            </Trigger>
+            <Trigger Property="Content" Value="HR">
+                <Setter TargetName="Silhouette" Property="Data" Value="{StaticResource QualityHR}"/>
+                <Setter TargetName="Line" Property="Data" Value="{StaticResource QualityWave}"/>
+                <Setter TargetName="Silhouette" Property="RenderTransform" Value="{StaticResource QualityLetterPlacement}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <ControlTemplate x:Key="QualityMasterTemplate" TargetType="ContentControl">
+        <Image x:Name="QualityArtwork" Width="26" Height="26" Stretch="Uniform" HorizontalAlignment="Center"
+               VerticalAlignment="Center" SnapsToDevicePixels="True" Source="{StaticResource QualityHiRes}"/>
+        <ControlTemplate.Triggers>
+            <Trigger Property="Content" Value="母带">
+                <Setter TargetName="QualityArtwork" Property="Source" Value="{StaticResource QualityVinyl}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
+    <!-- Keep controls stationary when playback falls back. A saved master preference
+         alone must never be presented as confirmed master playback. -->
+    <Style x:Key="QualityMark" TargetType="ContentControl">
+        <Setter Property="Width" Value="36"/>
+        <Setter Property="Height" Value="26"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Setter Property="Template" Value="{StaticResource QualityMonoTemplate}"/>
+        <Style.Triggers>
+            <Trigger Property="Content" Value="Hi-Res">
+                <Setter Property="Template" Value="{StaticResource QualityMasterTemplate}"/>
+            </Trigger>
+            <Trigger Property="Content" Value="母带">
+                <Setter Property="Template" Value="{StaticResource QualityMasterTemplate}"/>
+            </Trigger>
+            <Trigger Property="Tag" Value="Pending">
+                <Setter Property="Template" Value="{StaticResource QualityMonoTemplate}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+</ResourceDictionary>

@@ -1355,7 +1355,9 @@ public class NeteaseApiClient : IDisposable
                         {
                             if (byId.TryGetValue(song.Id, out var full))
                             {
-                                if (!string.IsNullOrEmpty(full.CoverUrl)) song.CoverUrl = full.CoverUrl;
+                                song.ReportedTiers |= full.ReportedTiers;
+                            if (full.HiResSampleRate > 0) song.HiResSampleRate = full.HiResSampleRate;
+                            if (!string.IsNullOrEmpty(full.CoverUrl)) song.CoverUrl = full.CoverUrl;
                                 if (song.DurationMs <= 0 && full.DurationMs > 0) song.DurationMs = full.DurationMs;
                                 if (string.IsNullOrEmpty(song.Album) && !string.IsNullOrEmpty(full.Album)) song.Album = full.Album;
                             }
@@ -2077,19 +2079,44 @@ public class NeteaseApiClient : IDisposable
 
     #endregion
 
-    internal static int ReadTiers(JsonElement song)
+    internal static int ReadTiers(JsonElement song) => ReadTiers(song, out _);
+
+    internal static int ReadTiers(JsonElement song, out int hiResSampleRate)
     {
-        // List responses can be partial. Absence of a tier is not a denial.
-        bool Has(string name) => song.TryGetProperty(name, out var file) &&
-            file.ValueKind == JsonValueKind.Object && file.TryGetProperty("size", out var size) &&
-            size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out var bytes) && bytes > 0;
+        hiResSampleRate = 0;
+        if (song.ValueKind != JsonValueKind.Object) return 0;
+        JsonElement FileInfo(string key) => song.TryGetProperty(key, out var value) ? value : default;
+        var sq = FileInfo("sq");
+        var hr = FileInfo("hr");
+        long sqSize = ReadLong(sq, "size"), hrSize = ReadLong(hr, "size");
         int mask = 0;
-        if (Has("sq")) mask |= 1 << (int)AudioQuality.Lossless;
-        if (Has("hr")) mask |= 1 << (int)AudioQuality.HiRes;
-        if (Has("h")) mask |= 1 << (int)AudioQuality.ExHigh;
-        if (Has("m")) mask |= 1 << (int)AudioQuality.Higher;
-        if (Has("l")) mask |= 1 << (int)AudioQuality.Standard;
+        if (sqSize > 0) mask |= 1 << (int)AudioQuality.Lossless;
+        // Some responses carry a null/empty HR placeholder or repeat the SQ file.
+        // The account's highest allowed level alone is not evidence of a separate recording.
+        long hrId = ReadLong(hr, "fid");
+        if (hrSize > 0 && hrSize != sqSize && (hrId <= 0 || hrId != ReadLong(sq, "fid")))
+        {
+            mask |= 1 << (int)AudioQuality.HiRes;
+            int rate = ReadInt(hr, "sr");
+            if (rate is >= 8000 and <= 768000) hiResSampleRate = rate;
+        }
+        if (ReadLong(FileInfo("h"), "size") > 0) mask |= 1 << (int)AudioQuality.ExHigh;
+        if (ReadLong(FileInfo("m"), "size") > 0) mask |= 1 << (int)AudioQuality.Higher;
+        if (ReadLong(FileInfo("l"), "size") > 0) mask |= 1 << (int)AudioQuality.Standard;
         return mask;
+    }
+
+    // Restored queue entries and cross-platform copies may have no catalogue fields.
+    internal async Task<(int Tiers, int SampleRate)> GetSongTiersAsync(long id, CancellationToken ct)
+    {
+        if (id <= 0) return default;
+        using var doc = await PostWeApiAsync("/weapi/v3/song/detail",
+            new { c = JsonSerializer.Serialize(new[] { new { id } }) }, ct);
+        if (doc.RootElement.TryGetProperty("songs", out var songs) && songs.ValueKind == JsonValueKind.Array)
+            foreach (var item in songs.EnumerateArray())
+                if (ReadLong(item, "id") == id)
+                    return (ReadTiers(item, out int rate), rate);
+        return default;
     }
 
     private static TrackItem ParseTrack(JsonElement el, int index)
@@ -2147,7 +2174,8 @@ public class NeteaseApiClient : IDisposable
 
         return new TrackItem
         {
-            ReportedTiers = ReadTiers(el),
+            ReportedTiers = ReadTiers(el, out int hiResRate),
+            HiResSampleRate = hiResRate,
             Id = el.TryGetProperty("id", out var idEl) ? idEl.GetInt64() : 0,
             Name = el.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "",
             Artists = string.Join(" / ", artists),

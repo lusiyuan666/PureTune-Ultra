@@ -62,7 +62,7 @@ public partial class MainWindow
         var (button, index) = locator;
         bool hasRow = index >= 0 && index < list.Items.Count;
         bool show = list.IsVisible && list.IsHitTestVisible && (hasRow ||
-            list == TracksListBox && _player.CurrentTrack != null && _player.Queue.Count > 0);
+            list == TracksListBox && _allTracksInView.Count > 0 && _player.CurrentTrack != null && _player.Queue.Count > 0);
         if (show && hasRow && list.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement row && row.IsVisible)
         {
             double top = row.TranslatePoint(new Point(), list).Y;

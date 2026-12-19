@@ -456,6 +456,7 @@ internal static class CrossChecks
             }
             Must(transport.LoginChecks == 1, "login throttle");
         }
+        await QQQualityChecks.RunAsync();
         Console.WriteLine("PASS strict matching, fallback revisions, corrupted data, proxy routing, QQ login vs rights");
     }
 }

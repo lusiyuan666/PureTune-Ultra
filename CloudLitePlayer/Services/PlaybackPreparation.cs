@@ -41,10 +41,13 @@ internal sealed class PlaybackRevisions
 }
 
 internal sealed record PlaybackResolution(PlaybackCacheKey Key, string? Url,
-    AudioQuality? ActualQuality = null, string? Error = null);
+    AudioQuality? ActualQuality = null, string? Error = null, string? QualityNote = null);
 
 internal sealed record PrefetchedPlayback(PlaybackResolution Resolution, DateTime At);
-internal sealed record BufferedPlayback(string Path, AudioQuality? ActualQuality);
+internal sealed record BufferedPlayback(string Path, AudioQuality? ActualQuality, string? QualityNote = null)
+{
+    internal PlaybackResolution Resolve(PlaybackCacheKey key) => new(key, Path, ActualQuality, QualityNote: QualityNote);
+}
 
 internal static class PlaybackPreparation
 {

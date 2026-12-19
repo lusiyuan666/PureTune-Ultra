@@ -34,6 +34,7 @@ public partial class MainWindow
     private void LyricsPage_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         ApplyLyricsTypography(e.NewSize);
+        UpdateFullscreenProportions();
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, AlignLyricFeathers);
     }
 

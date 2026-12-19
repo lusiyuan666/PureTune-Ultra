@@ -181,7 +181,6 @@ public partial class MainWindow
         _settings.LastPositionSeconds = 0;
         _lastUiTrack = null;
         ClearChorusMarker();
-        MiniImported.DataContext = null;
         _lyricTimingTrackKey = null;
         _rawSweep = [];
         _actualTrackQuality = null;
@@ -195,14 +194,13 @@ public partial class MainWindow
         _lyrics = [];
         _lyricsBound = false;
         DropHiddenLyrics();
-        MiniTitleText.Text = BigTitleText.Text = "未播放音乐";
+        BigTitleText.Text = "未播放音乐";
+        SetMiniCredits(null);
         // A restore operation may still have an uncancellable image request in flight.
         ++_artworkGeneration;
         _lyricsCoverUrl = null;
         MiniCoverImage.Source = BigCoverImage.Source = BigCoverPrevImage.Source = null;
         ClearArtworkPalette();
-        MiniArtistPlaceholder.Visibility = Visibility.Visible;
-        MiniArtistsControl.ItemsSource = null;
         SetImmersiveTrackCredits(new TrackItem());
         PublishNowPlaying(null);
         if (_isLyricsViewOpen) CloseLyricsView_Click(this, new RoutedEventArgs());

@@ -1,6 +1,7 @@
 using CloudLitePlayer.Models;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -11,6 +12,68 @@ namespace CloudLitePlayer;
 
 public partial class MainWindow
 {
+    private void MiniCreditsSlot_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // The available lane depends on both time labels, the action buttons and DPI.
+        bool stacked = e.NewSize.Width < 200;
+        if (e.NewSize.Width <= 0 || stacked == MiniCredits.Stacked) return;
+        MiniCredits.SetStacked(stacked);
+        MiniCredits.Margin = stacked ? default : new Thickness(0, 6, 0, 0);
+        MiniDivider.Visibility = stacked ? Visibility.Collapsed : Visibility.Visible;
+        MiniTitleText.FontSize = stacked ? 13.5 : 16;
+        MiniTitleText.FontWeight = stacked ? FontWeights.Normal : FontWeights.SemiBold;
+        MiniArtistText.FontSize = stacked ? 11.5 : 14;
+    }
+
+    private void SetMiniCredits(TrackItem? track)
+    {
+        MiniTitleText.Text = track?.Name?.ReplaceLineEndings(" ") ?? "未播放音乐";
+        MiniImported.DataContext = track;
+        SetArtistNames(MiniArtistText, track);
+        if (track == null) MiniArtistText.Inlines.Add(new Run("选择歌曲开始聆听"));
+        MiniArtistGroup.Visibility = MiniArtistText.Inlines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MiniArtistText.ToolTip = track == null ? null : MiniArtistText.Text + "\n点击展开歌词 · 右键查看歌手主页";
+    }
+
+    // A new row can inherit its item before the template wires DataContextChanged.
+    private void RowArtists_Loaded(object sender, RoutedEventArgs e)
+    {
+        var label = (TextBlock)sender;
+        SetArtistNames(label, label.DataContext as TrackItem);
+    }
+
+    private void RowArtists_Changed(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is TextBlock { IsLoaded: true } label)
+            SetArtistNames(label, e.NewValue as TrackItem);
+    }
+
+    // A single line can trim the whole collaboration in the space it was given.
+    // Keep individual links and clear them when a virtualized row is recycled.
+    private void SetArtistNames(TextBlock label, TrackItem? track)
+    {
+        var names = label.Inlines;
+        names.Clear();
+        if (track == null) return;
+        bool player = label == MiniArtistText;
+        var link = player ? null : (Style)FindResource("ListArtistLink");
+        foreach (var artist in track.ArtistList)
+        {
+            if (artist == null || string.IsNullOrWhiteSpace(artist.Name)) continue;
+            if (names.Count > 0) names.Add(new Run(" / "));
+            var name = new Run(artist.Name.ReplaceLineEndings(" ")) { Tag = artist };
+            if (player) name.MouseRightButtonUp += SingleArtist_Click;
+            else
+            {
+                name.Style = link;
+                name.MouseLeftButtonUp += SingleArtist_Click;
+            }
+            names.Add(name);
+        }
+        if (names.Count == 0 && !string.IsNullOrWhiteSpace(track.Artists))
+            names.Add(new Run(track.Artists.ReplaceLineEndings(" ")));
+    }
+
     private TrackItem? _miniAddTrack;
     private Rect _miniAddBounds;
 
@@ -18,7 +81,7 @@ public partial class MainWindow
     {
         e.Handled = true;
         if (_miniAddTrack != null) { CloseMiniAdd(); return; }
-        if (_player.CurrentTrack is not { } song || BatchActive || _isLyricsViewOpen) return;
+        if (_player.CurrentTrack is not { } song || BatchActive || _isLyricsViewOpen || !MiniAddBtn.IsVisible) return;
         ClosePlayerFlyouts();
         _miniAddTrack = song;
         UpdateBigLikeVisual(song);
@@ -28,11 +91,11 @@ public partial class MainWindow
         MiniAddTint.Background = AudioSurface(false, glass);
         MiniAddCard.Visibility = Visibility.Visible;
         _miniAddBounds = Rect.Empty;
-        PositionMiniAdd(null, EventArgs.Empty);
         MiniAddCard.LayoutUpdated += PositionMiniAdd;
+        PositionMiniAdd(null, EventArgs.Empty);
         MiniAddCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(155))
             { EasingFunction = SharedEaseOutCubic, FillBehavior = FillBehavior.Stop });
-        if (!MiniAddBtn.IsMouseOver) (MiniLikeBtn.IsEnabled ? MiniLikeBtn : MiniCollectBtn).Focus();
+        if (IsActive && !MiniAddBtn.IsMouseOver) (MiniLikeBtn.IsEnabled ? MiniLikeBtn : MiniCollectBtn).Focus();
     }
 
     private void PositionMiniAdd(object? sender, EventArgs e)
@@ -62,7 +125,7 @@ public partial class MainWindow
         if (_miniAddTrack == null) return;
         _miniAddTrack = null;
         MiniAddCard.LayoutUpdated -= PositionMiniAdd;
-        if (MiniAddCard.IsKeyboardFocusWithin && MiniAddBtn.IsVisible) MiniAddBtn.Focus();
+        if (IsActive && MiniAddCard.IsKeyboardFocusWithin && MiniAddBtn.IsVisible) MiniAddBtn.Focus();
         MiniAddCard.Visibility = Visibility.Collapsed;
         MiniAddReflection.Visual = null;
     }
@@ -132,7 +195,7 @@ public partial class MainWindow
 
     private void ToggleVolume(object sender, RoutedEventArgs e)
     {
-        if (_isLyricsViewOpen || sender != MuteBtn) return;
+        if (_isLyricsViewOpen || sender != MuteBtn || BatchActive || !MuteBtn.IsVisible) return;
         var anchor = MuteBtn;
         if (_volumeAnchor == anchor) { CloseVolumeCard(); return; }
         ClosePlayerFlyouts();
@@ -145,11 +208,11 @@ public partial class MainWindow
         VolumePercent.SetResourceReference(Control.ForegroundProperty, "ThemeTextPrimary");
         VolumeCard.Visibility = Visibility.Visible;
         _volumeBounds = Rect.Empty;
-        PositionVolume(null, EventArgs.Empty);
         VolumeCard.LayoutUpdated += PositionVolume;
+        PositionVolume(null, EventArgs.Empty);
         VolumeCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(175))
             { EasingFunction = SharedEaseOutCubic, FillBehavior = FillBehavior.Stop });
-        if (Keyboard.IsKeyDown(Key.Space) || !anchor.IsMouseOver) VolumeSlider.Focus();
+        if (IsActive && (Keyboard.IsKeyDown(Key.Space) || !anchor.IsMouseOver)) VolumeSlider.Focus();
     }
 
     private SolidColorBrush AudioSurface(bool lyric, bool glass)
@@ -184,7 +247,7 @@ public partial class MainWindow
         var anchor = _volumeAnchor;
         _volumeAnchor = null;
         VolumeCard.LayoutUpdated -= PositionVolume;
-        if (VolumeCard.IsKeyboardFocusWithin && anchor.IsVisible) anchor.Focus();
+        if (IsActive && VolumeCard.IsKeyboardFocusWithin && anchor.IsVisible) anchor.Focus();
         if (VolumeCard.IsMouseCaptureWithin) Mouse.Capture(null);
         VolumeCard.Visibility = Visibility.Collapsed;
         VolumeReflection.Visual = null;

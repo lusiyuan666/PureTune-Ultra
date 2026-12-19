@@ -32,6 +32,29 @@ internal static class UltraChecks
             AudioQualityExtensions.FromApiLevel("unsupported") == null, "tier roundtrip");
         using (var meta = JsonDocument.Parse("""{"sq":{"size":493821},"hr":{"size":0},"h":{"size":"bad"}}"""))
             Check(NeteaseApiClient.ReadTiers(meta.RootElement) == (1 << (int)AudioQuality.Lossless), "partial file metadata");
+        using (var files = JsonDocument.Parse("""{"sq":{"size":40000000,"fid":24},"hr":{"size":"110000000","fid":25,"sr":88200}}"""))
+            Check(NeteaseApiClient.ReadTiers(files.RootElement, out int rate) ==
+                ((1 << (int)AudioQuality.Lossless) | (1 << (int)AudioQuality.HiRes)) && rate == 88200, "independent HR and SQ");
+        foreach (var response in new[] { """{"hr":null}""", """{"hr":{"size":-1,"sr":96000}}""",
+            """{"privilege":{"maxBrLevel":"hires"}}""", """{"hr":{"size":40},"sq":{"size":40}}""",
+            """{"hr":{"size":90,"fid":42},"sq":{"size":40,"fid":42}}""" })
+        {
+            using var tierDocument = JsonDocument.Parse(response);
+            Check((NeteaseApiClient.ReadTiers(tierDocument.RootElement, out int rate) & (1 << (int)AudioQuality.HiRes)) == 0 &&
+                rate == 0, "placeholder/alias HR");
+        }
+        var tierWire = new Wire(_ => new { code = 200, songs = new object[]
+        {
+            new { id = 40, sq = new { size = 1024 } },
+            new { id = 41, hr = new { size = 4096, sr = 96000 } }
+        }});
+        var tierApi = new NeteaseApiClient(tierWire);
+        Check(await tierApi.GetSongTiersAsync(41, default) == (1 << (int)AudioQuality.HiRes, 96000) &&
+            await tierApi.GetSongTiersAsync(40, default) == (1 << (int)AudioQuality.Lossless, 0) &&
+            await tierApi.GetSongTiersAsync(42, default) == (0, 0) &&
+            await tierApi.GetSongTiersAsync(-1, default) == (0, 0) && tierWire.Count == 3,
+            "restored track quality matched by song ID");
+        Console.WriteLine("PASS independent HR, aliases, placeholders and fallback metadata by song ID");
         Check(ReadFallback.Explain(new HttpRequestException(HttpRequestError.ProxyTunnelError)).Contains("代理") &&
             ReadFallback.Explain(new HttpRequestException(HttpRequestError.NameResolutionError)).Contains("DNS") &&
             ReadFallback.Explain(new TaskCanceledException()).Contains("超时"), "connection causes");

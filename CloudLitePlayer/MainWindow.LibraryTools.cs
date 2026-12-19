@@ -94,11 +94,16 @@ public partial class MainWindow
         try
         {
             var tracks = await _localMusicLibrary.LoadTaggedAsync(default);
-            if (_activeViewKey != "local_music" || !button.IsVisible) return;
-            var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            if (_activeViewKey != "local_music" || !button.IsVisible || BatchActive || _importingLocalMusic) return;
+            var menu = new ContextMenu
+            {
+                PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+                Style = (Style)FindResource("LibraryMenu"), VerticalOffset = 4
+            };
+            var commandStyle = (Style)FindResource("LibraryCommand");
             MenuItem Item(string title, ItemCollection parent)
             {
-                var item = new MenuItem { Header = title };
+                var item = new MenuItem { Header = title, Style = commandStyle };
                 parent.Add(item);
                 return item;
             }
@@ -123,10 +128,16 @@ public partial class MainWindow
             roots.IsEnabled = tracks.Count > 0;
             if (roots.IsEnabled)
             {
-                var paths = new ListBox { MinWidth = 260, MaxWidth = 520, MaxHeight = 320 };
+                var paths = new ListBox
+                {
+                    MinWidth = 260, MaxWidth = 520, MaxHeight = 320,
+                    Background = System.Windows.Media.Brushes.Transparent, BorderThickness = new Thickness(0),
+                    ItemContainerStyle = (Style)FindResource("LibraryPath")
+                };
+                ScrollViewer.SetHorizontalScrollBarVisibility(paths, ScrollBarVisibility.Disabled);
                 VirtualizingPanel.SetIsVirtualizing(paths, true);
                 VirtualizingPanel.SetVirtualizationMode(paths, VirtualizationMode.Recycling);
-                roots.Items.Add(paths);
+                roots.Items.Add(new MenuItem { Header = paths, Style = commandStyle });
                 roots.SubmenuOpened += async (_,_) =>
                 {
                     if (paths.ItemsSource != null) return;

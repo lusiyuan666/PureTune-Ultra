@@ -49,6 +49,7 @@ public class AppSettings
     public bool GlassQualityUserCustomized { get; set; } = false;
     public bool EnableAmbientMotion { get; set; } = true;
     public bool IsSidebarCollapsed { get; set; } = false;
+    public HashSet<string> HiddenSidebarItems { get; set; } = [];
     public string LocalMusicSection { get; set; } = "Songs";
     public bool SkipRoamConfirmation { get; set; }
     public bool ExclusiveOutput { get; set; }
@@ -114,7 +115,12 @@ public class AppSettings
 
     public int LastPlayMode { get; set; } = 0;
     public AudioQuality Quality { get; set; } = AudioQuality.ExHigh;
-    public AudioQuality QQQuality { get; set; } = AudioQuality.ExHigh;
+    private AudioQuality _qqQuality = AudioQuality.ExHigh;
+    public AudioQuality QQQuality
+    {
+        get => _qqQuality;
+        set => _qqQuality = value.ForQqPreference();
+    }
     public bool ShowLyricsTranslation { get; set; } = true;
     public bool ShowLyricsRomanization { get; set; }
 
@@ -224,7 +230,6 @@ public static class AppSettingsService
                 settings.GamePrograms = PerformancePolicy.CleanNames(settings.GamePrograms);
                 settings.SongLyricOffsetSteps ??= [];
                 settings.SongSweepModes ??= [];
-                if (settings.QQQuality is AudioQuality.Sky or AudioQuality.Dolby) settings.QQQuality = AudioQuality.ExHigh;
             settings.SourceLocks ??= [];
             settings.RecentSync ??= [];
                 // Versions without a unit stored half-seconds. Preserve the

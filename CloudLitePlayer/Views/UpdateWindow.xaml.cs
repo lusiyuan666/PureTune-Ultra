@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Media.Imaging;
 using CloudLitePlayer.Services;
 
 namespace CloudLitePlayer.Views;
@@ -16,6 +17,9 @@ public partial class UpdateWindow : Window
     internal UpdateWindow(UpdateOffer offer, UpdateSession session)
     {
         InitializeComponent();
+        // The first ICO frame is sized for the title bar, not the larger mark in the header.
+        ProductMark.Source = Icon is BitmapFrame { Decoder: { } decoder }
+            ? decoder.Frames.MaxBy(frame => frame.PixelWidth) ?? Icon : Icon;
         _offer = offer;
         _session = session;
         var item = offer.Item;

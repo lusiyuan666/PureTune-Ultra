@@ -333,6 +333,16 @@ public partial class MainWindow
         Cover(0);
         Pump(400);
         Check(!_player.IsPlaying && _lastProgressSecond is >= 30 and <= 32 && !AnimatePlaybackBars, "Pause/seek restore");
+        var reopening = _player.SwitchQualityKeepingPositionAsync(track, wav, _player.Position, false, isLocalFile: true);
+        _player.Seek(TimeSpan.FromSeconds(52));
+        _player.Seek(TimeSpan.FromSeconds(33));
+        var openingTime = Stopwatch.StartNew();
+        while (!reopening.IsCompleted && openingTime.ElapsedMilliseconds < 5000) Pump(20);
+        Check(reopening.IsCompletedSuccessfully && reopening.Result && !_player.IsPlaying &&
+            !_player.PlayWhenReady && !_player.IsWaitingForSeek && !_player.GetResumePosition(track).HasValue &&
+            Math.Abs(_player.Position.TotalSeconds - 33) < .05 && _player.DecodedFormat.Contains("kHz"),
+            "Only the final seek must survive a paused source change");
+        Console.WriteLine("PASS paused quality change with two concurrent user seeks, decoder format and resume state");
         _player.TogglePlayPause();
         Pump(800);
         AssertAligned();
@@ -643,6 +653,14 @@ public partial class MainWindow
             Check(!HasBuffer(), "Cancelled prefetch left a file");
         }
         Console.WriteLine("PASS rejected truncated, oversized and cancelled audio buffers");
+        var seekWindow = new BassGaplessEngine.SeekWindow(0);
+        Check(seekWindow.Continue(11000, 1) && seekWindow.Continue(21000, 2) &&
+              seekWindow.Continue(32999, 2) && !seekWindow.Continue(33000, 2), "Seek stall timeout");
+        seekWindow = new(0);
+        for (int i = 1; i <= 5; ++i) Check(seekWindow.Continue(i * 11000, i), "Slow download is advancing");
+        Check(!seekWindow.Continue(60000, 6) && !new BassGaplessEngine.SeekWindow(0).Continue(5, -1),
+            "Seek deadline/cancellation");
+        Console.WriteLine("PASS bounded wait for an advancing stream, cancellation and stall deadline");
         _player.Seek(TimeSpan.FromSeconds(96));
         _player.PreloadNextUrl(track, "https://audio.invalid/next", prepare: ct =>
             BackgroundAudioBuffer.TryOpenAsync(_ => Task.FromResult(Audio(File.OpenRead(wav))), ct));

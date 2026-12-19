@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using CloudLitePlayer.Models;
+using CloudLitePlayer.Services;
 
 namespace CloudLitePlayer;
 
@@ -11,6 +12,77 @@ public partial class MainWindow
 {
     private Border? _lensSeat;
     private bool _lensUpdateQueued;
+
+    private void InitializeSidebarChoices()
+    {
+        _settings.HiddenSidebarItems ??= [];
+        AddChoice(NavRoamBtn, "歌曲漫游");
+        AddChoice(NavDiscoverBtn, "主页");
+        AddChoice(NavDailyBtn, "每日推荐");
+        AddChoice(NavLocalMusicBtn, "本地音乐");
+        AddChoice(NavDeviceBtn, "本机歌单");
+        AddChoice(NavCloudDiskBtn, "音乐云盘（仅网易云）");
+        AddChoice(NavStatsBtn, "最近播放");
+        AddChoice(NavLikedBtn, "我喜欢的音乐");
+        ApplySidebarChoices();
+
+        void AddChoice(Button target, string label)
+        {
+            var toggle = new CheckBox
+            {
+                Content = label, Tag = target,
+                IsChecked = !_settings.HiddenSidebarItems.Contains(target.Name),
+                Style = (Style)FindResource("MinimalToggleSwitchStyle"),
+                FontSize = 13, Margin = new Thickness(12, 7, 12, 7)
+            };
+            toggle.SetResourceReference(ForegroundProperty, "ThemeTextPrimary");
+            toggle.Click += SidebarChoice_Click;
+            SidebarChoices.Children.Add(toggle);
+        }
+    }
+
+    private void ApplySidebarChoices()
+    {
+        bool any = false, customized = false;
+        foreach (CheckBox toggle in SidebarChoices.Children)
+        {
+            var target = (Button)toggle.Tag;
+            bool available = target != NavCloudDiskBtn || _activeSource == MusicSource.Netease;
+            bool show = available && toggle.IsChecked == true;
+            toggle.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+            target.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            any |= show;
+            customized |= available && !show;
+        }
+        SidebarNavigation.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        ResetSidebarChoices.IsEnabled = customized;
+    }
+
+    private void SidebarChoice_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { Tag: Button target } toggle) return;
+        if (toggle.IsChecked == true) _settings.HiddenSidebarItems.Remove(target.Name);
+        else _settings.HiddenSidebarItems.Add(target.Name);
+        SaveSidebarChoices();
+    }
+
+    private void ResetSidebarChoices_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (CheckBox toggle in SidebarChoices.Children)
+        {
+            if (toggle.Visibility != Visibility.Visible) continue;
+            toggle.IsChecked = true;
+            _settings.HiddenSidebarItems.Remove(((Button)toggle.Tag).Name);
+        }
+        SaveSidebarChoices();
+    }
+
+    private void SaveSidebarChoices()
+    {
+        ApplySidebarChoices();
+        QueueSidebarLens();
+        AppSettingsService.SaveAsync(_settings);
+    }
 
     private void InitializeSidebarLens()
     {
@@ -88,6 +160,7 @@ public partial class MainWindow
 
     private void MoveSidebarLens(Control? target)
     {
+        if (target?.Visibility == Visibility.Collapsed) target = null;
         target?.ApplyTemplate();
         var seat = target?.Template?.FindName("LensSeat", target) as Border;
         if (seat == _lensSeat && seat != null) return;

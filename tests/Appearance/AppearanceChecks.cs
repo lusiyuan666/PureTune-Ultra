@@ -114,6 +114,468 @@ public partial class MainWindow
         pump(50);
     }
 
+    private void CheckAccountCaption()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var fields = new[] { "_nickname", "_isVip", "_vipLabel" }.Select(name => _qq.GetType().GetField(name, flags)!).ToArray();
+        var values = fields.Select(f => f.GetValue(_qq)).ToArray();
+        var state = _qq.GetType().GetProperty("NeedsLogin", flags)!;
+        bool expired = _qq.NeedsLogin;
+        var source = _settings.ActiveSource;
+        try
+        {
+            _settings.ActiveSource = MusicSource.QQ;
+            fields[0].SetValue(_qq, "测试用户");
+            fields[1].SetValue(_qq, true);
+            fields[2].SetValue(_qq, "年费超级会员");
+            state.SetValue(_qq, false);
+            RenderQQUserHeader(true);
+            UpdateLayout();
+            AssertLook(UserNameText.Text == "测试用户" && UserSubText.Text == "年费超级会员" &&
+                LogoutBtn.Visibility == Visibility.Visible, "QQ VIP caption");
+            fields[1].SetValue(_qq, false);
+            RenderQQUserHeader(true);
+            AssertLook(UserSubText.Text == "QQ 音乐", "QQ ordinary account caption");
+            state.SetValue(_qq, true);
+            RenderQQUserHeader(true);
+            AssertLook(UserSubText.Text.Contains("失效") && UserSubText.Text.Contains("扫码"), "account expiration hidden");
+            RenderQQUserHeader(false);
+            AssertLook(UserSubText.Text.Contains("扫码登录") && LogoutBtn.Visibility == Visibility.Collapsed, "signed-out caption");
+            _settings.ActiveSource = MusicSource.Netease;
+            var profile = new UserProfile { UserId=20, Nickname="测试账号", VipType=1 };
+            RenderUserHeader(profile);
+            AssertLook(UserSubText.Text == "黑胶 VIP", "Netease VIP caption");
+            profile.VipType=0;
+            RenderUserHeader(profile);
+            AssertLook(UserSubText.Text == "网易云音乐", "Netease ordinary account caption");
+        }
+        finally
+        {
+            for (int i=0; i<fields.Length; ++i) fields[i].SetValue(_qq, values[i]);
+            state.SetValue(_qq, expired);
+            _settings.ActiveSource = source;
+            if (source == MusicSource.QQ) RenderQQUserHeader(_qq.HasCookie);
+            else RenderUserHeader(_api.CurrentUser);
+        }
+        Console.WriteLine("PASS concise QQ and Netease user captions, sign-in prompts and expired session");
+    }
+
+    private void CheckSidebarChoices(Action<int> pump, Action<string> shot)
+    {
+        var source = _settings.ActiveSource;
+        var view = _activeViewKey;
+        var collapsed = _isSidebarCollapsed;
+        var choices = SidebarChoices.Children.Cast<CheckBox>().ToArray();
+        CheckBox Choice(Button button) => choices.Single(box => box.Tag == button);
+        void Toggle(CheckBox box)
+        {
+            box.IsChecked = !box.IsChecked;
+            box.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, box));
+        }
+        void Reset() => ResetSidebarChoices.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, ResetSidebarChoices));
+        void CheckSaved()
+        {
+            var timer = Stopwatch.StartNew();
+            do
+            {
+                pump(20);
+                if (_settings.HiddenSidebarItems.SetEquals(AppSettingsService.Load().HiddenSidebarItems)) return;
+            } while (timer.ElapsedMilliseconds < 3000);
+            throw new InvalidOperationException("sidebar choices not saved");
+        }
+        _settings.ActiveSource = MusicSource.QQ;
+        _activeViewKey = "discover";
+        UpdateNavIndicators();
+        pump(60);
+        var qq = choices.Where(c => c.Visibility == Visibility.Visible).ToArray();
+        AssertLook(qq.Length == 7 && qq.All(c => c.IsChecked == true) &&
+            !NavCloudDiskBtn.IsVisible && !ResetSidebarChoices.IsEnabled, "QQ defaults");
+        SettingsScroll.ScrollToVerticalOffset(SettingsScroll.VerticalOffset + SidebarChoices.TranslatePoint(new Point(), SettingsScroll).Y - 80);
+        pump(80);
+        shot("sidebar-choices");
+        var daily = NavDailyBtn.TranslatePoint(new Point(), SidebarContent).Y;
+        Toggle(Choice(NavDiscoverBtn));
+        CheckSaved();
+        AssertLook(!NavDiscoverBtn.IsVisible && _activeViewKey == "discover" && !SidebarLens.IsVisible &&
+            Math.Abs(daily - NavDailyBtn.TranslatePoint(new Point(), SidebarContent).Y - 40) < 1, "hidden current row left a gap or stale highlight");
+        SetSidebarCollapsed(true, animate:false);
+        foreach (var box in qq.Where(b => b.IsChecked == true)) Toggle(box);
+        pump(45);
+        AssertLook(!SidebarNavigation.IsVisible && SidebarChoices.IsVisible && ResetSidebarChoices.IsEnabled, "all hidden recovery");
+        _settings.ActiveSource = MusicSource.Netease;
+        UpdateNavIndicators();
+        pump(45);
+        AssertLook(NavCloudDiskBtn.IsVisible && Choice(NavCloudDiskBtn).IsVisible && !NavLocalMusicBtn.IsVisible, "platform-specific entry");
+        Toggle(Choice(NavCloudDiskBtn));
+        CheckSaved();
+        _settings.ActiveSource = MusicSource.QQ;
+        UpdateNavIndicators();
+        Reset();
+        CheckSaved();
+        AssertLook(qq.All(b => b.IsChecked == true && ((Button)b.Tag).IsVisible) && !NavCloudDiskBtn.IsVisible &&
+            !_settings.HiddenSidebarItems.Contains(NavDiscoverBtn.Name) && SidebarLens.IsVisible,
+            "restore QQ sidebar");
+        _settings.ActiveSource = MusicSource.Netease;
+        UpdateNavIndicators();
+        AssertLook(!NavCloudDiskBtn.IsVisible, "reset changed unavailable item");
+        Reset();
+        CheckSaved();
+        AssertLook(NavCloudDiskBtn.IsVisible && _settings.HiddenSidebarItems.Count == 0, "cloud restore");
+        _settings.ActiveSource = source;
+        _activeViewKey = view;
+        SetSidebarCollapsed(collapsed, animate:false);
+        UpdateNavIndicators();
+        SettingsScroll.ScrollToTop();
+        pump(60);
+        Console.WriteLine("PASS sidebar choices, hidden highlight, collapsed mode, all off, restore, persistence, QQ and Netease");
+    }
+
+    private static bool IsFlatIcon(Drawing art) => art switch
+    {
+        DrawingGroup group => group.Opacity == 1 && group.OpacityMask == null &&
+            group.Children.Count != 0 && group.Children.All(IsFlatIcon),
+        GeometryDrawing shape => (shape.Brush == null || shape.Brush is SolidColorBrush { Color.A: 255, Opacity: 1 }) &&
+            (shape.Pen == null || shape.Pen.Brush is SolidColorBrush { Color.A: 255, Opacity: 1 }),
+        _ => false
+    };
+
+    private static void CheckQualityIcon(ContentControl mark, string expected)
+    {
+        mark.ApplyTemplate();
+        var element = (FrameworkElement)mark.Template.FindName("QualityArtwork", mark);
+        AssertLook(Equals(mark.Content, expected) && mark.Width == 36 && mark.Height == 26 &&
+            element is { Width: 26, Height: 26, Effect: null }, $"unstable {expected} icon on {mark.Name}");
+
+        if (mark.Tag == null && expected is ("母带" or "Hi-Res"))
+        {
+            var icon = (DrawingImage)mark.FindResource(expected == "母带" ? "QualityVinyl" : "QualityHiRes");
+            AssertLook(element is Image { Stretch: Stretch.Uniform } image && image.Source == icon &&
+                icon.Drawing.Bounds == new Rect(0, 0, 26, 26) && IsFlatIcon(icon.Drawing), "stale or clipped master");
+            var layers = ((DrawingGroup)icon.Drawing).Children;
+            if (expected == "母带")
+                AssertLook(layers[0] is GeometryDrawing { Geometry: EllipseGeometry rim } &&
+                    rim.Center == new Point(13, 13) && rim.RadiusX == rim.RadiusY &&
+                    layers[^1] is GeometryDrawing { Geometry: EllipseGeometry spindle } &&
+                    spindle.Center == rim.Center && spindle.RadiusX < 2, "misaligned vinyl");
+            else
+                AssertLook(layers[1] is GeometryDrawing top && top.Geometry.FillContains(new Point(3.4, 5)) &&
+                    !top.Geometry.FillContains(new Point(14.5, 5.8)) &&
+                    layers[2] is GeometryDrawing bottom && !bottom.Geometry.FillContains(new Point(13, 13)) &&
+                    bottom.Geometry.FillContains(new Point(3, 13)) && bottom.Geometry.FillContains(new Point(21.45, 19.6)) &&
+                    !bottom.Geometry.FillContains(new Point(19.5, 19.6)), "Hi-Res counters clipped");
+            return;
+        }
+
+        var (fillKey, lineKey) = expected switch
+        {
+            "标准" => ("StandardShape", null), "较高" => ("HigherShape", null),
+            "HQ" or "SQ" or "HR" => (expected, "Wave"),
+            "全景" => ("PanoramaShape", "PanoramaLine"), "臻音" => (null, "SpatialLine"),
+            "环绕" => ("SkyShape", "SkyLine"), "臻音全景" => ("StageShape", "StageLine"),
+            "原音" => (null, "OriginalLine"), "音质" or "母带" or "Hi-Res" => ("AdjustShape", "AdjustLine"),
+            _ => throw new InvalidOperationException("Missing artwork for " + expected)
+        };
+        Geometry? Shape(string? suffix) => suffix == null ? null : (Geometry)mark.FindResource("Quality" + suffix);
+        var solid = (System.Windows.Shapes.Path)mark.Template.FindName("Silhouette", mark);
+        var line = (System.Windows.Shapes.Path)mark.Template.FindName("Line", mark);
+        AssertLook(element is Canvas { Background: null, Children.Count: 2 } &&
+            solid.Fill == mark.Foreground && line.Stroke == mark.Foreground &&
+            solid.Data == Shape(fillKey) && line.Data == Shape(lineKey), "background, stale path or wrong ink on " + expected);
+        if (lineKey != "Wave")
+        {
+            AssertLook(solid.RenderTransform.Value.IsIdentity, "stale letter placement on " + expected);
+            return;
+        }
+
+        var glyph = (GeometryGroup)solid.Data;
+        var box = solid.RenderTransform.TransformBounds(glyph.Bounds);
+        AssertLook(Math.Abs(box.Left + box.Right - 26) < .65 && box.Top > 2 && box.Bottom < line.Data.Bounds.Top - 1,
+            "letters and wave collide on " + expected);
+        if (expected == "HR")
+            AssertLook(glyph.Children[0] == mark.FindResource("QualityH") && glyph.FillContains(new Point(11, 4)) &&
+                !glyph.FillContains(new Point(14, 4)) && glyph.FillContains(new Point(17.5, 9.5)), "broken HR glyph");
+        else
+            AssertLook(glyph.Children[1] == mark.FindResource("QualityQ") &&
+                !glyph.FillContains(new Point(14.5, 5.5)) && glyph.FillContains(new Point(18, 9)) &&
+                glyph.FillContains(new Point(1, 1.5)) == (expected == "HQ"), "broken letter or Q tail on " + expected);
+    }
+
+    private void CheckQualityOptions()
+    {
+        CheckQualityIcon(OptMarkExHigh, "HQ");
+        CheckQualityIcon(OptMarkLossless, "SQ");
+        bool qq = QualTitleMaster.Text == "臻品母带";
+        CheckQualityIcon(OptMarkStandard, "标准");
+        CheckQualityIcon(OptMarkSpatial, qq ? "全景" : "臻音");
+        if (!qq)
+        {
+            CheckQualityIcon(OptMarkHigher, "较高");
+            CheckQualityIcon(OptMarkSky, "环绕");
+            CheckQualityIcon(OptMarkDolby, "臻音全景");
+        }
+        AssertLook(QualOptHiRes.Visibility == Visibility.Collapsed,
+            "offered HR for a QQ song or an unrelated platform");
+        CheckQualityIcon(OptMarkMaster, qq ? "Hi-Res" : "母带");
+        AssertLook(qq || QualTitleMaster.Text == "超清母带", "wrong master name");
+    }
+
+    private void CheckNeteaseGrades(Action<Button> click, Action<int> pump)
+    {
+        var preference = _settings.Quality;
+        var track = new TrackItem { Id = 401, Source = MusicSource.Netease, Name = "独立文件",
+            ReportedTiers = (1 << (int)AudioQuality.HiRes) | (1 << (int)AudioQuality.Lossless),
+            HiResSampleRate = 88200 };
+        var standard = new TrackItem { Id = 402, Source = MusicSource.Netease, Name = "无独立文件",
+            ReportedTiers = 1 << (int)AudioQuality.Lossless };
+        _settings.Quality = AudioQuality.Master;
+        _player.SetQueueAndSelect([track, standard], track);
+        _actualQualityTrackId = track.Id;
+        _actualQualitySource = _playingSource = MusicSource.Netease;
+        _actualTrackQuality = null;
+        UpdateQualityBadgeTexts();
+        AssertLook(MiniQualityMark.Tag != null && BigQualityMark.Tag != null, "unconfirmed vinyl");
+        CheckQualityIcon(MiniQualityMark, "母带");
+        _actualTrackQuality = AudioQuality.Master;
+        UpdateQualityBadgeTexts();
+        click(MiniQualityBadge);
+        pump(340);
+        AssertLook(QualOptHiRes.IsVisible && QualTitleMaster.Text == "超清母带" &&
+            QualBadgeTextMaster.Text == "当前播放" && QualSubHiRes.Text.Contains("88.2") &&
+            OptMarkHiRes.ActualHeight == OptMarkMaster.ActualHeight, "Netease HR metadata or master");
+        CheckQualityIcon(OptMarkHiRes, "HR");
+        CheckQualityIcon(OptMarkMaster, "母带");
+        CheckQualityIcon(MiniQualityMark, "母带");
+        CheckQualityIcon(BigQualityMark, "母带");
+        _playingSource = MusicSource.QQ;
+        UpdateQualityBadgeTexts();
+        CheckQualityIcon(MiniQualityMark, "Hi-Res");
+        CheckQualityIcon(BigQualityMark, "Hi-Res");
+        _playingSource = MusicSource.Netease;
+        _actualTrackQuality = AudioQuality.HiRes;
+        UpdateQualityBadgeTexts();
+        CheckQualityIcon(MiniQualityMark, "HR");
+        CheckQualityIcon(BigQualityMark, "HR");
+        AssertLook(QualBadgeTextHiRes.Text == "当前播放" && CheckMaster.IsVisible &&
+            !CheckHiRes.IsVisible, "preferred master and actual HR");
+        CloseQualityMenu();
+        pump(215);
+        _settings.Quality = AudioQuality.HiRes;
+        _player.SetQueueAndSelect([standard, track], standard);
+        UpdateQualityBadgeTexts();
+        click(MiniQualityBadge);
+        pump(330);
+        AssertLook(!QualOptHiRes.IsVisible && !CheckHiRes.IsVisible && !CanOfferHiRes(MusicSource.Netease),
+            "previous song's HR leaked after switching");
+        CheckQualityIcon(MiniQualityMark, "音质");
+        _actualQualityTrackId = standard.Id;
+        _actualTrackQuality = AudioQuality.ExHigh;
+        UpdateQualityBadgeTexts();
+        CheckQualityIcon(MiniQualityMark, "HQ");
+        AssertLook(!QualOptHiRes.IsVisible && QualBadgeTextExHigh.Text == "当前播放", "fallback created HR");
+        _actualTrackQuality = AudioQuality.HiRes;
+        UpdateQualityBadgeTexts();
+        pump(45);
+        AssertLook(QualOptHiRes.IsVisible && CheckHiRes.IsVisible &&
+            !QualSubHiRes.Text.Contains("88.2"), "confirmed HR unavailable or stale rate");
+        CheckQualityIcon(MiniQualityMark, "HR");
+        CloseQualityMenu();
+        pump(210);
+        foreach (var (tier, name) in new[]
+        {
+            (AudioQuality.Standard, "标准"), (AudioQuality.Higher, "较高"),
+            (AudioQuality.ExHigh, "HQ"), (AudioQuality.Lossless, "SQ"),
+            (AudioQuality.HiRes, "HR"), (AudioQuality.Spatial, "臻音"),
+            (AudioQuality.Dolby, "臻音全景"), (AudioQuality.Sky, "环绕"), (AudioQuality.Master, "母带")
+        })
+        {
+            _actualTrackQuality = tier;
+            UpdateQualityBadgeTexts();
+            CheckQualityIcon(MiniQualityMark, name);
+            CheckQualityIcon(BigQualityMark, name);
+        }
+        _settings.Quality = preference;
+        _actualTrackQuality = null;
+        Console.WriteLine("PASS Netease vinyl, QQ master, plain HR, distinct file, missing tier, actual fallback and switching");
+    }
+
+    private void CheckMiniCredits(Action<int> pump)
+    {
+        var pair = new TrackItem { Name = "晴天来信", Artists = "林夏 / 许星" };
+        var longSong = new TrackItem
+        {
+            Name = "在夏天结束之前再听一遍这首歌（特别现场录音版）",
+            Artists = "春天的城市乐团 / 山海交响乐团 / A Very Long Artist Name",
+            Source = MusicSource.QQ, IsImported = true
+        };
+        Rect Bounds(FrameworkElement element) => new(element.TranslatePoint(new Point(), NormalPlayerControls), element.RenderSize);
+        void Show(TrackItem song)
+        {
+            SetMiniCredits(song);
+            UpdateLayout();
+            var title = Bounds(MiniTitleText);
+            var artist = Bounds(MiniArtistText);
+            AssertLook(title.Width > 0 && artist.Width > 0, "missing credits");
+            if (MiniCredits.Stacked)
+                AssertLook(MiniTitleText.FontWeight == FontWeights.Normal && MiniArtistText.FontWeight == FontWeights.Normal &&
+                    !MiniDivider.IsVisible && title.Bottom <= artist.Top + 1 &&
+                    Math.Abs(Bounds(MiniTitleGroup).Left + MiniTitleGroup.ActualWidth/2 - artist.Left - artist.Width/2) < 2,
+                    "stacked title and artist should be centered, without a divider");
+            else
+                AssertLook(MiniTitleText.FontWeight == FontWeights.SemiBold && MiniArtistText.FontWeight == FontWeights.Normal &&
+                    MiniDivider.IsVisible && MiniDivider.Text == "–" && title.Right < artist.Left &&
+                    Math.Abs(title.Top + title.Height/2 - artist.Top - artist.Height/2) < 2 &&
+                    Bounds(MiniCredits).Top + MiniCredits.ActualHeight/2 > Bounds(MiniCreditsSlot).Top + MiniCreditsSlot.ActualHeight/2 + 2,
+                    "wide credits should share a lower baseline with a dash");
+            foreach (var label in new[] { title, artist })
+            {
+                AssertLook(IsLyricsEntry(new Point(label.Left + 1, label.Top + label.Height/2)), "credit must open lyrics");
+                foreach (var neighbor in new FrameworkElement[] { CurrentTimeText, TotalTimeText, MiniProgressTrack })
+                {
+                    var overlap = Rect.Intersect(label, Bounds(neighbor));
+                    AssertLook(overlap.IsEmpty || overlap.Width < 1 || overlap.Height < 1, "credit covers " + neighbor.Name);
+                }
+            }
+            AssertLook(MiniTitleText.ToolTip as string == song.Name && MiniArtistText.ToolTip is string tip &&
+                tip.Contains(song.Artists), "truncated tooltips");
+        }
+        AssertLook(MiniTitleText.FontSize > 12.5 && MiniArtistText.FontSize > 10.5 &&
+            MiniTitleText.TextTrimming == TextTrimming.CharacterEllipsis &&
+            MiniArtistText.TextTrimming == TextTrimming.CharacterEllipsis, "credit fonts or trimming");
+        foreach (int width in new[] { 920, 960, 1027, 1028, 1038, 1039, 1060, 1160, 1640, 920, 1160 })
+        {
+            Width = width;
+            pump(30);
+            UpdateTopBarCompactLayout();
+            Show(longSong);
+            AssertLook(MiniCredits.Stacked == (MiniCreditsSlot.ActualWidth < 200), "stale layout across resize");
+            AssertLook(MiniImported.IsVisible && !Bounds(MiniImported).IntersectsWith(Bounds(MiniArtistText)), "source badge overlaps artist");
+            double sharedTitle = MiniTitleGroup.ActualWidth, sharedArtist = MiniArtistGroup.ActualWidth;
+            Show(new TrackItem { Name = "夜", Artists = longSong.Artists });
+            AssertLook(MiniCredits.Stacked || MiniArtistGroup.ActualWidth > sharedArtist, "artist could not use spare width");
+            Show(new TrackItem { Name = longSong.Name, Artists = "星" });
+            AssertLook(MiniCredits.Stacked || MiniTitleGroup.ActualWidth > sharedTitle, "title could not use spare width");
+            Show(pair);
+            var people = MiniArtistText.Inlines.OfType<System.Windows.Documents.Run>().Where(x => x.Tag is ArtistRef).ToList();
+            AssertLook(people.Count == 2 && people[1].Tag == pair.ArtistList[1] &&
+                MiniArtistText.InputHitTest(new Point(5, MiniArtistText.ActualHeight/2)) == people[0], "artist link target");
+        }
+        Width = 1160;
+        pump(40);
+        SetMiniCredits(new TrackItem { Name = "无署名" });
+        AssertLook(MiniArtistGroup.Visibility == Visibility.Collapsed && !MiniArtistText.Inlines.Any(), "empty artist separator");
+        SetMiniCredits(null);
+        AssertLook(MiniArtistGroup.IsVisible && MiniArtistText.Text == "选择歌曲开始聆听" &&
+            MiniArtistText.ToolTip == null && MiniImported.DataContext == null, "stale credits");
+        Console.WriteLine("PASS credit line, collaboration links, source badge, independent trimming and time bounds across nine widths and reverse resize");
+    }
+
+    private void CheckDeviceLayout(Action<int> pump, Action<Button> click, Action<string> shot)
+    {
+        var previous = (_deviceBook, _mixKey, _activeViewKey, Width, Height);
+        try
+        {
+            Width = 920;
+            Height = 600;
+            _activeViewKey = "device_lists";
+            UpdateNavIndicators();
+            _deviceBook = new DeviceBook(1, []);
+            RenderDevice();
+            pump(250);
+            AssertLook(DeviceBar.IsVisible && !DeviceSelector.IsVisible && !HeroActionRow.IsVisible && !TrackColumns.IsVisible &&
+                DeviceName.Style == FindResource("PanelInput"), "empty mix actions");
+            shot("device-empty");
+            var empty = new DeviceList(Guid.NewGuid(), "未添加歌曲", []);
+            var full = DevicePlaylistStore.Append(new DeviceList(Guid.NewGuid(), new string('歌', 38), []),
+                Enumerable.Range(1, 48).Select(i => new TrackItem
+                {
+                    Id = i, ExternalId = $"test{i}", Source = MusicSource.QQ, Name = $"第{i}场演出",
+                    Artists = $"音量乐团{i} / 黎夏 / 远方交响乐团 / 音乐学院合唱团", DurationMs = 210000
+                }));
+            _deviceBook = new DeviceBook(1, [empty, full]);
+            RenderDevice();
+            pump(160);
+            AssertLook(DeviceSelector.IsVisible && DeviceSelector.Style == FindResource("PreferencePicker") &&
+                DeviceSelector.SelectedIndex == 0 && !HeroActionRow.IsVisible, "empty named mix");
+            DeviceSelector.SelectedIndex = 1;
+            pump(300);
+            AssertLook(_mixKey == full.Key && Equals(DeviceSelector.ToolTip, full.Name) &&
+                MultiTracks.IsVisible && TrackColumns.IsVisible && TracksListBox.Items.Count == full.Songs.Count, "mix picker and actions");
+
+            TextBlock ArtistsAt(int index)
+            {
+                var row = (ListBoxItem)TracksListBox.ItemContainerGenerator.ContainerFromIndex(index);
+                var host = FindDescendant<ContentPresenter>(row)!;
+                var label = (TextBlock)TracksListBox.ItemTemplate.FindName("RowArtists", host);
+                var track = (TrackItem)row.DataContext;
+                AssertLook(label.TextTrimming == TextTrimming.CharacterEllipsis && Equals(label.ToolTip, track.Artists) &&
+                    label.Text == track.Artists && label.Inlines.Count(x => x.Tag is ArtistRef) == 4, "collaborator list " + index);
+                return label;
+            }
+
+            var artists = ArtistsAt(0);
+            var run = artists.Inlines.FirstInline!;
+            AssertLook(artists.InputHitTest(new Point(4, artists.ActualHeight/2)) == run &&
+                ItemsControl.ContainerFromElement(TracksListBox, run) is ListBoxItem, "clickable artist to row");
+            shot("device-long");
+            var scroll = FindDescendant<ScrollViewer>(TracksListBox)!;
+            var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+            run.RaiseEvent(wheel);
+            pump(390);
+            AssertLook(wheel.Handled && scroll.VerticalOffset > 1, "wheel over a linked artist");
+            click(MultiTracks);
+            pump(180);
+            click(BatchAll);
+            AssertLook(BatchActive && SelectedBatch().Count == full.Songs.Count, "multi-select artist rows");
+            scroll.ScrollToBottom();
+            pump(240);
+            ArtistsAt(full.Songs.Count - 1);
+            CloseBatch();
+            DeviceSelector.SelectedIndex = 0;
+            pump(180);
+            AssertLook(!HeroActionRow.IsVisible && TracksListBox.Items.Count == 0, "switch back to empty mix");
+            Console.WriteLine("PASS device playlists, empty actions, long collaborators, wheel on artist, multi-select and recycled rows");
+        }
+        finally
+        {
+            if (BatchActive) CloseBatch();
+            (_deviceBook, _mixKey, _activeViewKey, Width, Height) = previous;
+            pump(180);
+        }
+    }
+
+    private void CheckCompactLyrics(Action<int> pump, Action<string> shot)
+    {
+        var previous = (Width, Height, BigTitleText.Text);
+        Rect Bounds(FrameworkElement e) => new(e.TranslatePoint(new Point(), RootGrid), e.RenderSize);
+        try
+        {
+            Width = 920;
+            Height = 600;
+            BigTitleText.Text = "双行歌名与加长演唱会特别版本，致我们青春的一封长信（第二乐章）";
+            pump(270);
+            ToggleQualityMenu(BigQualityBadge, MusicSource.Netease);
+            pump(320);
+            double toolbar = Bounds(ImmersiveTopBar).Bottom;
+            AssertLook(Bounds(BigCoverStage).Top >= toolbar && Bounds(ImmersiveLeftColumn).Bottom <= RootGrid.ActualHeight + 1,
+                "compact lyrics cover overlaps controls");
+            AssertLook(Bounds(QualityCard).Bottom < Bounds(BigQualityBadge).Top && Bounds(QualityCard).Top >= toolbar - 1 &&
+                QualityScroll.ScrollableHeight > 0, "compact quality menu covers trigger or toolbar");
+            shot("compact-lyrics-quality");
+            QualityScroll.ScrollToBottom();
+            pump(150);
+            AssertLook(Bounds(QualOptStandard).Bottom <= Bounds(QualityScroll).Bottom + 1 &&
+                Bounds(QualOptStandard).Top >= Bounds(QualityScroll).Top, "last quality unreachable");
+            Console.WriteLine("PASS compact lyrics toolbar, wrapped title, quality anchor and scroll to last option");
+        }
+        finally
+        {
+            CloseQualityMenu();
+            (Width, Height, BigTitleText.Text) = previous;
+            pump(270);
+        }
+    }
+
     private void CheckPlaylistCoverSwitch(Action<int> pump)
     {
         static string Artwork(long id, byte shade)
@@ -217,10 +679,8 @@ public partial class MainWindow
             Name=$"测试歌曲 {i}", DurationMs=182000+i*1000, Artists="PureTune", ExternalId="test"+i }).ToList();
         var song=rows[0];
         _player.SetQueueAndSelect(rows,song);
-        MiniTitleText.Text=song.Name;
-        MiniArtistPlaceholder.Visibility=Visibility.Collapsed;
+        SetMiniCredits(song);
         TotalTimeText.Text=song.DurationText;
-        MiniArtistsControl.ItemsSource=song.ArtistList;
         UpdateBigLikeVisual(song);
         UpdateQualityBadgeTexts();
         pump(70);
@@ -263,6 +723,7 @@ public partial class MainWindow
         AssertLook(QualOptMaster.ToolTip == null && QualityHelp.IsVisible &&
                    new[]{CheckMaster,CheckSpatial,CheckHiRes,CheckLossless,CheckExHigh,CheckStandard}.Count(e=>e.IsVisible)==1,
                    "quality hint and selected tier");
+        CheckQualityOptions();
         CaptureQuality("quality.png");
         string lockKey = DevicePlaylistStore.Key(song);
         bool oldLock = _settings.SourceLocks.Contains(lockKey);
@@ -279,6 +740,7 @@ public partial class MainWindow
         UpdateQualityPopupForSource(MusicSource.Netease);
         pump(65);
         AssertLook(!RecordingLock.IsVisible, "wrong platform offered the current track lock");
+        CheckQualityOptions();
         CaptureQuality("quality-netease.png");
         UpdateQualityPopupForSource(MusicSource.QQ);
         Console.WriteLine("PASS quality switch on/off, selected tier and platform isolation");
@@ -300,6 +762,7 @@ public partial class MainWindow
             pump(325);
             AssertLook(QualityTint.Background is SolidColorBrush fill && (fill.Color.R>128)==light && fill.Color.A<255 &&
                        QualTitleMaster.Foreground is SolidColorBrush ink && (ink.Color.R<128)==light, "quality contrast");
+            CheckQualityOptions();
             CaptureQuality(light ? "quality-light.png" : "quality-dark.png");
             CloseQualityMenu();
             pump(210);
@@ -369,13 +832,40 @@ public partial class MainWindow
         AssertLook(CheckLossless.Visibility == Visibility.Visible && CheckExHigh.Visibility == Visibility.Collapsed &&
                    QualBadgeTextExHigh.Text == "当前播放" && QualBadgeTextLossless.Text != "当前播放",
                    "source fallback must not move the preferred tier");
+        _settings.QQQuality=AudioQuality.HiRes;
+        AssertLook(_settings.QQQuality == AudioQuality.Master, "legacy QQ Hi-Res preference");
+        _qualityFallback=(AudioQuality.Master, "QQ 当前音源文件不可用（404）");
+        _actualTrackQuality=AudioQuality.Lossless;
+        UpdateQualityBadgeTexts();
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        CheckQualityIcon(MiniQualityMark, "SQ");
+        AssertLook(QualityPlaybackStatus.Text.Contains("404") && QualBadgeTextLossless.Text=="当前播放" &&
+            QualOptHiRes.Visibility == Visibility.Collapsed && CheckMaster.Visibility == Visibility.Visible,
+            "missing Hi-Res file should show SQ and why");
+        _actualTrackQuality=AudioQuality.Master;
+        UpdateQualityBadgeTexts();
+        CheckQualityIcon(MiniQualityMark, "Hi-Res");
+        CheckQualityIcon(BigQualityMark, "Hi-Res");
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        AssertLook(QualBadgeTextMaster.Text == "当前播放" && QualTitleMaster.Text == "臻品母带" &&
+            QualOptHiRes.Visibility == Visibility.Collapsed, "gold badge must correspond to QQ master");
+        UpdateQualityPopupForSource(MusicSource.Netease);
+        AssertLook(QualOptHiRes.Visibility == Visibility.Collapsed && Equals(OptMarkMaster.Content, "母带") &&
+            QualTitleMaster.Text == "超清母带", "Netease master or unrelated HR row");
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        AssertLook(MiniQualityMark.Tag==null && BigQualityMark.Tag==null &&
+            !MiniQualityBadge.ToolTip.ToString()!.Contains("404"), "stale fallback on successful recheck");
         _actualTrackQuality=null;
-        foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master})
+        _qualityFallback=default;
+        foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.Lossless,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master})
         {
             _settings.QQQuality=q;
             UpdateQualityBadgeTexts();
-            AssertLook(Equals(MiniQualityMark.Content,QualitySymbol(q,MusicSource.QQ)) &&
-                Equals(MiniQualityMark.Content,BigQualityMark.Content),"selected quality "+q);
+            var expected = QualitySymbol(q.ForQqPreference(), MusicSource.QQ);
+            if (q is AudioQuality.HiRes or AudioQuality.Master) AssertLook(MiniQualityMark.Tag != null && BigQualityMark.Tag != null,
+                "unconfirmed preference displayed in gold");
+            CheckQualityIcon(MiniQualityMark, expected);
+            CheckQualityIcon(BigQualityMark, expected);
         }
         _settings.QQQuality=saveQ;
         click(MiniAddBtn);
@@ -384,14 +874,18 @@ public partial class MainWindow
         pump(80);
         AssertLook(AddToPlaylistPopup.IsOpen && !MiniAddCard.IsVisible && ReferenceEquals(song,_editSong),"playlist submenu");
         AddToPlaylistPopup.IsOpen=false;
+        CheckNeteaseGrades(click, pump);
         _player.SetQueueAndSelect([local],local);
         UpdateQualityBadgeTexts();
         click(MiniAddBtn);
         pump(50);
         AssertLook(!MiniLikeBtn.IsEnabled && MiniCollectBtn.IsEnabled && Equals(MiniQualityMark.Content,"原音"),"local player controls");
         ClosePlayerFlyouts();
-        Console.WriteLine("PASS recent local and cloud fixtures, quality marks, plus menu");
+        CheckQualityIcon(MiniQualityMark, "原音");
+        CheckQualityIcon(BigQualityMark, "原音");
+        Console.WriteLine("PASS recent local and cloud fixtures, shared HQ/SQ vectors, local fallback, plus menu");
         CheckPlaylistCoverSwitch(pump);
+        CheckDeviceLayout(pump, click, shot);
         _activeViewKey="daily_recommend";
         UpdateNavIndicators();
         _player.ClearQueue();
@@ -463,13 +957,37 @@ public partial class MainWindow
                    groups.Children.OfType<Border>().Count(c => c.CacheMode is BitmapCache { RenderAtScale: 1 }) >= 7,
                    "settings must cache individual cards, not the whole scroll viewport");
         CheckPreferenceCache(true);
+        CheckAccountCaption();
+        CheckSidebarChoices(pump,shot);
         CheckPanelScroll(SettingsScroll,pump);
         SettingsQQQualityBtn.BringIntoView();
         pump(130);
+        var savedNe = _settings.Quality;
+        var savedQq = _settings.QQQuality;
+        _settings.Quality = AudioQuality.HiRes;
+        _settings.QQQuality = AudioQuality.Lossless;
+        RefreshQualitySettings();
+        pump(85);
+        CheckQualityIcon(SettingsQQQualityMark, "SQ");
+        CheckQualityIcon(SettingsNeteaseQualityMark, "HR");
+        AssertLook(SettingsQQQualityLabel.Text == "无损" && SettingsNeteaseQualityLabel.Text == "高解析无损" &&
+            System.Windows.Automation.AutomationProperties.GetName(SettingsQQQualityBtn).Contains("SQ 无损") &&
+            SettingsNeteaseQualityLabel.ActualWidth >= 5 * SettingsNeteaseQualityLabel.FontSize &&
+            SettingsQQQualityBtn.ActualWidth == SettingsNeteaseQualityBtn.ActualWidth,
+            "preference labels duplicate their badges, clip or lose their accessible names");
+        shot("quality-preferences");
+        _settings.Quality = _settings.QQQuality = AudioQuality.Master;
+        RefreshQualitySettings();
+        CheckQualityIcon(SettingsQQQualityMark, "Hi-Res");
+        CheckQualityIcon(SettingsNeteaseQualityMark, "母带");
+        _settings.QQQuality = savedQq;
+        _settings.Quality = savedNe;
+        RefreshQualitySettings();
         click(SettingsQQQualityBtn);
         pump(300);
         AssertLook(_qualityAnchor == SettingsQQQualityBtn && QualityReflection.Visual == SettingsOverlay &&
-                   _qualityLight == IsCurrentThemeLight, "settings quality theme");
+                   _qualityLight == IsCurrentThemeLight && QualTitleExHigh.Text == "高品质" &&
+            QualTitleLossless.Text == "无损品质", "settings quality theme or duplicate QQ labels");
         CloseQualityMenu();
         pump(230);
         AssertLook(AdaptiveCard.IsChecked == true && _settings.Profile == PowerProfile.Adaptive, "adaptive default");
@@ -830,6 +1348,7 @@ public partial class MainWindow
         }
         ChangeLook(saved with { LyricsBackdrop="Artwork", LyricsMode="Light", LyricsHighlight="Cover" });
         pump(240);
+        CheckCompactLyrics(pump, shot);
         foreach (bool light in new[] {false,true})
         {
             var restore=Look;
@@ -839,7 +1358,8 @@ public partial class MainWindow
             pump(315);
             AssertLook(_qualityLight == light && QualityReflection.Visual == ImmersiveLyricsLayer &&
                        QualityTint.Background is SolidColorBrush tint && (tint.Color.R>128)==light,
-                       "independent lyrics quality palette");
+                       $"independent lyrics quality palette expected={light} menu={_qualityLight} color={QualityTint.Background} active={_qualityAnchor != null}");
+            CheckQualityOptions();
             shot(light ? "lyrics-quality-light" : "lyrics-quality-dark");
             CloseQualityMenu();
             pump(220);
@@ -992,6 +1512,7 @@ public partial class MainWindow
         var normal = new AppearanceProfile { Glass="High", Motion=true, Background="Flow", Accent="#FA2D48", LyricsMode="Light" };
         ChangeLook(normal);
         Pump(330);
+        CheckMiniCredits(ms=>Pump(ms));
         foreach(var width in new[]{920,1060,1160,1640})
         {
             Width=width;
@@ -1224,6 +1745,7 @@ public partial class MainWindow
             UpdateLayout();
             latencies.Add(Stopwatch.GetElapsedTime(tick).TotalMilliseconds);
             Pump(24);
+            AssertLook(VolumeCard.IsVisible && _volumeAnchor == MuteBtn, $"volume interrupted before second click {i}");
             Click(MuteBtn);
             AssertLook(!VolumeCard.IsVisible && VolumeReflection.Visual==null,"close during animation");
         }

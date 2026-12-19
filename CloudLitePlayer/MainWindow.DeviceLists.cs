@@ -46,7 +46,8 @@ public partial class MainWindow
         _mixKey = list?.Key ?? Guid.Empty;
         var songs = list?.Songs.Select(s => s.ToTrackItem()).ToList() ?? [];
         var counts = songs.GroupBy(t => t.Source).Select(g => $"{(g.Key == MusicSource.Local ? "本地" : PlatformName(g.Key))} {g.Count()}");
-        string summary = songs.Count == 0 ? "在歌曲的添加菜单中选择「本机歌单」，无需绑定平台" :
+        string summary = list == null ? "输入名称新建歌单，或导入已有备份" :
+            songs.Count == 0 ? "在歌曲的添加菜单中选择「本机歌单」，无需绑定平台" :
             string.Join(" · ", counts) + "　仅保存在这台电脑";
         if (!onlyRows)
         {
@@ -59,6 +60,7 @@ public partial class MainWindow
             DeviceName.Text = "";
         }
         else ViewSubtitleText.Text = summary;
+        HeroActionRow.Visibility = TrackColumns.Visibility = songs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ReplaceCurrentTracks(songs);
     }
 

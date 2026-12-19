@@ -11,13 +11,14 @@ namespace CloudLitePlayer;
 public partial class MainWindow
 {
     private MusicSource _qualityPopupSource = MusicSource.Netease;
+    private TrackItem? _qualityLookupTrack;
+    private CancellationTokenSource? _qualityLookupCts;
 
     private AudioQuality GetPreferredQuality(MusicSource source)
     {
         if (source == MusicSource.Local) return AudioQuality.Standard;
-        var q = source == MusicSource.QQ ? _settings.QQQuality : _settings.Quality;
-        if (source == MusicSource.QQ && q is AudioQuality.Higher or AudioQuality.Sky or AudioQuality.Dolby)
-            return AudioQuality.ExHigh;
+        if (source == MusicSource.QQ) return _settings.QQQuality;
+        var q = _settings.Quality;
         return Enum.IsDefined(q) ? q : AudioQuality.ExHigh;
     }
 
@@ -27,26 +28,76 @@ public partial class MainWindow
         AudioQuality.Higher when source == MusicSource.Netease => "较高",
         AudioQuality.ExHigh or AudioQuality.Higher => "HQ",
         AudioQuality.Lossless => "SQ",
-        AudioQuality.HiRes => "Hi-Res",
+        AudioQuality.Master => source == MusicSource.QQ ? "Hi-Res" : "母带",
+        AudioQuality.HiRes => "HR",
         AudioQuality.Spatial => source == MusicSource.QQ ? "全景" : "臻音",
         AudioQuality.Sky => "环绕",
-        AudioQuality.Dolby => "全景",
-        AudioQuality.Master => "母带",
+        AudioQuality.Dolby => "臻音全景",
         _ => "音质"
     };
+
+    private AudioQuality? CurrentPlaybackQuality(TrackItem? song) =>
+        song != null && _actualQualityTrackId == song.Id && _actualQualitySource == song.Source &&
+        _qualityCloud == (song.CloudSongId, song.CloudOwnerId) ? _actualTrackQuality : null;
+
+    private bool CanOfferHiRes(MusicSource source) =>
+        source == MusicSource.Netease &&
+        _player.CurrentTrack is { Source: MusicSource.Netease, CloudSongId: 0 } song &&
+        ((song.ReportedTiers & (1 << (int)AudioQuality.HiRes)) != 0 ||
+         (_playingSource == source && CurrentPlaybackQuality(song) == AudioQuality.HiRes));
+
+    // Only fill gaps for the open menu. Normal search/playlist rows already carry these fields.
+    private async Task CheckMissingTiersAsync(MusicSource source, TrackItem? track)
+    {
+        if (_qualityAnchor == null || _qualityPopupSource != source ||
+            ReferenceEquals(_qualityLookupTrack, track)) return;
+        _qualityLookupCts?.Cancel();
+        _qualityLookupTrack = track;
+        if (source != MusicSource.Netease || CanOfferHiRes(source) ||
+            track is not { Source: MusicSource.Netease, CloudSongId: 0, Id: > 0, ReportedTiers: 0 }) return;
+
+        using var check = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        _qualityLookupCts = check;
+        long session = _api.SessionRevision;
+        try
+        {
+            var (tiers, rate) = await _api.GetSongTiersAsync(track.Id, check.Token);
+            if (tiers == 0 || check.IsCancellationRequested || _isReallyExiting ||
+                session != _api.SessionRevision || !ReferenceEquals(track, _player.CurrentTrack) ||
+                _qualityAnchor == null || _qualityPopupSource != source) return;
+            track.ReportedTiers = tiers;
+            track.HiResSampleRate = rate;
+            UpdateQualityPopupForSource(source);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is System.Net.Http.HttpRequestException or
+            System.Text.Json.JsonException or System.IO.IOException or InvalidOperationException)
+        {
+            DiagnosticLogger.Warn("Quality", $"NetEase tier details unavailable ({error.GetType().Name})");
+        }
+        finally
+        {
+            if (ReferenceEquals(_qualityLookupCts, check)) _qualityLookupCts = null;
+        }
+    }
 
     private string QualityStatus(MusicSource source)
     {
         var song = _player.CurrentTrack;
         if (song == null || song.Source != source) return "";
         if (song.IsLocal) return "本地音乐 · 原文件音质";
-        if (_actualQualityTrackId != song.Id || _qualityCloud != (song.CloudSongId, song.CloudOwnerId) || _actualQualitySource != source || _actualTrackQuality is not { } quality)
+        if (CurrentPlaybackQuality(song) is not { } quality)
             return "实际音质待音源确认";
         var status = $"实际播放 · {PlatformName(_playingSource)} · {quality.ToDisplayName(_playingSource)}";
         if (_playingSource != source) return status + "\n原音源不可用，已切换平台";
-        if (quality == GetPreferredQuality(source)) return status;
-        return status + (_qualityChangeCts != null ? "\n正在切换音质" :
-            "\n实际与首选不同，可能受曲目、账号权限或解码支持限制");
+        var preferred = GetPreferredQuality(source);
+        if (quality == preferred) return status;
+        if (_qualityChangeCts != null) return status + "\n正在切换音质";
+        if (_qualityFallback.Requested == preferred && _qualityFallback.Reason is { } reason)
+            return status + "\n" + reason;
+        if (preferred == AudioQuality.HiRes && song.ReportedTiers != 0 && !CanOfferHiRes(source))
+            return status + "\n本曲未列出独立 HR 音源";
+        return status + "\n首选音质暂不可用，已按可用档位播放";
     }
 
     private void UpdateQualityBadgeTexts()
@@ -59,9 +110,16 @@ public partial class MainWindow
         string tip = local ? "本地音乐 · 按原文件音质播放" :
             $"{PlatformName(source)} · 已选 {quality.ToDisplayName(source)}" +
             (actual.Length == 0 ? "" : "\n" + actual) + "\n点击切换音质";
-        var confirmed = song != null && _actualQualityTrackId == song.Id && _qualityCloud == (song.CloudSongId, song.CloudOwnerId) && _actualQualitySource == source && _actualTrackQuality.HasValue;
-        MiniQualityMark.Content = BigQualityMark.Content = local ? "原音" :
-            confirmed ? QualitySymbol(_actualTrackQuality!.Value, _playingSource) : QualitySymbol(quality, source);
+        var playing = CurrentPlaybackQuality(song);
+        // Only a confirmed master gets the provider's artwork. A preference stays neutral.
+        string symbol = local ? "原音" : playing is { } tier
+            ? QualitySymbol(tier, _playingSource)
+            : quality == AudioQuality.HiRes && !CanOfferHiRes(source) ? "音质" : QualitySymbol(quality, source);
+        MiniQualityMark.Tag = BigQualityMark.Tag = playing == null && quality == AudioQuality.Master ? "Pending" : null;
+        MiniQualityMark.Content = BigQualityMark.Content = symbol;
+        if (playing is AudioQuality.Master or AudioQuality.HiRes &&
+            _player.DecodedFormat is { Length: > 0 } format)
+            tip += "\n音源格式 · " + format;
         BigQualityBadge.ToolTip = MiniQualityBadge.ToolTip = tip;
         System.Windows.Automation.AutomationProperties.SetName(BigQualityBadge, tip);
         System.Windows.Automation.AutomationProperties.SetName(MiniQualityBadge, tip);
@@ -91,6 +149,15 @@ public partial class MainWindow
     private int _qualityTransition;
     private const string DefaultQualityHelp = "按账号权限和曲目可用音质播放";
 
+    private double QualityMenuLimit(Button anchor, double anchorTop)
+    {
+        double height = Math.Max(1, QualityLayer.ActualHeight - 20);
+        if (anchor != MiniQualityBadge && anchor != BigQualityBadge) return height;
+        // Scroll the options inside the panel. Leave the trigger and title bar accessible.
+        double above = anchorTop - 8 - (anchor == BigQualityBadge ? LyricsToolbarClearance : 48);
+        return Math.Min(height, Math.Max(180, Math.Floor(above)));
+    }
+
     private void ToggleQualityMenu(Button anchor, MusicSource source)
     {
         if (_qualityAnchor == anchor) { CloseQualityMenu(); return; }
@@ -118,7 +185,7 @@ public partial class MainWindow
         QualityHelp.Text = DefaultQualityHelp;
         UpdateQualityPopupForSource(source);
         QualityScroll.ScrollToTop();
-        QualityCard.MaxHeight = Math.Max(1, QualityLayer.ActualHeight - 20);
+        QualityCard.MaxHeight = QualityMenuLimit(anchor, anchor.TranslatePoint(new Point(), QualityLayer).Y);
         QualityCard.Visibility = Visibility.Visible;
         QualityCard.IsHitTestVisible = true;
         _qualityBounds = Rect.Empty;
@@ -133,9 +200,9 @@ public partial class MainWindow
         var size = QualityCard.RenderSize;
         double width = QualityLayer.ActualWidth, height = QualityLayer.ActualHeight;
         if (size.Width < 1 || size.Height < 1 || width < 1 || height < 1) return;
-        double maxHeight = Math.Max(1, height - 20);
-        if (QualityCard.MaxHeight != maxHeight) QualityCard.MaxHeight = maxHeight;
         var top = anchor.TranslatePoint(new Point(anchor.ActualWidth * .5, 0), QualityLayer);
+        double maxHeight = QualityMenuLimit(anchor, top.Y);
+        if (QualityCard.MaxHeight != maxHeight) QualityCard.MaxHeight = maxHeight;
         var bottom = anchor.TranslatePoint(new Point(anchor.ActualWidth * .5, anchor.ActualHeight), QualityLayer);
         bool below = height - bottom.Y >= size.Height + 16 && anchor != MiniQualityBadge && anchor != BigQualityBadge;
         double x = Math.Clamp(top.X - size.Width * .5, 8, Math.Max(8, width - size.Width - 8));
@@ -175,8 +242,10 @@ public partial class MainWindow
     {
         if (_qualityAnchor is not { } anchor) return;
         _qualityAnchor = null;
+        _qualityLookupCts?.Cancel();
+        _qualityLookupTrack = null;
         QualityCard.LayoutUpdated -= PositionQualityMenu;
-        if (QualityCard.IsKeyboardFocusWithin && anchor.IsVisible) anchor.Focus();
+        if (IsActive && QualityCard.IsKeyboardFocusWithin && anchor.IsVisible) anchor.Focus();
         QualityCard.IsHitTestVisible = false;
         if (_qualityOpening)
         {
