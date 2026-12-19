@@ -17,6 +17,9 @@ public partial class App : Application
 
     private static readonly string CrashLogPath = Path.Combine(AppPaths.DataDirectory, "crash.log");
 
+    internal DisplayRenderGuard? DisplayGuard { get; private set; }
+    internal void WatchStandardWindow() => DisplayGuard ??= new DisplayRenderGuard(this);
+
     private Mutex? _singleInstanceMutex;
     private DateTime _lastNotifyUtc = DateTime.MinValue;
 
@@ -26,6 +29,7 @@ public partial class App : Application
         if (e.Args.FirstOrDefault() == "--update-window")
         {
             base.OnStartup(e);
+            WatchStandardWindow();
             UpdateSession.StartWindow(this, e.Args);
             return;
         }
@@ -96,6 +100,7 @@ public partial class App : Application
         try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
         try { _singleInstanceMutex?.Dispose(); } catch { }
         _singleInstanceMutex = null;
+        DisplayGuard?.Dispose();
         base.OnExit(e);
     }
 

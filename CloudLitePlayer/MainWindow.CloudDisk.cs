@@ -61,7 +61,7 @@ public partial class MainWindow
                 CloudNext.Visibility = Visibility.Collapsed;
                 _ = old.Stop();
             }
-            if (_viewName == "device_lists") { DeviceBar.Visibility = Visibility.Collapsed; _addToNew = []; }
+            if (_viewName == "device_lists") { DeviceBar.Visibility = Visibility.Collapsed; SetPendingDeviceSongs(); }
             _viewName = value;
         }
     }

@@ -559,6 +559,7 @@ public sealed class QQMusicApiClient : IDisposable
             return null;
 
         var png = await resp.Content.ReadAsByteArrayAsync(ct);
+        ct.ThrowIfCancellationRequested();
         _qrsig = ReadCookie("qrsig", "https://ssl.ptlogin2.qq.com");
         return png.Length > 0 ? png : null;
     }
@@ -716,6 +717,7 @@ public sealed class QQMusicApiClient : IDisposable
         if (string.IsNullOrEmpty(uuid))
             return null;
 
+        ct.ThrowIfCancellationRequested();
         _wxUuid = uuid;
         var qrUrl = $"https://open.weixin.qq.com/connect/qrcode/{uuid}";
         using var resp = await _http.GetAsync(qrUrl, ct);

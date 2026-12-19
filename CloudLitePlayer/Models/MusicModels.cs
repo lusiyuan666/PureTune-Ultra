@@ -144,25 +144,6 @@ public class ArtistRef
     public bool IsLocal { get; set; }
 }
 
-/// <summary>听歌统计页里"最常听"的一行。</summary>
-public class StatsRankRow
-{
-    public string Rank { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public string Artists { get; set; } = string.Empty;
-    public string CountText { get; set; } = string.Empty;
-    public string CoverUrl { get; set; } = string.Empty;
-    public TrackItem? Track { get; set; }
-}
-
-/// <summary>听歌统计页里"好友日榜"的一行。</summary>
-public class StatsFriendRow
-{
-    public string Rank { get; set; } = string.Empty;
-    public string Nickname { get; set; } = string.Empty;
-    public string DurationText { get; set; } = string.Empty;
-}
-
 public class TrackItem : INotifyPropertyChanged
 {
     public long CloudSongId { get; set; }

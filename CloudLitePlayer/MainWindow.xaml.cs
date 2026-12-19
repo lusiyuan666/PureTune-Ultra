@@ -315,7 +315,7 @@ public partial class MainWindow : Window
         EnableRowOrdering(TracksListBox);
         EnableRowOrdering(QueueListBox);
         EnableRowOrdering(CoverQueueList);
-        Deactivated += (_, _) => { ClearDrag(); ClosePlayerFlyouts(); };
+        Deactivated += (_, _) => { CancelHotkeyRecording(); ClearDrag(); ClosePlayerFlyouts(); };
         ImmersiveTrackInfoPanel.SizeChanged += (_, _) => SyncCoverQueueSize();
         ImmersiveControlsPanel.SizeChanged += (_, _) => UpdateFullscreenProportions();
         DiscoverPlaylistsGrid.ItemsSource = _discoverPlaylists;
@@ -752,10 +752,10 @@ public partial class MainWindow : Window
 
         if (cached != null)
         {
-            bool showLibrary = _activeSource == MusicSource.QQ && _qq.HasCookie;
-            if (_activeSource == MusicSource.Netease && cached.User is { IsLoggedIn: true } user)
+            string? owner = LocalCacheService.LibraryScope(_activeSource, Account(_activeSource));
+            bool showLibrary = owner != null && cached.LibraryOwner == owner;
+            if (showLibrary && _activeSource == MusicSource.Netease && cached.User is { IsLoggedIn: true } user && user.UserId == _api.CurrentUser.UserId)
             {
-                showLibrary = true;
                 RenderUserHeader(user);
                 _ = LoadUserAvatarAsync(user.AvatarUrl);
                 if (cached.LikedSongIds.Count > 0)
@@ -944,12 +944,31 @@ public partial class MainWindow : Window
 
     private void MarkUserActivity() => ResumeAmbientMotion();
 
+    private string? PlaylistCacheKey(string page, MusicSource source) =>
+        LocalCacheService.LibraryScope(source, Account(source)) is { } scope ? $"{scope}_{page}" : null;
+
+    private void SaveNativeTracks(string page, MusicSource source, List<TrackItem> tracks)
+    {
+        // Capture the account on the UI thread, before queuing any IO.
+        if (PlaylistCacheKey(page, source) is not { } key ||
+            tracks.Any(t => t.Source != source || t.IsImported)) return;
+        CachePlaylistInMemory(key, tracks);
+        _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(key, tracks));
+    }
+
+    private void ForgetCachedPlaylist(PlaylistItem playlist)
+    {
+        if (PlaylistCacheKey($"pl_{playlist.Id}", playlist.Source) is { } key)
+            _playlistMemoryCache.Remove(key);
+    }
+
     private void CachePlaylistInMemory(string key, List<TrackItem> tracks)
     {
         // 保留最近访问的 3 个歌单在内存（最小化/全屏自动清空），快速来回切换零磁盘反序列化卡顿
         if (!_playlistMemoryCache.ContainsKey(key) && _playlistMemoryCache.Count >= 3)
         {
-            var oldestKey = _playlistMemoryCache.Keys.FirstOrDefault(k => k != _activeViewKey);
+            string? active = PlaylistCacheKey(_activeViewKey, _activeSource);
+            var oldestKey = _playlistMemoryCache.Keys.FirstOrDefault(k => k != active);
             if (oldestKey != null)
                 _playlistMemoryCache.Remove(oldestKey);
         }
@@ -968,36 +987,6 @@ public partial class MainWindow : Window
         ArtistBioBlurBg.Source = null;
         _artistTopSongs9.Clear();
         _artistAlbums.Clear();
-    }
-
-    private async Task PrewarmTopPlaylistsAsync()
-    {
-        var topIds = _userPlaylists.Take(2).Select(p => p.Id).ToList();
-        foreach (var id in topIds)
-        {
-            var key = $"pl_{id}";
-            if (!_playlistMemoryCache.ContainsKey(key))
-            {
-                var disk = await Task.Run(() => LocalCacheService.LoadPlaylistTracks(key));
-                if (disk != null && disk.Count > 0)
-                {
-                    CachePlaylistInMemory(key, disk);
-                }
-                else
-                {
-                    try
-                    {
-                        var tracks = await _api.GetPlaylistTracksAsync(id);
-                        if (tracks.Count > 0)
-                        {
-                            CachePlaylistInMemory(key, tracks);
-                            _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(key, tracks));
-                        }
-                    }
-                    catch { }
-                }
-            }
-        }
     }
 
     private async Task RefreshDiscoverInBackgroundAsync(bool showSpinner)
@@ -1196,6 +1185,7 @@ public partial class MainWindow : Window
 
         LocalCacheService.Save(new StartupCacheData
         {
+            LibraryOwner = LocalCacheService.LibraryScope(_activeSource, Account(_activeSource)),
             User = _api.CurrentUser,
             UserPlaylists = _userPlaylists.ToList(),
             DiscoverPlaylists = _discoverPlaylists.Concat(_discoverPlaylistsRow2).ToList(),
@@ -1256,8 +1246,9 @@ public partial class MainWindow : Window
     private async Task LoadUserAvatarAsync(string avatarUrl)
     {
         var source = _activeSource;
+        var owner = Account(source);
         var avatar = await _imageCache.GetImageAsync(avatarUrl, 96);
-        if (avatar != null && _activeSource == source)
+        if (avatar != null && _activeSource == source && owner == Account(source))
         {
             UserAvatarBrush.ImageSource = avatar;
         }
@@ -1267,18 +1258,19 @@ public partial class MainWindow : Window
 
     private async Task ApplyUserProfileAsync(UserProfile user)
     {
-        if (_activeSource != MusicSource.Netease) return;
+        if (_activeSource != MusicSource.Netease || user.UserId != _api.CurrentUser.UserId) return;
         if (user.IsLoggedIn)
         {
             RenderUserHeader(user);
             var avatarTask = LoadUserAvatarAsync(user.AvatarUrl);
+            long likeRevision = _neteaseLikeRevision;
             var likedTask = _api.GetLikedSongIdsAsync(user.UserId);
             var plsTask = _api.GetUserPlaylistsAsync(user.UserId);
             var albumsTask = _api.GetCollectedAlbumsAsync(50);
             try
             {
                 var pls = await plsTask;
-                if (_activeSource != MusicSource.Netease) return;
+                if (_activeSource != MusicSource.Netease || user.UserId != _api.CurrentUser.UserId) return;
                 // 网易云列表接口的摘要 trackCount 经常与详情真实 trackIds 相差 1-2 首；
                 // 若本地已核对过真实数量且差值在 2 首以内，保持已核对数量，避免每次打开先显示 1538 点开又变 1539
                 var prevCounts = _userPlaylists.ToDictionary(x => x.Id, x => x.TrackCount);
@@ -1299,7 +1291,7 @@ public partial class MainWindow : Window
             try
             {
                 var albums = await albumsTask;
-                if (_activeSource != MusicSource.Netease) return;
+                if (_activeSource != MusicSource.Netease || user.UserId != _api.CurrentUser.UserId) return;
                 _collectedAlbums.Clear();
                 foreach (var a in albums) _collectedAlbums.Add(a);
                 SyncSidebarAlbumGroup();
@@ -1307,11 +1299,11 @@ public partial class MainWindow : Window
             catch { }
 
             var liked = await likedTask;
-            if (_activeSource != MusicSource.Netease) return;
-            if (liked.Count > 0)
+            if (_activeSource != MusicSource.Netease || user.UserId != _api.CurrentUser.UserId) return;
+            if (liked != null && likeRevision == _neteaseLikeRevision)
             {
                 _likedSongIds = liked;
-                SyncLikedFlags(_allTracksInView);
+                SyncLoadedLikes();
             }
             _ = LoadDailyBannerPreviewAsync();
             await avatarTask;
@@ -1333,32 +1325,48 @@ public partial class MainWindow : Window
         }
     }
 
+    private int _dailyPreviewVersion;
+    private int _dailyPageVersion;
+
+    private void ResetDailyPreview()
+    {
+        ++_dailyPreviewVersion;
+        _dailyPreviewTracks = [];
+        DailyBannerSubText.Text = "根据你的音乐口味每日更新";
+        DailyPreview1.Text = DailyPreview2.Text = DailyPreview3.Text = string.Empty;
+        DailyCoverFront.Source = DailyCoverBack.Source = null;
+    }
+
     private async Task LoadDailyBannerPreviewAsync()
     {
         try
         {
             List<TrackItem> tracks;
-            string cacheKey;
+            int version = ++_dailyPreviewVersion;
             var source = _activeSource;
+            var owner = Account(source);
+            bool Current() => version == _dailyPreviewVersion && _activeSource == source && Account(source) == owner;
+            var cacheKey = source == MusicSource.QQ ? "qq_daily_recommend" : "daily_recommend";
+            bool personal = true;
             if (source == MusicSource.QQ)
             {
-                cacheKey = "qq_daily_recommend";
                 tracks = await _qq.GetDailyRecommendAsync();
-                if (tracks.Count == 0) tracks = await _qq.GetChartSongsAsync(26, 0, 12);
+                if (!Current()) return;
+                personal = tracks.Count > 0;
+                if (!personal) tracks = await _qq.GetChartSongsAsync(26, 0, 12);
                 if (tracks.Count == 0) return;
-                tracks = tracks.Take(12).ToList();
             }
             else
             {
-                cacheKey = "daily_recommend";
+                if (!_api.CurrentUser.IsLoggedIn) return;
                 tracks = await _api.GetDailyRecommendSongsAsync();
                 if (tracks.Count == 0) return;
             }
 
-            if (_activeSource != source) return;
+            if (!Current()) return;
+            if (personal) SaveNativeTracks(cacheKey, source, tracks);
             _dailyPreviewTracks = tracks;
-            CachePlaylistInMemory(cacheKey, tracks);
-            _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(cacheKey, tracks));
+            DailyPreview1.Text = DailyPreview2.Text = DailyPreview3.Text = string.Empty;
 
             DailyBannerSubText.Text = $"{string.Join("、", tracks.Take(3).Select(t => t.Artists))} 等 {tracks.Count} 首";
             if (tracks.Count > 0) DailyPreview1.Text = $"01   {tracks[0].Name} - {tracks[0].Artists}";
@@ -1366,13 +1374,14 @@ public partial class MainWindow : Window
             if (tracks.Count > 2) DailyPreview3.Text = $"03   {tracks[2].Name} - {tracks[2].Artists}";
 
             var front = await _imageCache.GetImageAsync(tracks[0].CoverUrl, 200);
-            if (_activeSource != source) return;
-            if (front != null) DailyCoverFront.Source = front;
+            if (!Current()) return;
+            DailyCoverFront.Source = front;
+            if (tracks.Count < 2) DailyCoverBack.Source = null;
             if (tracks.Count > 1)
             {
                 var back = await _imageCache.GetImageAsync(tracks[1].CoverUrl, 200);
-                if (_activeSource != source) return;
-                if (back != null) DailyCoverBack.Source = back;
+                if (!Current()) return;
+                DailyCoverBack.Source = back;
             }
         }
         catch { }
@@ -1452,6 +1461,7 @@ public partial class MainWindow : Window
             InvalidatePlaybackArtifacts(MusicSource.QQ);
             QQCookieStatusText.Text = "QQ 音乐：尚未配置 Cookie";
             await RefreshAccountPanelAsync();
+            SaveStartupCache();
             ShowToast("已退出 QQ 音乐");
             return;
         }
@@ -1571,7 +1581,7 @@ public partial class MainWindow : Window
         if (collapsed)
         {
             _focusSidebarSearch = false;
-            SearchSuggestPopup.IsOpen = false;
+            DismissSearchSuggestions();
         }
         SidebarLogoBtn.ToolTip = collapsed ? "展开侧边栏" : "返回主页";
 
@@ -1701,7 +1711,7 @@ public partial class MainWindow : Window
         // 侧边栏已升级为常驻悬浮圆角玻璃岛（iPadOS 26 / Apple Music 风格），无需再收起为窄轨
         _isSidebarDrawerOpen = true;
         if (!open)
-            SearchSuggestPopup.IsOpen = false;
+            DismissSearchSuggestions();
     }
 
     private void UpdateDiscoverHeadings()
@@ -1727,7 +1737,6 @@ public partial class MainWindow : Window
         DiscoverView.Visibility = Visibility.Visible;
         ArtistProfileView.Visibility = Visibility.Collapsed;
         ReleaseHiddenArtistVisuals();
-        ListeningStatsView.Visibility = Visibility.Collapsed;
         TrackListView.Visibility = Visibility.Collapsed;
         TrackHeaderPanel.Visibility = Visibility.Collapsed;
         HeroActionRow.Visibility = Visibility.Collapsed;
@@ -1748,19 +1757,23 @@ public partial class MainWindow : Window
     private async void DailyBannerPlay_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (!_api.CurrentUser.IsLoggedIn)
+        var source = _activeSource;
+        if (source == MusicSource.Netease && !_api.CurrentUser.IsLoggedIn)
         {
             ShowToast("请先扫码登录查看每日推荐");
             await PromptNeteaseLoginAsync();
             return;
         }
 
+        var owner = Account(source);
         List<TrackItem> tracks;
         try
         {
             tracks = _dailyPreviewTracks.Count > 0
                 ? _dailyPreviewTracks
-                : await _api.GetDailyRecommendSongsAsync();
+                : source == MusicSource.QQ
+                    ? await _qq.GetDailyRecommendAsync()
+                    : await _api.GetDailyRecommendSongsAsync();
         }
         catch (Exception ex)
         {
@@ -1768,13 +1781,16 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (tracks.Count > 0)
+        if (source != _activeSource || owner != Account(source)) return;
+        if (tracks.Count == 0)
         {
-            _isRoamingMode = false;
-            _queueSourceName = _activeSource == MusicSource.QQ ? "QQ 音乐每日推荐" : "每日推荐";
-            _player.SetQueueAndSelect(tracks, tracks[0]);
-            await PlayTrackAsync(tracks[0]);
+            ShowToast("暂未获取到每日推荐，请稍后重试");
+            return;
         }
+        _isRoamingMode = false;
+        _queueSourceName = source == MusicSource.QQ ? "QQ 音乐每日推荐" : "每日推荐";
+        _player.SetQueueAndSelect(tracks, tracks[0]);
+        await PlayTrackAsync(tracks[0]);
     }
 
     private async void NewSongCard_Click(object sender, MouseButtonEventArgs e)
@@ -1824,7 +1840,8 @@ public partial class MainWindow : Window
             RoamAccept.Content = "开始漫游";
         }
         StopWheelScrolling();
-        SearchSuggestPopup.IsOpen = false;
+        DismissSearchSuggestions();
+        _toastCts?.Cancel();
         _roamReturnFocus = Keyboard.FocusedElement;
         RoamRemember.IsChecked = false;
         RoamPrompt.Visibility = Visibility.Visible;
@@ -2061,7 +2078,12 @@ public partial class MainWindow : Window
         UpdateNavIndicators();
         ShowTrackView("每日推荐", "根据你的音乐口味每日更新");
 
-        var cached = await GetCachedTracksAsync(cacheKey);
+        var owner = Account(MusicSource.Netease);
+        int request = ++_dailyPageVersion;
+        bool Current() => request == _dailyPageVersion && _activeViewKey == cacheKey &&
+            _activeSource == MusicSource.Netease && Account(MusicSource.Netease) == owner;
+        var cached = await GetCachedTracksAsync(cacheKey, MusicSource.Netease);
+        if (!Current()) return;
         bool hasCache = cached is { Count: > 0 };
         int loadingGen = 0;
         if (hasCache)
@@ -2078,18 +2100,14 @@ public partial class MainWindow : Window
         try
         {
             var tracks = await _api.GetDailyRecommendSongsAsync();
-            CachePlaylistInMemory(cacheKey, tracks);
-            _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(cacheKey, tracks));
-
-            if (_activeViewKey == cacheKey)
-            {
-                ReplaceCurrentTracks(tracks, animateReveal: !hasCache);
-                ViewSubtitleText.Text = $"今日为你推荐 {tracks.Count} 首歌曲";
-            }
+            if (!Current()) return;
+            SaveNativeTracks(cacheKey, MusicSource.Netease, tracks);
+            ReplaceCurrentTracks(tracks, animateReveal: !hasCache);
+            ViewSubtitleText.Text = $"今日为你推荐 {tracks.Count} 首歌曲";
         }
         catch (Exception ex)
         {
-            if (!hasCache)
+            if (!hasCache && Current())
             {
                 EndTrackListSkeleton(animateReveal: false);
                 ShowToast($"获取每日推荐失败：{ex.Message}");
@@ -2113,7 +2131,12 @@ public partial class MainWindow : Window
         UpdateNavIndicators();
         ShowTrackView("QQ 音乐每日推荐", "根据你的 QQ 音乐口味每日更新");
 
-        var cached = await GetCachedTracksAsync(cacheKey);
+        var owner = Account(MusicSource.QQ);
+        int request = ++_dailyPageVersion;
+        bool Current() => request == _dailyPageVersion && _activeViewKey == cacheKey &&
+            _activeSource == MusicSource.QQ && Account(MusicSource.QQ) == owner;
+        var cached = await GetCachedTracksAsync(cacheKey, MusicSource.QQ);
+        if (!Current()) return;
         bool hasCache = cached is { Count: > 0 };
         int loadingGen = 0;
         if (hasCache)
@@ -2130,37 +2153,38 @@ public partial class MainWindow : Window
         try
         {
             var tracks = await _qq.GetDailyRecommendAsync();
+            if (!Current()) return;
+            bool personal = tracks.Count > 0;
 
             if (tracks.Count == 0)
             {
                 // 没登录 / 接口不给的时候退到热歌榜，保证页面有内容
                 tracks = await _qq.GetChartSongsAsync(26, 0, 50);
-                if (tracks.Count > 0 && _activeViewKey == cacheKey)
-                    ViewSubtitleText.Text = "未登录 QQ 音乐，先看看热歌榜";
+                if (!Current()) return;
+                if (tracks.Count > 0)
+                    ViewSubtitleText.Text = "暂未获取到 QQ 音乐每日推荐，先看看热歌榜";
                 else if (tracks.Count == 0)
                     ShowToast("QQ 音乐每日推荐需要登录后查看，热歌榜也没取到");
             }
-            else if (_activeViewKey == cacheKey)
+            else
             {
                 ViewSubtitleText.Text = $"今日为你推荐 {tracks.Count} 首歌曲";
             }
 
             if (tracks.Count > 0)
             {
-                CachePlaylistInMemory(cacheKey, tracks);
-                _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(cacheKey, tracks));
+                if (personal) SaveNativeTracks(cacheKey, MusicSource.QQ, tracks);
 
-                if (_activeViewKey == cacheKey)
-                    ReplaceCurrentTracks(tracks, animateReveal: !hasCache);
+                ReplaceCurrentTracks(tracks, animateReveal: !hasCache);
             }
-            else if (!hasCache && _activeViewKey == cacheKey)
+            else if (!hasCache)
             {
                 EndTrackListSkeleton(animateReveal: false);
             }
         }
         catch (Exception ex)
         {
-            if (!hasCache)
+            if (!hasCache && Current())
             {
                 EndTrackListSkeleton(animateReveal: false);
                 ShowToast($"获取 QQ 音乐每日推荐失败：{ex.Message}");
@@ -2172,13 +2196,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<List<TrackItem>?> GetCachedTracksAsync(string cacheKey)
+    private async Task<List<TrackItem>?> GetCachedTracksAsync(string page, MusicSource? platform = null)
     {
-        if (_playlistMemoryCache.TryGetValue(cacheKey, out var mem))
+        var source = platform ?? _activeSource;
+        if (PlaylistCacheKey(page, source) is not { } key) return null;
+        if (_playlistMemoryCache.TryGetValue(key, out var mem))
             return mem;
-        var disk = await Task.Run(() => LocalCacheService.LoadPlaylistTracks(cacheKey));
-        if (disk != null)
-            CachePlaylistInMemory(cacheKey, disk);
+        var disk = await Task.Run(() => LocalCacheService.LoadPlaylistTracks(key));
+        if (disk == null || PlaylistCacheKey(page, source) != key ||
+            disk.Any(t => t == null || t.Source != source || t.IsImported)) return null;
+        CachePlaylistInMemory(key, disk);
         return disk;
     }
 
@@ -2259,6 +2286,7 @@ public partial class MainWindow : Window
         PushNavAction(() => OpenPlaylistAsync(pl));
         var cacheKey = $"pl_{pl.Id}";
         int myGen = ++_playlistOpenGen;
+        string ownerId = Account(pl.Source);
         _activeViewKey = cacheKey;
         _currentSourcePlaylistId = pl.Id;
 
@@ -2283,7 +2311,7 @@ public partial class MainWindow : Window
                 if (OwnerOf(pl) is { } owner)
                 {
                     var snapshot = await _crossStore.LoadSnapshotAsync(owner);
-                    if (myGen != _playlistOpenGen || _activeViewKey != cacheKey || OwnerOf(pl) != owner) return;
+                    if (myGen != _playlistOpenGen || _activeViewKey != cacheKey || Account(pl.Source) != ownerId || OwnerOf(pl) != owner) return;
                     _openPlaylist = pl;
                     _openOwner = owner;
                     _imports = snapshot.Rows;
@@ -2294,9 +2322,9 @@ public partial class MainWindow : Window
             catch (Exception) { ShowToast("跨平台记录读取失败，本次仅显示在线歌单"); }
         }
 
-        var cached = await GetCachedTracksAsync(cacheKey);
+        var cached = await GetCachedTracksAsync(cacheKey, pl.Source);
         // 快速连点多个歌单时，已过期的旧任务立即丢弃，绝不把旧歌单刷进 TracksListBox
-        if (myGen != _playlistOpenGen || _activeViewKey != cacheKey)
+        if (myGen != _playlistOpenGen || _activeViewKey != cacheKey || Account(pl.Source) != ownerId)
             return;
 
         bool hasCache = cached is { Count: > 0 };
@@ -2311,7 +2339,7 @@ public partial class MainWindow : Window
 
             // 有缓存时延迟 220ms 再发起后台网络校验：快速连续翻看多个歌单时跳过中间歌单的无效网络与磁盘开销
             await Task.Delay(220);
-            if (myGen != _playlistOpenGen || _activeViewKey != cacheKey)
+            if (myGen != _playlistOpenGen || _activeViewKey != cacheKey || Account(pl.Source) != ownerId)
                 return;
         }
         else
@@ -2325,7 +2353,7 @@ public partial class MainWindow : Window
             var tracks = pl.Source == MusicSource.QQ
                 ? await _qq.GetPlaylistSongsAsync(pl.ExternalId, pl.ExternalKind)
                 : await _api.GetPlaylistTracksAsync(pl.Id);
-            if (myGen != _playlistOpenGen || _activeViewKey != cacheKey)
+            if (myGen != _playlistOpenGen || _activeViewKey != cacheKey || Account(pl.Source) != ownerId)
                 return;
 
             bool changed = !hasCache || tracks.Count != cached!.Count ||
@@ -2337,8 +2365,7 @@ public partial class MainWindow : Window
                 SaveStartupCache();
             }
 
-            CachePlaylistInMemory(cacheKey, tracks);
-            _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(cacheKey, tracks));
+            SaveNativeTracks(cacheKey, pl.Source, tracks);
             SyncQqPlaylistCoverFromTracks(pl, tracks, cacheKey);
 
             if (changed)
@@ -2437,9 +2464,30 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(track.Album))
             return;
 
+        // QQ 的专辑标识是 mid。按同名曲库检索可能跳去另一平台的不同版本。
+        if (track.Source == MusicSource.QQ)
+        {
+            if (string.IsNullOrWhiteSpace(track.ExternalAlbumId))
+            {
+                ShowToast("该曲目暂未提供 QQ 音乐专辑信息");
+                return;
+            }
+
+            await OpenAlbumAsync(new AlbumItem
+            {
+                Source = MusicSource.QQ,
+                ExternalId = track.ExternalAlbumId,
+                Name = track.Album,
+                ArtistName = track.Artists,
+                CoverUrl = track.CoverUrl
+            });
+            return;
+        }
+
         long albumId = track.AlbumId;
         if (albumId <= 0)
         {
+            var originalView = _activeViewKey;
             int albumLoadingGen = BeginLoading();
             try
             {
@@ -2453,6 +2501,7 @@ public partial class MainWindow : Window
             {
                 EndLoading(albumLoadingGen);
             }
+            if (_activeViewKey != originalView || albumLoadingGen != _loadingGeneration) return;
         }
 
         if (albumId > 0)
@@ -2530,9 +2579,24 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(artistName))
             return;
 
-        if (track.Source == MusicSource.QQ && !string.IsNullOrEmpty(track.ExternalArtistId))
+        if (track.Source == MusicSource.QQ)
         {
-            await OpenQQArtistProfileAsync(track.ExternalArtistId, artistName, track.CoverUrl);
+            var mid = track.ExternalArtistId;
+            if (string.IsNullOrWhiteSpace(mid))
+            {
+                string original = _activeViewKey;
+                int generation = BeginLoading();
+                try
+                {
+                    var matches = await _qq.SearchArtistsAsync(artistName);
+                    mid = matches.FirstOrDefault(a => string.Equals(a.Name, artistName, StringComparison.OrdinalIgnoreCase))?.ExternalId;
+                }
+                catch (Exception) { mid = null; }
+                finally { EndLoading(generation); }
+                if (_activeViewKey != original || generation != _loadingGeneration) return;
+            }
+            if (string.IsNullOrWhiteSpace(mid)) ShowToast("未找到这位歌手的 QQ 音乐主页");
+            else await OpenQQArtistProfileAsync(mid, artistName, track.CoverUrl);
             return;
         }
 
@@ -2540,24 +2604,27 @@ public partial class MainWindow : Window
     }
 
     /// <summary>QQ 音源的歌手主页：歌手详情 + 热门歌曲 + 专辑。</summary>
-    private async Task OpenQQArtistProfileAsync(string singerMid, string artistName, string? fallbackAvatar = null)
+    private int _artistPageRevision;
+
+    private void PrepareArtistProfile(string artistName, bool qq)
     {
-        if (string.IsNullOrWhiteSpace(singerMid))
-            return;
-
-        PushNavAction(() => OpenQQArtistProfileAsync(singerMid, artistName, fallbackAvatar));
-        UserPlaylistsList.SelectedItem = null;
-        SearchSuggestPopup.IsOpen = false;
-        var cacheKey = $"qq_artist_{singerMid}";
-        _activeViewKey = cacheKey;
-        UpdateNavIndicators();
-        _currentSourcePlaylistId = 0;
-
+        // Never leave the previous artist's actions live while waiting for this page.
+        _currentArtistIsQQ = qq;
+        _currentArtistId = 0;
+        _currentArtistMid = _currentArtistBrief = _currentArtistAvatar = string.Empty;
+        _currentArtistName = artistName;
+        _currentArtistAllHotSongs = [];
+        _currentArtistLatestAlbum = null;
+        _currentArtistAllAlbums = [];
+        _currentArtistFollowed = false;
+        ArtistFollowBtn.IsEnabled = false;
+        UpdateArtistFollowVisual();
+        ArtistShowMoreAlbumsBtn.Visibility = Visibility.Collapsed;
+        ArtistBioOverlay.Visibility = Visibility.Collapsed;
         DiscoverView.Visibility = Visibility.Collapsed;
         HideHeroCover();
         TrackHeaderPanel.Visibility = Visibility.Collapsed;
         TrackListView.Visibility = Visibility.Collapsed;
-        ListeningStatsView.Visibility = Visibility.Collapsed;
         ArtistProfileView.Visibility = Visibility.Visible;
         ArtistProfileView.ScrollToTop();
         ArtistHeroNameText.Text = artistName;
@@ -2574,6 +2641,24 @@ public partial class MainWindow : Window
         _artistTopSongs9.Clear();
         _artistAlbums.Clear();
         AnimateContentSwitch();
+    }
+
+    private async Task OpenQQArtistProfileAsync(string singerMid, string artistName, string? fallbackAvatar = null)
+    {
+        if (string.IsNullOrWhiteSpace(singerMid))
+            return;
+
+        PushNavAction(() => OpenQQArtistProfileAsync(singerMid, artistName, fallbackAvatar));
+        UserPlaylistsList.SelectedItem = null;
+        DismissSearchSuggestions();
+        var cacheKey = $"qq_artist_{singerMid}";
+        _activeViewKey = cacheKey;
+        int request = ++_artistPageRevision;
+        bool Current() => request == _artistPageRevision && _activeViewKey == cacheKey;
+        UpdateNavIndicators();
+        _currentSourcePlaylistId = 0;
+
+        PrepareArtistProfile(artistName, qq: true);
 
         int loadingGen = BeginLoading();
 
@@ -2583,7 +2668,7 @@ public partial class MainWindow : Window
             var albumsTask = _qq.GetArtistAlbumsAsync(singerMid, 100);
             var info = await infoTask;
 
-            if (_activeViewKey != cacheKey)
+            if (!Current())
                 return;
 
             if (info == null)
@@ -2601,6 +2686,7 @@ public partial class MainWindow : Window
             _currentArtistBrief = info.Brief;
             _currentArtistAllHotSongs = info.HotSongs;
             ArtistHeroNameText.Text = _currentArtistName;
+            ArtistFollowBtn.IsEnabled = true;
             UpdateArtistFollowVisual();
 
             SyncLikedFlags(info.HotSongs);
@@ -2620,7 +2706,7 @@ public partial class MainWindow : Window
                     if (t.IsCompletedSuccessfully && t.Result != null)
                         Dispatcher.BeginInvoke(() =>
                         {
-                            if (_activeViewKey == cacheKey)
+                            if (Current())
                             {
                                 ArtistHeroAvatarBrush.ImageSource = t.Result;
                                 ArtistHeroAvatarEllipse.BeginAnimation(OpacityProperty,
@@ -2631,7 +2717,7 @@ public partial class MainWindow : Window
             }
 
             var albums = await albumsTask;
-            if (_activeViewKey != cacheKey)
+            if (!Current())
                 return;
 
             _artistAlbums.Clear();
@@ -2648,7 +2734,7 @@ public partial class MainWindow : Window
                     if (t.IsCompletedSuccessfully && t.Result != null)
                         Dispatcher.BeginInvoke(() =>
                         {
-                            if (_activeViewKey == cacheKey)
+                            if (Current())
                             {
                                 ArtistLatestCover.Source = t.Result;
                                 ArtistLatestCover.BeginAnimation(OpacityProperty,
@@ -2668,11 +2754,11 @@ public partial class MainWindow : Window
 
             // 粉丝数塞到副标题里，和网易云页面观感一致
             if (info.Fans > 0)
-                ViewSubtitleText.Text = $"{_currentArtistName} · {info.Fans:N0} 粉丝";
+                if (Current()) ViewSubtitleText.Text = $"{_currentArtistName} · {info.Fans:N0} 粉丝";
         }
         catch (Exception ex)
         {
-            ShowToast($"加载 QQ 音乐歌手主页失败：{ex.Message}");
+            if (Current()) ShowToast($"加载 QQ 音乐歌手主页失败：{ex.Message}");
         }
         finally
         {
@@ -2684,33 +2770,15 @@ public partial class MainWindow : Window
     {
         PushNavAction(() => OpenArtistProfileByIdAsync(artistId, artistName, fallbackAvatar));
         UserPlaylistsList.SelectedItem = null;
-        SearchSuggestPopup.IsOpen = false;
+        DismissSearchSuggestions();
         var cacheKey = artistId > 0 ? $"artist_{artistId}" : $"artist_name_{artistName}";
         _activeViewKey = cacheKey;
+        int request = ++_artistPageRevision;
+        bool Current() => request == _artistPageRevision && _activeViewKey == cacheKey;
         UpdateNavIndicators();
         _currentSourcePlaylistId = 0;
 
-        DiscoverView.Visibility = Visibility.Collapsed;
-        HideHeroCover();
-        TrackHeaderPanel.Visibility = Visibility.Collapsed;
-        TrackListView.Visibility = Visibility.Collapsed;
-        ListeningStatsView.Visibility = Visibility.Collapsed;
-        ArtistProfileView.Visibility = Visibility.Visible;
-        ArtistProfileView.ScrollToTop();
-        ArtistHeroNameText.Text = artistName;
-        ArtistHeroAvatarBrush.ImageSource = null;
-        ArtistHeroAvatarEllipse.BeginAnimation(OpacityProperty, null);
-        ArtistHeroAvatarEllipse.Opacity = 0;
-        ArtistLatestCover.BeginAnimation(OpacityProperty, null);
-        ArtistLatestCover.Source = null;
-        ArtistLatestCover.Opacity = 0;
-        ArtistLatestPanel.Visibility = Visibility.Collapsed;
-        ArtistLatestPanel.Opacity = 0;
-        ArtistTopSongsGrid.Opacity = 0;
-        ArtistAlbumsGrid.Opacity = 0;
-        _artistTopSongs9.Clear();
-        _artistAlbums.Clear();
-        AnimateContentSwitch();
+        PrepareArtistProfile(artistName, qq: false);
 
         int loadingGen = BeginLoading();
 
@@ -2721,7 +2789,7 @@ public partial class MainWindow : Window
             Task<List<AlbumItem>>? albumsTask = artistId > 0 ? _api.GetArtistAlbumsAsync(artistId, 100) : null;
 
             var (resolvedId, name, avatarUrl, brief, isFollowed, hotSongs) = await detailTask;
-            if (_activeViewKey != cacheKey)
+            if (!Current())
                 return;
 
             albumsTask ??= _api.GetArtistAlbumsAsync(resolvedId, 100);
@@ -2735,6 +2803,7 @@ public partial class MainWindow : Window
             _currentArtistBrief = brief;
             _currentArtistAllHotSongs = hotSongs;
             ArtistHeroNameText.Text = name;
+            ArtistFollowBtn.IsEnabled = true;
             UpdateArtistFollowVisual();
 
             SyncLikedFlags(hotSongs);
@@ -2754,7 +2823,7 @@ public partial class MainWindow : Window
                     if (t.IsCompletedSuccessfully && t.Result != null)
                         Dispatcher.BeginInvoke(() =>
                         {
-                            if (_activeViewKey == cacheKey)
+                            if (Current())
                             {
                                 ArtistHeroAvatarBrush.ImageSource = t.Result;
                                 ArtistHeroAvatarEllipse.BeginAnimation(OpacityProperty,
@@ -2765,7 +2834,7 @@ public partial class MainWindow : Window
             }
 
             var albums = await albumsTask;
-            if (_activeViewKey != cacheKey)
+            if (!Current())
                 return;
 
             _artistAlbums.Clear();
@@ -2782,7 +2851,7 @@ public partial class MainWindow : Window
                     if (t.IsCompletedSuccessfully && t.Result != null)
                         Dispatcher.BeginInvoke(() =>
                         {
-                            if (_activeViewKey == cacheKey)
+                            if (Current())
                             {
                                 ArtistLatestCover.Source = t.Result;
                                 ArtistLatestCover.BeginAnimation(OpacityProperty,
@@ -2802,7 +2871,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowToast($"加载歌手主页失败：{ex.Message}");
+            if (Current()) ShowToast($"加载歌手主页失败：{ex.Message}");
         }
         finally
         {
@@ -2827,8 +2896,9 @@ public partial class MainWindow : Window
 
         if (!_currentArtistIsQQ && _currentArtistId > 0)
         {
+            int request = _artistPageRevision;
             var fullDesc = await _api.GetArtistFullDescAsync(_currentArtistId, _currentArtistBrief);
-            if (!string.IsNullOrWhiteSpace(fullDesc))
+            if (request == _artistPageRevision && ArtistBioOverlay.IsVisible && !string.IsNullOrWhiteSpace(fullDesc))
                 ArtistBioDescText.Text = fullDesc;
         }
     }
@@ -2859,48 +2929,6 @@ public partial class MainWindow : Window
         await PlayTrackAsync(_currentArtistAllHotSongs[0]);
     }
 
-    private async Task ToggleQQArtistFollowAsync()
-    {
-        if (string.IsNullOrEmpty(_currentArtistMid))
-        {
-            ShowToast("拿不到这位歌手的 QQ 音乐 ID，换个入口再试");
-            return;
-        }
-        if (!_qq.HasCookie)
-        {
-            if (!await EnsureQQLoginAsync())
-            {
-                ShowToast("请先扫码登录 QQ 音乐后再关注歌手");
-                return;
-            }
-        }
-
-        bool target = !_currentArtistFollowed;
-        _currentArtistFollowed = target;
-        UpdateArtistFollowVisual();
-
-        try
-        {
-            bool ok = await _qq.SetArtistFollowedAsync(_currentArtistMid, target);
-            if (ok)
-            {
-                ShowToast(target ? $"已关注歌手 {_currentArtistName}" : $"已取消关注 {_currentArtistName}");
-            }
-            else
-            {
-                _currentArtistFollowed = !target;
-                UpdateArtistFollowVisual();
-                ShowToast("关注状态同步失败，请稍后重试");
-            }
-        }
-        catch (Exception ex)
-        {
-            _currentArtistFollowed = !target;
-            UpdateArtistFollowVisual();
-            ShowToast($"关注操作失败：{ex.Message}");
-        }
-    }
-
     private void UpdateArtistFollowVisual()
     {
         if (_currentArtistFollowed)
@@ -2921,43 +2949,47 @@ public partial class MainWindow : Window
 
     private async void ArtistFollowBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_currentArtistIsQQ)
-        {
-            await ToggleQQArtistFollowAsync();
-            return;
-        }
-
-        if (!_api.CurrentUser.IsLoggedIn)
+        if (!ArtistFollowBtn.IsEnabled) return;
+        int request = _artistPageRevision;
+        string page = _activeViewKey;
+        bool qq = _currentArtistIsQQ;
+        if (qq ? string.IsNullOrEmpty(_currentArtistMid) : _currentArtistId <= 0) return;
+        if (!qq && !_api.CurrentUser.IsLoggedIn)
         {
             ShowToast("请先扫码登录网易云后再关注歌手");
             return;
         }
-        if (_currentArtistId <= 0)
+        if (qq && !_qq.HasCookie && !await EnsureQQLoginAsync())
+        {
+            ShowToast("请先扫码登录 QQ 音乐后再关注歌手");
             return;
+        }
+        if (request != _artistPageRevision || _activeViewKey != page) return;
 
+        long session = qq ? _qq.LoginGeneration : _api.SessionRevision;
         bool target = !_currentArtistFollowed;
-        _currentArtistFollowed = target;
-        UpdateArtistFollowVisual();
-
+        ArtistFollowBtn.IsEnabled = false;
         try
         {
-            bool ok = await _api.ToggleFollowArtistAsync(_currentArtistId, target);
+            bool ok = qq ? await _qq.SetArtistFollowedAsync(_currentArtistMid, target)
+                         : await _api.ToggleFollowArtistAsync(_currentArtistId, target);
+            if (request != _artistPageRevision || _activeViewKey != page ||
+                session != (qq ? _qq.LoginGeneration : _api.SessionRevision)) return;
             if (ok)
             {
+                _currentArtistFollowed = target;
+                UpdateArtistFollowVisual();
                 ShowToast(target ? $"已关注歌手 {_currentArtistName}" : $"已取消关注 {_currentArtistName}");
             }
-            else
-            {
-                _currentArtistFollowed = !target;
-                UpdateArtistFollowVisual();
-                ShowToast("关注状态同步失败，请稍后重试");
-            }
+            else ShowToast("关注状态同步失败，请稍后重试");
         }
         catch (Exception ex)
         {
-            _currentArtistFollowed = !target;
-            UpdateArtistFollowVisual();
-            ShowToast($"关注操作失败：{ex.Message}");
+            if (request == _artistPageRevision && _activeViewKey == page) ShowToast($"关注操作失败：{ex.Message}");
+        }
+        finally
+        {
+            if (request == _artistPageRevision) ArtistFollowBtn.IsEnabled = true;
         }
     }
 
@@ -3070,6 +3102,10 @@ public partial class MainWindow : Window
         if (!isQQAlbum && album.Id > 0)
         {
             _currentViewingAlbum = album;
+            CollectAlbumBtn.IsEnabled = true;
+            _viewedAlbumCollected = _collectedAlbums.Any(a => a.Id == album.Id && a.Source == MusicSource.Netease);
+            if (_activeSource != MusicSource.Netease && _api.CurrentUser.IsLoggedIn)
+                _ = ReadAlbumCollectionAsync(album);
             UpdateCollectAlbumButtonVisual();
             CollectAlbumBtn.Visibility = Visibility.Visible;
         }
@@ -3099,6 +3135,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (_activeViewKey != cacheKey || loadingGen != _loadingGeneration) return;
             EndTrackListSkeleton(animateReveal: false);
             ShowToast($"加载专辑失败：{ex.Message}");
         }
@@ -3108,25 +3145,24 @@ public partial class MainWindow : Window
         }
     }
 
+    private void DismissSearchSuggestions()
+    {
+        _suggestCts?.Cancel();
+        SearchSuggestPopup.IsOpen = false;
+    }
+
     private async Task TriggerSearchSuggestAsync(string keyword)
     {
         _suggestCts?.Cancel();
 
-        // QQ 音乐源没有做补全接口，直接关掉弹层，避免把网易云的结果混进来
-        if (_activeSource == MusicSource.QQ)
+        if (_activeSource == MusicSource.QQ || string.IsNullOrWhiteSpace(keyword))
         {
             SearchSuggestPopup.IsOpen = false;
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(keyword))
-        {
-            SearchSuggestPopup.IsOpen = false;
-            return;
-        }
-
-        _suggestCts = new CancellationTokenSource();
-        var ct = _suggestCts.Token;
+        using var request = _suggestCts = new CancellationTokenSource();
+        var ct = request.Token;
         try
         {
             await Task.Delay(240, ct);
@@ -3134,7 +3170,8 @@ public partial class MainWindow : Window
             if (ct.IsCancellationRequested) return;
 
             bool hasAny = res.Keywords.Count > 0 || res.Artists.Count > 0 || res.Songs.Count > 0;
-            if (!hasAny || !SearchBox.IsKeyboardFocusWithin)
+            if (!hasAny || !SearchBox.IsKeyboardFocusWithin || _activeSource != MusicSource.Netease ||
+                SearchBox.Text != keyword)
             {
                 SearchSuggestPopup.IsOpen = false;
                 return;
@@ -3156,18 +3193,19 @@ public partial class MainWindow : Window
             }
         }
         catch (OperationCanceledException) { }
+        finally { if (_suggestCts == request) _suggestCts = null; }
     }
 
     private void SearchClearBtn_Click(object sender, RoutedEventArgs e)
     {
         SearchBox.Text = string.Empty;
-        SearchSuggestPopup.IsOpen = false;
+        DismissSearchSuggestions();
         SearchBox.Focus();
     }
 
     private async void SuggestKeyword_Click(object sender, RoutedEventArgs e)
     {
-        SearchSuggestPopup.IsOpen = false;
+        DismissSearchSuggestions();
         if (sender is FrameworkElement fe && fe.Tag is string kw)
         {
             SearchBox.Text = kw;
@@ -3177,7 +3215,7 @@ public partial class MainWindow : Window
 
     private async void SuggestArtist_Click(object sender, RoutedEventArgs e)
     {
-        SearchSuggestPopup.IsOpen = false;
+        DismissSearchSuggestions();
         if (sender is FrameworkElement fe && fe.Tag is ArtistSuggestion artist)
         {
             if (artist.Source == MusicSource.QQ && !string.IsNullOrEmpty(artist.ExternalId))
@@ -3189,7 +3227,7 @@ public partial class MainWindow : Window
 
     private async void SuggestSong_Click(object sender, RoutedEventArgs e)
     {
-        SearchSuggestPopup.IsOpen = false;
+        DismissSearchSuggestions();
         if (sender is FrameworkElement fe && fe.Tag is TrackItem song)
         {
             _isRoamingMode = false;
@@ -3203,12 +3241,12 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Enter)
         {
-            SearchSuggestPopup.IsOpen = false;
+            DismissSearchSuggestions();
             await ExecuteSearchAsync();
         }
         else if (e.Key == Key.Escape)
         {
-            SearchSuggestPopup.IsOpen = false;
+            DismissSearchSuggestions();
         }
     }
 
@@ -3243,6 +3281,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        DismissSearchSuggestions();
         // 过渡：内容先平滑淡出并轻微下沉
         await FadeContentAsync(visible: false, offset: 12, milliseconds: 150);
 
@@ -3258,7 +3297,8 @@ public partial class MainWindow : Window
         _discoverPlaylistsRow2.Clear();
         _topLists.Clear();
         _newSongs.Clear();
-        _dailyPreviewTracks.Clear();
+        ResetDailyPreview();
+        ++_dailyPageVersion;
         _userPlaylists.Clear();
         _collectedAlbums.Clear();
         DiscoverRow2Section.Visibility = Visibility.Collapsed;
@@ -3278,7 +3318,6 @@ public partial class MainWindow : Window
         DiscoverView.Visibility = Visibility.Visible;
         ArtistProfileView.Visibility = Visibility.Collapsed;
         ReleaseHiddenArtistVisuals();
-        ListeningStatsView.Visibility = Visibility.Collapsed;
         TrackListView.Visibility = Visibility.Collapsed;
         TrackHeaderPanel.Visibility = Visibility.Collapsed;
         HeroActionRow.Visibility = Visibility.Collapsed;
@@ -3292,8 +3331,8 @@ public partial class MainWindow : Window
             // 并行拉取新音源首页推荐 + 侧边栏账号歌单，缩短切换等待
             var discoverTask = RefreshDiscoverInBackgroundAsync(showSpinner: false);
             var accountTask = RefreshAccountPanelAsync(sidebarLoadingGen: sidebarGen);
-            var dailyTask = LoadDailyBannerPreviewAsync();
-            await Task.WhenAll(discoverTask, accountTask, dailyTask);
+            // The matching profile/discovery task already refreshes its daily preview.
+            await Task.WhenAll(discoverTask, accountTask);
         }
         catch
         {
@@ -3386,6 +3425,8 @@ public partial class MainWindow : Window
     {
         SetSidebarDrawerOpen(false);
 
+        // Resolve any prior caller before replacing the shared login panel.
+        FinishLogin(false);
         _loginCts?.Cancel();
         _loginCts?.Dispose();
         var cts = _loginCts = new CancellationTokenSource();
@@ -3406,9 +3447,16 @@ public partial class MainWindow : Window
         _ = RunLoginLoopAsync(source, cts.Token);
 
         var ok = await tcs.Task;
+        if (_loginTcs != tcs) return false;
+        _loginTcs = null;
+        var pending = _loginCts;
+        _loginCts = null;
+        pending?.Cancel();
+        pending?.Dispose();
         LoginOverlay.Visibility = Visibility.Collapsed;
-        try { _loginCts?.Cancel(); } catch (ObjectDisposedException) { }
-        return ok;
+        LoginQrImage.Source = null;
+        LoginExpiredOverlay.Visibility = Visibility.Collapsed;
+        return ok && !_isReallyExiting;
     }
 
     private async Task RunLoginLoopAsync(MusicSource source, CancellationToken ct)
@@ -3445,9 +3493,9 @@ public partial class MainWindow : Window
                     {
                         QQCookieStatusText.Text = useWeChat ? "QQ 音乐（微信）：已登录" : "QQ 音乐：Cookie 已保存";
                         await _qq.LoadProfileAsync(ct);
+                        ct.ThrowIfCancellationRequested();
                         _playbackRevisions.Advance(MusicSource.QQ);
                         InvalidatePlaybackArtifacts(MusicSource.QQ);
-                        ct.ThrowIfCancellationRequested();
                         FinishLogin(true);
                         return;
                     }
@@ -3494,14 +3542,12 @@ public partial class MainWindow : Window
                 }
             }
         }
-        catch (OperationCanceledException)
-        {
-            // 面板已关闭或点了刷新
-        }
         catch (Exception ex)
         {
             if (ct.IsCancellationRequested) return;
-            LoginStatusText.Text = $"登录出错：{ex.Message}";
+            LoginStatusText.Text = ex is OperationCanceledException or TimeoutException
+                ? "登录请求超时，请检查网络后重试"
+                : "登录请求失败，请检查网络后重试";
             LoginExpiredOverlay.Visibility = Visibility.Visible;
         }
     }
@@ -3510,6 +3556,7 @@ public partial class MainWindow : Window
 
     private void LoginRefresh_Click(object sender, RoutedEventArgs e)
     {
+        if (_isReallyExiting || _loginTcs == null || _loginTcs.Task.IsCompleted) return;
         _loginCts?.Cancel();
         _loginCts?.Dispose();
         _loginCts = new CancellationTokenSource();
@@ -3583,12 +3630,12 @@ public partial class MainWindow : Window
         }
 
         bool logged = _qq.HasCookie;
-
+        long login = _qq.LoginGeneration;
         RenderQQUserHeader(logged);
         if (logged && (!_qq.ProfileSyncedThisSession || string.IsNullOrEmpty(_qq.Nickname) || string.IsNullOrEmpty(_qq.AvatarUrl)))
         {
             await _qq.LoadProfileAsync();
-            if (_activeSource != MusicSource.QQ || !_qq.HasCookie) return;
+            if (_activeSource != MusicSource.QQ || !_qq.HasCookie || login != _qq.LoginGeneration) return;
             RenderQQUserHeader(logged);
         }
 
@@ -3603,7 +3650,7 @@ public partial class MainWindow : Window
             UserAvatarBrush.ImageSource = null;
         }
 
-        if (_activeSource != MusicSource.QQ) return;
+        if (_activeSource != MusicSource.QQ || login != _qq.LoginGeneration) return;
         if (logged)
             _ = LoadQQLibraryAsync(quiet: false, sidebarLoadingGen: sidebarLoadingGen);
         else
@@ -3638,6 +3685,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        long login = _qq.LoginGeneration;
+        bool Current() => _activeSource == MusicSource.QQ && _qq.HasCookie && login == _qq.LoginGeneration;
         bool ownsGen = false;
         if (sidebarLoadingGen == 0 && !quiet && _userPlaylists.Count == 0)
         {
@@ -3650,7 +3699,7 @@ public partial class MainWindow : Window
             var plsTask = _qq.GetUserPlaylistsAsync();
             var albumsTask = _qq.GetCollectedAlbumsAsync(50);
             var playlists = await plsTask;
-            if (_activeSource != MusicSource.QQ)
+            if (!Current())
                 return;
 
             _userPlaylists.Clear();
@@ -3671,7 +3720,7 @@ public partial class MainWindow : Window
             try
             {
                 var albums = await albumsTask;
-                if (_activeSource == MusicSource.QQ)
+                if (Current())
                 {
                     _collectedAlbums.Clear();
                     foreach (var a in albums) _collectedAlbums.Add(a);
@@ -3681,7 +3730,7 @@ public partial class MainWindow : Window
             catch { }
 
             // 昵称/头像可能在拉歌单时才补上，顺手把账号卡刷新一下（不覆盖 VIP 标签）
-            if (_activeSource == MusicSource.QQ && _qq.HasCookie && !string.IsNullOrEmpty(_qq.Nickname))
+            if (Current() && !string.IsNullOrEmpty(_qq.Nickname))
             {
                 RenderQQUserHeader(true);
                 if (!string.IsNullOrEmpty(_qq.AvatarUrl) && UserAvatarBrush.ImageSource == null)
@@ -3691,7 +3740,7 @@ public partial class MainWindow : Window
                 }
             }
 
-            _ = LoadQQLikedIdsAsync();
+            if (Current()) _ = LoadQQLikedIdsAsync();
         }
         catch (Exception ex)
         {
@@ -3779,8 +3828,10 @@ public partial class MainWindow : Window
 
         try
         {
+            long login = _qq.LoginGeneration;
+            long revision = _qqLikeRevision;
             var liked = await _qq.GetPlaylistSongsAsync("liked", 0);
-            if (_activeSource != MusicSource.QQ)
+            if (_activeSource != MusicSource.QQ || login != _qq.LoginGeneration || revision != _qqLikeRevision)
                 return;
 
             _qqLikedExternalIds.Clear();
@@ -3795,15 +3846,11 @@ public partial class MainWindow : Window
             {
                 var likedKey = $"pl_{likedPl.Id}";
                 SyncQqPlaylistCoverFromTracks(likedPl, liked, likedKey);
-                CachePlaylistInMemory(likedKey, liked);
-                _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(likedKey, liked));
+                SaveNativeTracks(likedKey, MusicSource.QQ, liked);
             }
 
             // 已经显示出来的曲目立刻刷新红心，不用切页
-            SyncLikedFlags(_allTracksInView);
-            SyncLikedFlags(_currentTracks);
-            if (_player.CurrentTrack is { Source: MusicSource.QQ } cur)
-                cur.IsLiked = _qqLikedExternalIds.Contains(cur.ExternalId);
+            SyncLoadedLikes();
         }
         catch
         {
@@ -3814,16 +3861,17 @@ public partial class MainWindow : Window
     /// <summary>后台把 QQ 自建歌单（含"我喜欢"）或默认占位封面的歌单同步为首曲封面。</summary>
     private async Task HydrateQQPlaylistFirstSongCoversAsync(List<PlaylistItem> playlists)
     {
+        long login = _qq.LoginGeneration;
         foreach (var pl in playlists)
         {
-            if (_activeSource != MusicSource.QQ)
+            if (_activeSource != MusicSource.QQ || login != _qq.LoginGeneration)
                 return;
             if (!pl.IsMine && !IsQqPlaceholderCover(pl.CoverUrl))
                 continue;
 
             var cacheKey = $"pl_{pl.Id}";
             var cached = await GetCachedTracksAsync(cacheKey);
-            if (_activeSource != MusicSource.QQ)
+            if (_activeSource != MusicSource.QQ || login != _qq.LoginGeneration)
                 return;
 
             if (cached is { Count: > 0 })
@@ -3837,7 +3885,7 @@ public partial class MainWindow : Window
                 continue;
 
             var cover = await _qq.GetPlaylistFirstSongCoverAsync(pl.ExternalId, pl.ExternalKind);
-            if (_activeSource != MusicSource.QQ)
+            if (_activeSource != MusicSource.QQ || login != _qq.LoginGeneration)
                 return;
 
             if (!string.IsNullOrEmpty(cover))
@@ -3914,6 +3962,7 @@ public partial class MainWindow : Window
 
     private async Task ExecuteSearchKeywordAsync(string kw, MusicSource? selected = null, bool switching = false)
     {
+        DismissSearchSuggestions();
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         var cts = _searchCts = new CancellationTokenSource();
@@ -4093,7 +4142,6 @@ public partial class MainWindow : Window
         DiscoverView.Visibility = Visibility.Collapsed;
         ArtistProfileView.Visibility = Visibility.Collapsed;
         ReleaseHiddenArtistVisuals();
-        ListeningStatsView.Visibility = Visibility.Collapsed;
         SearchArtistsSection.Visibility = Visibility.Collapsed;
         SearchArtistsList.ItemsSource = null;
         TrackHeaderPanel.Visibility = Visibility.Visible;
@@ -4388,11 +4436,29 @@ public partial class MainWindow : Window
     }
 
     private AlbumItem? _currentViewingAlbum;
+    private bool _viewedAlbumCollected;
+
+    private async Task ReadAlbumCollectionAsync(AlbumItem album)
+    {
+        var session = _api.SessionRevision;
+        CollectAlbumBtn.IsEnabled = false;
+        try
+        {
+            var entries = await _api.GetCollectedAlbumsAsync(50);
+            if (_currentViewingAlbum != album || _api.SessionRevision != session) return;
+            _viewedAlbumCollected = entries.Any(a => a.Id == album.Id);
+            UpdateCollectAlbumButtonVisual();
+        }
+        finally
+        {
+            if (_currentViewingAlbum == album) CollectAlbumBtn.IsEnabled = true;
+        }
+    }
 
     private void UpdateCollectAlbumButtonVisual()
     {
         if (CollectAlbumBtn == null || _currentViewingAlbum == null) return;
-        bool collected = _collectedAlbums.Any(a => a.Id == _currentViewingAlbum.Id && a.Source == MusicSource.Netease);
+        bool collected = _viewedAlbumCollected;
         CollectAlbumStar.Text = collected ? "★" : "☆";
         CollectAlbumStar.SetResourceReference(TextBlock.ForegroundProperty, collected ? "ThemeAccentBrush" : "ThemeTextPrimary");
         CollectAlbumText.Text = collected ? "已收藏专辑" : "收藏专辑";
@@ -4400,7 +4466,7 @@ public partial class MainWindow : Window
 
     private async void CollectAlbumBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_currentViewingAlbum == null || _currentViewingAlbum.Id <= 0)
+        if (!CollectAlbumBtn.IsEnabled || _currentViewingAlbum is not { Id: > 0, Source: MusicSource.Netease } album)
             return;
         if (!_api.CurrentUser.IsLoggedIn)
         {
@@ -4408,33 +4474,38 @@ public partial class MainWindow : Window
             return;
         }
 
-        var album = _currentViewingAlbum;
-        bool currentlyCollected = _collectedAlbums.Any(a => a.Id == album.Id && a.Source == MusicSource.Netease);
-        bool targetCollect = !currentlyCollected;
-
-        bool ok = await _api.ToggleCollectAlbumAsync(album.Id, targetCollect);
-        if (!ok)
+        bool target = !_viewedAlbumCollected;
+        long session = _api.SessionRevision;
+        CollectAlbumBtn.IsEnabled = false;
+        try
         {
-            ShowToast(targetCollect ? "收藏专辑失败，请稍后重试" : "取消收藏专辑失败，请稍后重试");
-            return;
-        }
+            bool ok = await _api.ToggleCollectAlbumAsync(album.Id, target);
+            if (_api.SessionRevision != session) return;
+            if (!ok)
+            {
+                ShowToast(target ? "收藏专辑失败，请稍后重试" : "取消收藏专辑失败，请稍后重试");
+                return;
+            }
 
-        if (targetCollect)
-        {
-            if (!_collectedAlbums.Any(a => a.Id == album.Id && a.Source == MusicSource.Netease))
-                _collectedAlbums.Insert(0, album);
-            ShowToast($"已收藏专辑《{album.Name}》");
+            // Search results may belong to a different platform than the sidebar.
+            if (_activeSource == MusicSource.Netease)
+            {
+                var found = _collectedAlbums.FirstOrDefault(a => a.Id == album.Id && a.Source == MusicSource.Netease);
+                if (target && found == null) _collectedAlbums.Insert(0, album);
+                if (!target && found != null) _collectedAlbums.Remove(found);
+                SyncSidebarAlbumGroup();
+            }
+            if (_currentViewingAlbum == album)
+            {
+                _viewedAlbumCollected = target;
+                UpdateCollectAlbumButtonVisual();
+            }
+            ShowToast(target ? $"已收藏专辑《{album.Name}》" : $"已取消收藏专辑《{album.Name}》");
         }
-        else
+        finally
         {
-            var existing = _collectedAlbums.FirstOrDefault(a => a.Id == album.Id && a.Source == MusicSource.Netease);
-            if (existing != null) _collectedAlbums.Remove(existing);
-            ShowToast($"已取消收藏专辑《{album.Name}》");
+            if (_currentViewingAlbum == album) CollectAlbumBtn.IsEnabled = true;
         }
-
-        AlbumsCountText.Text = _collectedAlbums.Count > 0 ? $"({_collectedAlbums.Count})" : string.Empty;
-        FavAlbumsSection.Visibility = _collectedAlbums.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        UpdateCollectAlbumButtonVisual();
     }
 
     private async void RowPlayNextBtn_Click(object sender, RoutedEventArgs e)
@@ -4476,87 +4547,126 @@ public partial class MainWindow : Window
         }
     }
 
+    private readonly HashSet<(MusicSource Source, long Song, long Session)> _pendingLikes = [];
+    private long _neteaseLikeRevision, _qqLikeRevision;
+
     private async void RowLikeBtn_Click(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (sender is not FrameworkElement fe || fe.Tag is not TrackItem track || track.IsLocal)
-            return;
+        if (sender is FrameworkElement { Tag: TrackItem track }) await ChangeLikeAsync(track);
+    }
 
+    private async void BigLikeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_player.CurrentTrack is { } track) await ChangeLikeAsync(track);
+    }
+
+    private void SyncLoadedLikes()
+    {
+        SyncLikedFlags(_allTracksInView);
+        SyncLikedFlags(_player.Queue);
+        if (_player.CurrentTrack is { } now)
+        {
+            SyncLikedFlags([now]);
+            UpdateBigLikeVisual(now);
+        }
+    }
+
+    private void SetSongLiked(TrackItem track, bool liked)
+    {
+        if (track.Source == MusicSource.Netease)
+        {
+            if (liked) _likedSongIds.Add(track.Id);
+            else _likedSongIds.Remove(track.Id);
+        }
+        else if (!string.IsNullOrEmpty(track.ExternalId))
+        {
+            if (liked) _qqLikedExternalIds.Add(track.ExternalId);
+            else _qqLikedExternalIds.Remove(track.ExternalId);
+        }
+
+        // Search, queue and playlist can contain independent instances of one recording.
+        track.IsLiked = liked;
+        foreach (var item in _allTracksInView)
+            if (IsSameSong(item, track)) item.IsLiked = liked;
+        foreach (var item in _player.Queue)
+            if (IsSameSong(item, track)) item.IsLiked = liked;
+        if (_player.CurrentTrack is { } now && IsSameSong(now, track))
+        {
+            now.IsLiked = liked;
+            UpdateBigLikeVisual(now);
+        }
+    }
+
+    private async Task ChangeLikeAsync(TrackItem track)
+    {
+        if (track.IsLocal) return;
         if (track.Source == MusicSource.Netease && !_api.CurrentUser.IsLoggedIn)
         {
             ShowToast("请先扫码登录网易云后再收藏歌曲");
             return;
         }
 
-        if (track.Source == MusicSource.QQ && !_qq.HasCookie)
+        if (track.Source == MusicSource.QQ && (!_qq.HasCookie || _qq.NeedsLogin))
         {
             ShowToast("请先扫码登录 QQ 音乐");
             return;
         }
 
-        bool targetLike = !PlayerTrackLiked(track);
-        track.IsLiked = targetLike;
-        if (track.Source == MusicSource.Netease)
-        {
-            if (targetLike) _likedSongIds.Add(track.Id);
-            else _likedSongIds.Remove(track.Id);
-        }
+        bool qq = track.Source == MusicSource.QQ;
+        long Session() => qq ? _qq.LoginGeneration : _api.SessionRevision;
+        var account = Account(track.Source);
+        long session = Session();
+        var key = (track.Source, track.Id, session);
+        if (!_pendingLikes.Add(key)) return;
 
-        bool ok = await ToggleTrackLikeAsync(track, targetLike);
-        if (ok)
+        try
         {
-            if (track.Source == MusicSource.Netease)
-                ApplyLikedPlaylistMetadataUpdate(track, targetLike);
-            ShowToast(targetLike ? $"已喜欢《{track.Name}》" : $"已取消喜欢《{track.Name}》");
-        }
-        else
-        {
-            // Revert on failure
-            track.IsLiked = !targetLike;
-            if (track.Source == MusicSource.Netease)
+            bool target = !PlayerTrackLiked(track);
+            SetSongLiked(track, target);
+            bool ok;
+            try
             {
-                if (!targetLike) _likedSongIds.Add(track.Id);
-                else _likedSongIds.Remove(track.Id);
+                ok = qq ? await _qq.SetSongLikedAsync(-track.Id, 0, target)
+                        : await _api.ToggleLikeSongAsync(track.Id, target);
             }
-            UpdateBigLikeVisual(_player.CurrentTrack);
-            ShowToast("收藏状态同步失败，请稍后重试");
+            catch (Exception) { ok = false; }
+
+            if (_isReallyExiting || session != Session() || Account(track.Source) != account) return;
+            if (qq) ++_qqLikeRevision;
+            else ++_neteaseLikeRevision;
+            SetSongLiked(track, ok ? target : !target);
+            if (!ok)
+            {
+                ShowToast("收藏状态同步失败，请稍后重试");
+                return;
+            }
+            if (qq) ApplyQqLikedPlaylistUpdate(track, target);
+            else ApplyLikedPlaylistMetadataUpdate(track, target);
+            ShowToast(target ? $"已喜欢《{track.Name}》" : $"已取消喜欢《{track.Name}》");
         }
+        finally { _pendingLikes.Remove(key); }
     }
 
-    /// <summary>收藏/取消收藏：按曲目来源分流到网易云或 QQ 音乐。</summary>
-    private async Task<bool> ToggleTrackLikeAsync(TrackItem track, bool targetLike)
+    private void ApplyQqLikedPlaylistUpdate(TrackItem track, bool targetLike)
     {
-        if (track.Source == MusicSource.Netease)
-            return await _api.ToggleLikeSongAsync(track.Id, targetLike);
-
-        if (track.IsLocal) return false;
-        bool ok = await _qq.SetSongLikedAsync(-track.Id, 0, targetLike);
-        if (ok)
+        if (_activeSource == MusicSource.QQ)
         {
-            // 本地缓存跟上，翻页/切歌后不会又变回未收藏
-            if (targetLike) _qqLikedExternalIds.Add(track.ExternalId);
-            else _qqLikedExternalIds.Remove(track.ExternalId);
-            track.IsLiked = targetLike;
-
-            if (_activeSource == MusicSource.QQ)
+            var likedPl = _userPlaylists.FirstOrDefault(p =>
+                p.Source == MusicSource.QQ && string.Equals(p.ExternalId, "liked", StringComparison.OrdinalIgnoreCase));
+            if (likedPl != null)
             {
-                var likedPl = _userPlaylists.FirstOrDefault(p =>
-                    p.Source == MusicSource.QQ && string.Equals(p.ExternalId, "liked", StringComparison.OrdinalIgnoreCase));
-                if (likedPl != null)
+                var likedKey = $"pl_{likedPl.Id}";
+                ForgetCachedPlaylist(likedPl);
+                if (targetLike && !string.IsNullOrEmpty(track.CoverUrl))
                 {
-                    var likedKey = $"pl_{likedPl.Id}";
-                    _playlistMemoryCache.Remove(likedKey);
-                    if (targetLike && !string.IsNullOrEmpty(track.CoverUrl))
-                    {
-                        likedPl.CoverUrl = track.CoverUrl;
-                        if (_activeViewKey == likedKey)
-                            _ = LoadHeroCoverAsync(track.CoverUrl);
-                    }
+                    likedPl.CoverUrl = track.CoverUrl;
+                    if (_activeViewKey == likedKey)
+                        _ = LoadHeroCoverAsync(track.CoverUrl);
                 }
             }
-            _ = LoadQQLibraryAsync(quiet: true);
         }
-        return ok;
+        _ = LoadQQLibraryAsync(quiet: true);
     }
 
     private void ApplyLikedPlaylistMetadataUpdate(TrackItem track, bool liked)
@@ -4565,7 +4675,7 @@ public partial class MainWindow : Window
         {
             likedPl.TrackCount = Math.Max(0, likedPl.TrackCount + (liked ? 1 : -1));
             var likedKey = $"pl_{likedPl.Id}";
-            _playlistMemoryCache.Remove(likedKey);
+            ForgetCachedPlaylist(likedPl);
 
             if (liked && !string.IsNullOrEmpty(track.CoverUrl))
             {
@@ -4587,7 +4697,11 @@ public partial class MainWindow : Window
     {
         try
         {
+            long revision = _neteaseLikeRevision;
+            long session = _api.SessionRevision;
             var pls = await _api.GetUserPlaylistsAsync(_api.CurrentUser.UserId);
+            if (revision != _neteaseLikeRevision || session != _api.SessionRevision ||
+                !ReferenceEquals(_likedPlaylist, likedPl)) return;
             var latest = pls.FirstOrDefault(p => p.Id == likedPl.Id);
             if (latest != null && !string.IsNullOrEmpty(latest.CoverUrl))
             {
@@ -4599,56 +4713,10 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private async void BigLikeBtn_Click(object sender, RoutedEventArgs e)
-    {
-        var track = _player.CurrentTrack;
-        if (track == null || track.IsLocal) return;
-
-        if (track.Source == MusicSource.Netease && !_api.CurrentUser.IsLoggedIn)
-        {
-            ShowToast("请先扫码登录网易云后再收藏歌曲");
-            return;
-        }
-
-        if (track.Source == MusicSource.QQ && !_qq.HasCookie)
-        {
-            ShowToast("请先扫码登录 QQ 音乐");
-            return;
-        }
-
-        bool targetLike = !PlayerTrackLiked(track);
-        track.IsLiked = targetLike;
-        if (track.Source == MusicSource.Netease)
-        {
-            if (targetLike) _likedSongIds.Add(track.Id);
-            else _likedSongIds.Remove(track.Id);
-            SyncLikedFlags(_allTracksInView);
-        }
-        UpdateBigLikeVisual(track);
-
-        bool ok = await ToggleTrackLikeAsync(track, targetLike);
-        if (ok)
-        {
-            if (track.Source == MusicSource.Netease)
-                ApplyLikedPlaylistMetadataUpdate(track, targetLike);
-            ShowToast(targetLike ? $"已喜欢《{track.Name}》" : $"已取消喜欢《{track.Name}》");
-        }
-        else
-        {
-            track.IsLiked = !targetLike;
-            if (track.Source == MusicSource.Netease)
-            {
-                if (!targetLike) _likedSongIds.Add(track.Id);
-                else _likedSongIds.Remove(track.Id);
-                SyncLikedFlags(_allTracksInView);
-            }
-            UpdateBigLikeVisual(_player.CurrentTrack);
-            ShowToast("收藏状态同步失败，请稍后重试");
-        }
-    }
-
     private bool PlayerTrackLiked(TrackItem track) => !track.IsLocal &&
-        (track.IsLiked || (track.Source == MusicSource.Netease && _likedSongIds.Contains(track.Id)));
+        (track.IsLiked || (track.Source == MusicSource.Netease
+            ? _likedSongIds.Contains(track.Id)
+            : _qqLikedExternalIds.Contains(track.ExternalId)));
 
     private void UpdateBigLikeVisual(TrackItem? track)
     {
@@ -7156,9 +7224,10 @@ public partial class MainWindow : Window
         long playlist = HeartbeatListId(lists);
         if (playlist <= 0) return (0, 0, [], "未找到网易云红心歌单，已保留当前队列");
         long seed = current is { Source: MusicSource.Netease, Id: > 0, CloudSongId: 0 }
-            ? current.Id : (await api.GetLikedSongIdsAsync(account, ct)).FirstOrDefault(id => id > 0);
+            ? current.Id : (await api.GetLikedSongIdsAsync(account, ct))?.FirstOrDefault(id => id > 0) ?? -1;
         EnsureCurrent();
-        if (seed <= 0) return (0, 0, [], "请先在网易云喜欢一首歌，已保留当前队列");
+        if (seed < 0) return (0, 0, [], "读取网易云喜欢列表失败，已保留当前队列");
+        if (seed == 0) return (0, 0, [], "请先在网易云喜欢一首歌，已保留当前队列");
         var tracks = await api.GetHeartbeatListAsync(seed, playlist, ct: ct);
         EnsureCurrent();
         return (playlist, seed, tracks, null);
@@ -8062,6 +8131,9 @@ public partial class MainWindow : Window
         const int WM_SIZING = 0x0214;
         const int WM_ENTERSIZEMOVE = 0x0231;
         const int WM_EXITSIZEMOVE = 0x0232;
+
+        if (msg == 0x0219 && wParam == 7 && Application.Current is App app) // WM_DEVICECHANGE, DBT_DEVNODES_CHANGED
+            app.DisplayGuard?.Schedule();
 
         if (IsLyricsFullscreen && msg is 0x007E or 0x02E0) // WM_DISPLAYCHANGE / WM_DPICHANGED
             Dispatcher.BeginInvoke(RefitLyricsFullscreen);
@@ -9492,6 +9564,7 @@ public partial class MainWindow : Window
         SyncPreferenceCache();
 
         FontChooser.Visibility = Visibility.Collapsed;
+        SettingsCard.IsHitTestVisible = true;
         SettingsOverlay.Visibility = Visibility.Visible;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateGlassBackdropRects);
 
@@ -9575,8 +9648,13 @@ public partial class MainWindow : Window
 
     private void CloseSettingsPanel()
     {
-        if (!_isSettingsOpen && SettingsOverlay.Visibility != Visibility.Visible)
-            return;
+        if (!_isSettingsOpen) return;
+        // The backdrop stays up while the card fades, but the old controls must
+        // not receive a second click or keep listening for a global shortcut.
+        SettingsCard.IsHitTestVisible = false;
+        CancelHotkeyRecording();
+        ++_deviceQuery;
+        OutputDevicePopup.IsOpen = false;
         if (_qualityAnchor == SettingsQQQualityBtn || _qualityAnchor == SettingsNeteaseQualityBtn)
             CloseQualityMenu();
         if (_skinDraft != null) FinishSkinEdit(false);
@@ -9825,6 +9903,7 @@ public partial class MainWindow : Window
                 await RefreshAccountPanelAsync();
             UpdateSourceVisuals();
             RefreshSettingsDynamicInfo();
+            SaveStartupCache();
             if (!renew)
             {
                 ShowToast("已退出 QQ 音乐账号");
@@ -10188,6 +10267,7 @@ public partial class MainWindow : Window
         CancelOnExit(_chorusCts);
         _chorusCts?.Dispose();
         CancelOnExit(_qualityChangeCts);
+        FinishLogin(false);
         CancelOnExit(_loginCts);
         CancelOnExit(_audioPrefetchCts);
         CancelOnExit(_playTrackCts);
@@ -10222,17 +10302,25 @@ public partial class MainWindow : Window
     private async void ShowToast(string message)
     {
         _toastCts?.Cancel();
-        _toastCts = new CancellationTokenSource();
-        var ct = _toastCts.Token;
-
+        using var request = _toastCts = new CancellationTokenSource();
+        bool abovePlayer = DeviceBar.IsVisible && !SettingsOverlay.IsVisible && !_isLyricsViewOpen;
+        ToastBanner.VerticalAlignment = abovePlayer ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        ToastBanner.Margin = abovePlayer ? new Thickness(0, 0, 0, 96) : new Thickness(0, 62, 0, 0);
         ToastText.Text = message;
         ToastBanner.Visibility = Visibility.Visible;
         try
         {
-            await Task.Delay(2600, ct);
-            ToastBanner.Visibility = Visibility.Collapsed;
+            await Task.Delay(2600, request.Token);
         }
         catch (OperationCanceledException) { }
+        finally
+        {
+            if (request == _toastCts)
+            {
+                ToastBanner.Visibility = Visibility.Collapsed;
+                _toastCts = null;
+            }
+        }
     }
 
     private static string FormatTime(TimeSpan ts)
@@ -10937,6 +11025,8 @@ public partial class MainWindow : Window
 
     private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (_recordingHotkeyAction != null && !GlobalHotkeysPanel.IsMouseOver)
+            CancelHotkeyRecording();
         if (_qualityAnchor is { } anchor && !QualityCard.IsMouseOver && !anchor.IsMouseOver)
             CloseQualityMenu();
         DismissVolumeOutside(e);
@@ -11060,6 +11150,14 @@ public partial class MainWindow : Window
             ShowToast("已关闭全局快捷键");
     }
 
+    private void CancelHotkeyRecording()
+    {
+        if (_recordingHotkeyAction == null) return;
+        _recordingHotkeyAction = null;
+        if (_globalHotkeys == null) UpdateGlobalHotkeyVisuals();
+        else ApplyGlobalHotkeys(showConflictToast: false);
+    }
+
     private void HotkeyRecordBtn_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.Tag is not string tag || !Enum.TryParse<HotkeyAction>(tag, out var act))
@@ -11092,6 +11190,20 @@ public partial class MainWindow : Window
         ShowToast("全局快捷键已恢复默认（Ctrl + Shift + 方向键/空格）");
     }
 
+    private bool DismissTopPopup()
+    {
+        // Popup focus can stay on the button in the parent window.
+        if (OutputDevicePopup.IsOpen) OutputDevicePopup.IsOpen = false;
+        else if (ClearQueuePrompt.IsOpen) ClearQueuePrompt.IsOpen = false;
+        else if (AddToPlaylistPopup.IsOpen) AddToPlaylistPopup.IsOpen = false;
+        else if (LyricsMatchPopup.IsOpen) LyricsMatchPopup.IsOpen = false;
+        else if (SweepPopup.IsOpen) SweepPopup.IsOpen = false;
+        else if (LyricTimingPopup.IsOpen) LyricTimingPopup.IsOpen = false;
+        else if (SearchSuggestPopup.IsOpen || (_suggestCts != null && SearchBox.IsKeyboardFocusWithin)) DismissSearchSuggestions();
+        else return false;
+        return true;
+    }
+
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_qualityAnchor != null && e.Key == Key.Escape)
@@ -11107,17 +11219,18 @@ public partial class MainWindow : Window
             // Tab, Space and Enter stay within the confirmation controls.
             return;
         }
-        if (BatchActive)
+        bool overlayOpen = SettingsOverlay.IsVisible || LoginOverlay.IsVisible ||
+            WhatsNewOverlay.IsVisible || ArtistBioOverlay.IsVisible;
+        if (BatchActive && !overlayOpen)
         {
             BatchKeyDown(sender, e);
             return;
         }
-        if ((SweepPopup.IsOpen || LyricTimingPopup.IsOpen) && e.Key == Key.Escape)
+        if (e.Key == Key.Escape)
         {
-            SweepPopup.IsOpen = false;
-            LyricTimingPopup.IsOpen = false;
-            e.Handled = true;
-            return;
+            if (PresentationMode.IsDropDownOpen || LaunchChoice.IsDropDownOpen ||
+                SweepMode.IsDropDownOpen || DeviceSelector.IsDropDownOpen) return;
+            if (DismissTopPopup()) { e.Handled = true; return; }
         }
         if (_rowDrag?.Active == true && e.Key == Key.Escape) { ClearDrag(); e.Handled = true; return; }
         MarkUserActivity();
@@ -11129,9 +11242,7 @@ public partial class MainWindow : Window
             Key actualKey = e.Key == Key.System ? e.SystemKey : e.Key;
             if (actualKey == Key.Escape)
             {
-                _recordingHotkeyAction = null;
-                UpdateGlobalHotkeyVisuals();
-                ApplyGlobalHotkeys(showConflictToast: false);
+                CancelHotkeyRecording();
                 e.Handled = true;
                 return;
             }
@@ -11201,6 +11312,13 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
+            if (OnMix && _addToNew.Count > 0 && !_savingDevice && !_isLyricsViewOpen)
+            {
+                SetPendingDeviceSongs();
+                DeviceName.Clear();
+                e.Handled = true;
+                return;
+            }
             if (_isLyricsViewOpen)
             {
                 if (!e.IsRepeat)
@@ -11214,13 +11332,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (isTyping)
+        if (isTyping || overlayOpen || _qualityAnchor != null || _miniAddTrack != null || _volumeAnchor != null ||
+            OutputDevicePopup.IsOpen ||
+            AddToPlaylistPopup.IsOpen || ClearQueuePrompt.IsOpen || LyricsMatchPopup.IsOpen ||
+            SweepPopup.IsOpen || LyricTimingPopup.IsOpen || DeviceSelector.IsKeyboardFocusWithin ||
+            DeviceSelector.IsDropDownOpen || BigVolumeSlider.IsKeyboardFocusWithin)
             return;
 
-        if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None && !SweepPopup.IsOpen && !LyricTimingPopup.IsOpen &&
-            !LyricsMatchPopup.IsOpen && !BatchActive && _qualityAnchor == null && !AddToPlaylistPopup.IsOpen && !ClearQueuePrompt.IsOpen &&
-            !LoginOverlay.IsVisible && !SettingsOverlay.IsVisible && !WhatsNewOverlay.IsVisible &&
-            !ArtistBioOverlay.IsVisible && !_isQueueOpen)
+        if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None && !_isQueueOpen)
         {
             if (!e.IsRepeat)
             {
@@ -11279,10 +11398,6 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
         }
-    }
-
-    private void StatsRankRow_Click(object sender, MouseButtonEventArgs e)
-    {
     }
 
     private void CarouselScrollBtn_Click(object sender, RoutedEventArgs e)

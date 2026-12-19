@@ -32,7 +32,6 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <!-- Top Drag & Close Bar -->
@@ -54,44 +53,20 @@
                             <Rectangle Canvas.Left="14.6" Canvas.Top="7.0" Width="2.1" Height="4.0"  RadiusX="1.05" RadiusY="1.05" Fill="#D8FFFFFF"/>
                         </Canvas>
                     </Border>
-                    <TextBlock Text="PureTune" FontSize="16" FontWeight="Bold" Foreground="#FFFFFFFF" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ProductName" FontSize="16" FontWeight="Bold" Foreground="#FFFFFFFF" VerticalAlignment="Center"/>
                 </StackPanel>
                 <Button Content="✕" HorizontalAlignment="Right" Width="28" Height="28"
                         Style="{StaticResource IconButtonStyle}" Foreground="#99FFFFFF" Click="Close_Click"/>
             </Grid>
 
-            <!-- Center Info -->
             <StackPanel Grid.Row="1" VerticalAlignment="Center">
-                <TextBlock x:Name="TitleText" Text="安装 PureTune" FontSize="22" FontWeight="Bold" Foreground="#FFFFFFFF"/>
-                <TextBlock x:Name="SubtitleText" Text="轻量原生桌面音乐播放器 · 自动保留你的登录状态与设置"
-                           FontSize="12.5" Foreground="#A0FFFFFF" Margin="0,6,0,16" TextWrapping="Wrap"/>
+                    <TextBlock Text="请使用完整安装包" FontSize="21" FontWeight="Bold" Foreground="White"/>
+                    <TextBlock Text="这是播放器本体。安装或修复时，请下载文件名以 Setup-x64.exe 结尾的安装包，在原目录保留数据更新。"
+                               FontSize="13.5" LineHeight="21" Foreground="#CCFFFFFF" Margin="0,8,0,4" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="StatusText" TextWrapping="Wrap" Foreground="#CCFFFFFF" FontSize="12"/>
+                </StackPanel>
 
-                <Border Background="#12FFFFFF" BorderBrush="#1CFFFFFF" BorderThickness="1" CornerRadius="10" Padding="10,6">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="PathText" Grid.Column="0" Text="D:\PureTune" FontSize="12"
-                                   Foreground="#D8FFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="2,0,8,0"/>
-                        <Button x:Name="BrowseBtn" Grid.Column="1" Content="更改目录" FontSize="11.5" Padding="10,4"
-                                Background="#20FFFFFF" Foreground="#FFFFFFFF" Style="{StaticResource IconButtonStyle}"
-                                Click="BrowseBtn_Click"/>
-                    </Grid>
-                </Border>
-            </StackPanel>
-
-            <!-- Progress / Status -->
-            <StackPanel Grid.Row="2" Margin="0,8,0,14">
-                <TextBlock x:Name="StatusText" Text="准备就绪" FontSize="12" Foreground="#B0FFFFFF" Margin="0,0,0,6"/>
-                <Border Height="6" CornerRadius="3" Background="#22FFFFFF" ClipToBounds="True">
-                    <Border x:Name="ProgressFill" Height="6" Width="0" CornerRadius="3"
-                            Background="#FF375F" HorizontalAlignment="Left"/>
-                </Border>
-            </StackPanel>
-
-            <!-- Action Button -->
-            <Button x:Name="ActionBtn" Grid.Row="3" Height="42" Cursor="Hand" Click="ActionBtn_Click">
+                <Button x:Name="ActionBtn" Grid.Row="2" Height="42" Cursor="Hand" Click="ActionBtn_Click">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd" Background="#FF375F" CornerRadius="12">
@@ -107,7 +82,7 @@
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Button.Template>
-                <TextBlock x:Name="ActionBtnText" Text="立即安装" FontSize="14.5" FontWeight="SemiBold" Foreground="White"/>
+                <TextBlock x:Name="ActionBtnText" Text="前往 GitHub 下载完整安装包  ↗" FontSize="14.5" FontWeight="SemiBold" Foreground="White"/>
             </Button>
         </Grid>
         </Border>

@@ -51,7 +51,7 @@ public partial class MainWindow
             if (token.IsCancellationRequested || LyricTimingKey(song) != _lyricTimingTrackKey) return;
             ApplyMatchedLyrics(song, result);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             DiagnosticLogger.Error("Lyrics", "Lyrics lookup failed", ex);
@@ -124,14 +124,22 @@ public partial class MainWindow
         e.Handled = true;
     }
 
+    private void MatchQuery_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (LyricsMatchPopup?.IsOpen != true) return;
+        _lyricsPicker?.Cancel();
+        MatchResults.ItemsSource = null;
+        MatchStatus.Text = string.IsNullOrWhiteSpace(MatchQuery.Text) ? "请输入歌名和歌手" : "按回车或点击搜索";
+    }
+
     private async void MatchSearch_Click(object sender, RoutedEventArgs e)
     {
+        _lyricsPicker?.Cancel();
+        MatchResults.ItemsSource = null;
         string query = MatchQuery.Text.Trim();
         if (query.Length == 0) { MatchStatus.Text = "请输入歌名和歌手"; return; }
-        _lyricsPicker?.Cancel();
         using var request = _lyricsPicker = new CancellationTokenSource();
         MatchStatus.Text = $"正在搜索{PlatformName((MusicSource)MatchProvider.Tag)}…";
-        MatchResults.ItemsSource = null;
         try
         {
             var source = (MusicSource)MatchProvider.Tag;
@@ -140,7 +148,7 @@ public partial class MainWindow
             MatchResults.ItemsSource = songs;
             MatchStatus.Text = songs.Count > 0 ? "选择歌词版本，音频和播放进度保持不变" : "未取得结果，请修改关键词或更换音源";
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception) { if (!request.IsCancellationRequested) MatchStatus.Text = "搜索失败，请重试"; }
         finally { if (request == _lyricsPicker) _lyricsPicker = null; }
     }
@@ -172,7 +180,7 @@ public partial class MainWindow
                 ApplyLyricTimingChange();
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception) { if (!token.IsCancellationRequested) MatchStatus.Text = "读取失败，请重试"; }
         finally { if (request == _lyricsPicker) _lyricsPicker = null; }
     }

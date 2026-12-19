@@ -300,6 +300,13 @@ public partial class MainWindow
             DailyBatchTracks.ItemsSource = null;
             DailyPreviewTracksPanel.Visibility = Visibility.Visible;
         }
+        if (_libraryRefreshPending)
+        {
+            // Closing can be part of navigation. Let that finish before deciding
+            // which view, if any, is still eligible to be refreshed.
+            _libraryRefreshPending = false;
+            Dispatcher.InvokeAsync(() => _ = RefreshLocalMusicViewAsync());
+        }
         MarkUserActivity();
     }
 
@@ -308,7 +315,7 @@ public partial class MainWindow
         var selected = SelectedBatch();
         if (selected.Count == 0) return;
         CloseBatch();
-        SearchSuggestPopup.IsOpen = false;
+        DismissSearchSuggestions();
         _isRoamingMode = _isHeartbeatQueueActive = false;
         _queueSourceName = _batchTitle + " · 已选";
         _player.SetQueueAndSelect(selected, selected[0]);
@@ -332,7 +339,8 @@ public partial class MainWindow
             SelectPausedSong(_player.CurrentTrack!);
         }
         CloseBatch();
-        AddToPlaylistPopup.IsOpen = SearchSuggestPopup.IsOpen = false;
+        AddToPlaylistPopup.IsOpen = false;
+        DismissSearchSuggestions();
         QueueMutationCompleted();
         ShowToast($"已加入待播清单 {added} 首" + (added == selected.Count ? "" : $"，跳过重复 {selected.Count - added} 首"));
     }

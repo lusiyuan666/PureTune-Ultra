@@ -80,7 +80,7 @@ public partial class MainWindow
                 _watchPaths.Clear();
                 _watchDelay = null;
                 var result = await _localMusicLibrary.ImportAsync(incoming, true, delay.Token);
-                if (result.AddedCount > 0 && !BatchActive && !_isReallyExiting) await RefreshLocalMusicViewAsync();
+                if (result.AddedCount > 0) await RefreshLocalMusicViewAsync();
             }
             catch (OperationCanceledException) { }
             catch (Exception) { ShowToast("自动导入失败，请手动重新扫描"); }

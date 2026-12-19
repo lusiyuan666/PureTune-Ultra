@@ -30,6 +30,13 @@ internal static class AppearanceChecks
             var app = new TestApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.InitializeComponent();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+            if (DisplayRenderGuard.NeedsFallback([(0x11u, false)]) != true ||
+                DisplayRenderGuard.NeedsFallback([(0x11u, true)]) != false ||
+                DisplayRenderGuard.NeedsFallback([(0x11u, false), (1u, true)]) != false ||
+                DisplayRenderGuard.NeedsFallback([(1u, false)]) != false ||
+                DisplayRenderGuard.NeedsFallback([(0x11u, null)]) != null ||
+                DisplayRenderGuard.NeedsFallback([]) != null)
+                throw new InvalidOperationException("Incorrect fallback on mixed, missing or unverified display");
             var w = new MainWindow();
             w.TestAppearance(dir);
             Console.WriteLine("PASS all appearance tests");
@@ -112,6 +119,40 @@ public partial class MainWindow
         AssertLook(Math.Abs(page.VerticalOffset-22)<1 && Math.Abs(viewer.VerticalOffset-page.VerticalOffset)<.01,"drag");
         viewer.ScrollToTop();
         pump(50);
+    }
+
+    private void CheckAccountIsolation()
+    {
+        var source = _settings.ActiveSource;
+        var page = _activeViewKey;
+        var nav = _currentNavAction;
+        var history = _navHistory.Reverse().ToArray();
+        try
+        {
+            _settings.ActiveSource = MusicSource.QQ;
+            _activeViewKey = "qq_daily_recommend";
+            var song = new TrackItem { Source = MusicSource.QQ, Id = -90, Name = "测试" };
+            _dailyPreviewTracks = [song];
+            DailyPreview1.Text = DailyPreview2.Text = DailyPreview3.Text = song.Name;
+            _navHistory.Push(OpenQQDailyRecommendAsync);
+            _playlistMemoryCache["pl_-1"] = [song];
+            AssertLook(GetCachedTracksAsync("pl_-1") is { IsCompletedSuccessfully: true, Result: null },
+                "unscoped liked cache must not be used without an owner");
+            ForgetAccount(MusicSource.QQ);
+            AssertLook(_dailyPreviewTracks.Count == 0 && _navHistory.Count == 0 && !BackNavBtn.IsEnabled &&
+                _currentNavAction == null && _playlistMemoryCache.Count == 0 &&
+                string.IsNullOrEmpty(DailyPreview1.Text + DailyPreview2.Text + DailyPreview3.Text),
+                "logged-out daily and navigation state");
+        }
+        finally
+        {
+            _settings.ActiveSource = source;
+            _activeViewKey = page;
+            _currentNavAction = nav;
+            _navHistory.Clear();
+            foreach (var action in history) _navHistory.Push(action);
+            UpdateBackButtonState();
+        }
     }
 
     private void CheckAccountCaption()
@@ -581,8 +622,17 @@ public partial class MainWindow
             pump(160);
             AssertLook(DeviceSelector.IsVisible && DeviceSelector.Style == FindResource("PreferencePicker") &&
                 DeviceSelector.SelectedIndex == 0 && !HeroActionRow.IsVisible, "empty named mix");
+            SetPendingDeviceSongs([full.Songs[0].ToTrackItem(), full.Songs[0].ToTrackItem()]);
+            pump(50);
+            AssertLook(DeviceCancelButton.IsVisible && Equals(DeviceNewButton.Content, "新建并加入 1 首") &&
+                !DeviceManageButtons.IsVisible, "pending local songs not identified");
+            click(DeviceCancelButton);
+            AssertLook(_addToNew.Count == 0 && !DeviceCancelButton.IsVisible, "cancel local list creation");
+            SetPendingDeviceSongs([full.Songs[0].ToTrackItem()]);
             DeviceSelector.SelectedIndex = 1;
             pump(300);
+            AssertLook(_addToNew.Count == 0 && DeviceManageButtons.IsVisible &&
+                Equals(DeviceNewButton.Content, "新建"), "pending tracks leaked into another list");
             AssertLook(_mixKey == full.Key && Equals(DeviceSelector.ToolTip, full.Name) &&
                 MultiTracks.IsVisible && TrackColumns.IsVisible && TracksListBox.Items.Count == full.Songs.Count, "mix picker and actions");
 
@@ -756,6 +806,61 @@ public partial class MainWindow
         Finish(LoadHeroCoverAsync(Artwork(845, 125)));
         AssertLook(HeroCoverImage.Source != null && HeroCoverImage.Source != first, "cover retry");
         Console.WriteLine($"PASS playlist cover stability across {frames} frames, duplicate refresh, rapid retarget, preview, stale load and retry");
+    }
+
+    private void CheckPopupInput(TrackItem song, Action<Button> click)
+    {
+        KeyEventArgs Press(Key key, IInputElement control)
+        {
+            var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this), 1, key)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent, Source = control };
+            Window_PreviewKeyDown(this, args);
+            return args;
+        }
+
+        _player.SetQueueAndSelect([song], song);
+        AssertLook(!Press(Key.Right, HotkeyBtnNext).Handled, "settings arrow unexpectedly triggered seek");
+        PresentationMode.IsDropDownOpen = true;
+        AssertLook(!Press(Key.Escape, PresentationMode).Handled && _isSettingsOpen, "combo Escape closed settings");
+        PresentationMode.IsDropDownOpen = false;
+        OutputDevicePopup.IsOpen = true;
+        AssertLook(Press(Key.Escape, OutputDeviceButton).Handled && !OutputDevicePopup.IsOpen && _isSettingsOpen,
+            "device Escape closed settings");
+        var oldEnabled = _settings.EnableGlobalHotkeys;
+        _settings.EnableGlobalHotkeys = true;
+        UpdateGlobalHotkeyVisuals();
+        click(HotkeyBtnPlayPause);
+        AssertLook(_recordingHotkeyAction == HotkeyAction.PlayPause && Press(Key.Escape, HotkeyBtnPlayPause).Handled &&
+            _recordingHotkeyAction == null && _isSettingsOpen, "Escape did not cancel hotkey capture alone");
+        click(HotkeyBtnNext);
+        AssertLook(_recordingHotkeyAction == HotkeyAction.NextTrack, "shortcut recorder not active");
+        CloseSettingsPanel();
+        AssertLook(_recordingHotkeyAction == null && !SettingsCard.IsHitTestVisible &&
+            !HotkeyBtnNext.Content.ToString()!.Contains("请按下"), "settings closed with recording or input still active");
+        _settings.EnableGlobalHotkeys = oldEnabled;
+        UpdateGlobalHotkeyVisuals();
+        _player.ClearQueue();
+
+        using var suggestion = _suggestCts = new CancellationTokenSource();
+        SearchSuggestPopup.IsOpen = true;
+        AssertLook(Press(Key.Escape, SearchBox).Handled && !SearchSuggestPopup.IsOpen &&
+            suggestion.IsCancellationRequested, "delayed suggestions can reopen after dismissal");
+        _suggestCts = null;
+        SetMatchProvider(MusicSource.QQ);
+        MatchQuery.Text = song.Name;
+        LyricsMatchPopup.IsOpen = true;
+        MatchResults.ItemsSource = new[] { song };
+        using var lookup = _lyricsPicker = new CancellationTokenSource();
+        MatchQuery.Text = " ";
+        click(MatchProvider);
+        AssertLook(lookup.IsCancellationRequested && !MatchResults.HasItems &&
+            (MusicSource)MatchProvider.Tag == MusicSource.Netease, "stale lyrics after provider change with blank keyword");
+        _lyricsPicker = null;
+        MatchResults.ItemsSource = new[] { song };
+        MatchQuery.Text = "另一首歌";
+        AssertLook(!MatchResults.HasItems, "old version still selectable after editing lyrics query");
+        AssertLook(Press(Key.Escape, MatchQuery).Handled && !LyricsMatchPopup.IsOpen, "Escape did not close picker");
+        Console.WriteLine("PASS popup Escape, hotkey cancellation, input isolation and invalidating delayed search results");
     }
 
     private void CheckTransportAndScroll(Action<string> shot, Action<int> pump, Action<Button> click, string dir)
@@ -1035,6 +1140,20 @@ public partial class MainWindow
             AssertLook(scrollTrack.Opacity == 0 && Math.Abs(width - sv.ViewportWidth) < .01, "idle scrollbar layout shift");
         }
         CheckScroll(TracksListBox);
+        var queueCopy = new TrackItem { Id = -903, ExternalId = "favorite-check", Source = MusicSource.QQ };
+        var rowCopy = new TrackItem { Id = queueCopy.Id, ExternalId = queueCopy.ExternalId, Source = queueCopy.Source };
+        var otherSource = new TrackItem { Id = 903, ExternalId = queueCopy.ExternalId, Source = MusicSource.Netease };
+        _player.SetQueueAndSelect([queueCopy, otherSource], queueCopy);
+        SetSongLiked(rowCopy, true);
+        AssertLook(queueCopy.IsLiked && rowCopy.IsLiked && !otherSource.IsLiked &&
+                   MiniLikeLabel.Text == "取消喜欢", "liked state did not reach the player");
+        SetSongLiked(rowCopy, false);
+        AssertLook(!queueCopy.IsLiked && !rowCopy.IsLiked && MiniLikeLabel.Text == "添加到我喜欢",
+            "unlike did not clear queue state");
+        SetSongLiked(rowCopy, true);
+        ForgetAccount(MusicSource.QQ);
+        AssertLook(!queueCopy.IsLiked && !PlayerTrackLiked(queueCopy) && MiniLikeLabel.Text == "添加到我喜欢",
+            "account logout retained the queue's heart");
         _player.SetQueueAndSelect(rows,song);
         click(QueueBtn);
         pump(730);
@@ -1064,9 +1183,23 @@ public partial class MainWindow
                    groups.Children.OfType<Border>().Count(c => c.CacheMode is BitmapCache { RenderAtScale: 1 }) >= 7,
                    "settings must cache individual cards, not the whole scroll viewport");
         CheckPreferenceCache(true);
+        CheckAccountIsolation();
         CheckAccountCaption();
         CheckSidebarChoices(pump,shot);
         CheckPanelScroll(SettingsScroll,pump);
+        if (Account(MusicSource.Netease).Length == 0 && Account(MusicSource.QQ).Length == 0)
+        {
+            SettingsScroll.ScrollToTop();
+            pump(60);
+            ExportCrossButton.BringIntoView();
+            pump(100);
+            click(ExportCrossButton);
+            pump(155);
+            double resultBottom = BackupStatus.TranslatePoint(new Point(0, BackupStatus.ActualHeight), SettingsScroll).Y;
+            AssertLook(BackupStatus.IsVisible && BackupStatus.Text.Contains("登录") &&
+                resultBottom > 0 && resultBottom <= SettingsScroll.ActualHeight + 1,
+                "backup status outside visible settings area");
+        }
         SettingsQQQualityBtn.BringIntoView();
         pump(130);
         var savedNe = _settings.Quality;
@@ -1146,12 +1279,13 @@ public partial class MainWindow
         AssertLook(GameList.Items.Count==1 && _settings.GamePrograms.Single()=="demo.exe", "game added");
         RemoveGame_Click(new Button{Tag="demo.exe"}, new RoutedEventArgs());
         AssertLook(GameList.Items.Count==0 && _settings.GamePrograms.Length==0,"game removed");
-        CloseSettingsPanel();
+        CheckPopupInput(song, click);
         AssertLook(_usageTimer?.IsEnabled == false, "usage timer left running");
         pump(300);
         CheckPreferenceCache(false);
         // Reopen mid-fade. A stale completion must not release the new surfaces.
         click(SettingsBtn); pump(80);
+        AssertLook(SettingsCard.IsHitTestVisible, "reopened settings do not accept input");
         AddWheelScroll(SettingsScroll, 120, false);
         CloseSettingsPanel(); pump(45);
         click(SkinBtn); pump(280);
@@ -1612,7 +1746,14 @@ public partial class MainWindow
         var saved=Look;
         AddLook(w,true);AddLook(w,true);
         AssertLook(_settings.AppearanceLibrary.Count==2 && _settings.AppearanceLibrary[1].Name!=w.Name && Look==saved,"import affected active data");
-        Console.WriteLine("PASS migration, previews, JSON, invalid input, duplicate import safety");
+        var emojiName = new string('曲', 24) + "🎧";
+        _settings.AppearanceLibrary.Add(w with { Name = emojiName });
+        AssertLook(AvailableName(emojiName)==emojiName+" (2)" &&
+            AvailableName(new string('歌',29)+"🎧")==new string('歌',29) &&
+            TextLimits.Prefix("a👩‍🎤b", 4) == "a" && TextLimits.Prefix("ae\u0301", 2) == "a",
+            "truncating a duplicate name split a text element");
+        _settings.AppearanceLibrary.RemoveAt(_settings.AppearanceLibrary.Count-1);
+        Console.WriteLine("PASS migration, previews, JSON, invalid input, duplicate import safety and Unicode text limits");
         void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));
         UndoAppearance(this,new RoutedEventArgs());
         AssertLook(Look==start,"undo");

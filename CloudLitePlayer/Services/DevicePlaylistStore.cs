@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CloudLitePlayer.Models;
@@ -17,6 +18,7 @@ internal sealed class DevicePlaylistStore(string path)
     };
     private readonly SemaphoreSlim gate = new(1);
     private DeviceBook? current;
+    private byte[]? revision;
 
     internal static string Key(TrackItem song) => song.IsLocal
         ? $"L/{song.Id}" : song.Source == MusicSource.QQ && !string.IsNullOrEmpty(song.ExternalId)
@@ -40,10 +42,22 @@ internal sealed class DevicePlaylistStore(string path)
     internal static DeviceBook Merge(DeviceBook existing, DeviceBook incoming)
     {
         var result = existing.Lists.ToList();
+        var used = existing.Lists.Select(p => p.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string ImportedName(string name)
+        {
+            name = name.Trim();
+            if (used.Add(name)) return name;
+            for (int n = 2; ; n++)
+            {
+                string suffix = $" ({n})";
+                var candidate = TextLimits.Prefix(name, 40 - suffix.Length).TrimEnd() + suffix;
+                if (used.Add(candidate)) return candidate;
+            }
+        }
         foreach (var list in incoming.Lists)
         {
             int i = result.FindIndex(p => p.Key == list.Key);
-            if (i < 0) result.Add(list);
+            if (i < 0) result.Add(list with { Name = ImportedName(list.Name) });
             else result[i] = Append(result[i], list.Songs.Select(s => s.ToTrackItem()));
         }
         return new(1, result);
@@ -64,6 +78,7 @@ internal sealed class DevicePlaylistStore(string path)
                 if (t == null || !Enum.IsDefined(t.Source) || t.Id == 0 || t.DurationMs < 0 || t.DurationMs > 604800000 ||
                     string.IsNullOrWhiteSpace(t.Name) || t.Name.Length > 1024 || t.Artists == null || t.Album == null ||
                     t.ExternalId == null || t.MediaMid == null || t.LocalFilePath == null || t.CoverUrl == null ||
+                    t.ExternalArtistId == null || t.PrimaryArtistName == null || t.ExternalAlbumId == null ||
                     t.CloudOwnerId < 0 || t.CloudSongId < 0 || (t.CloudSongId == 0) != (t.CloudOwnerId == 0) ||
                     (t.Source != MusicSource.Netease && t.CloudSongId != 0) || !seen.Add(Key(t.ToTrackItem())))
                     throw new InvalidDataException();
@@ -72,17 +87,39 @@ internal sealed class DevicePlaylistStore(string path)
         return doc;
     }
 
-    private static async Task<DeviceBook> Read(string file)
+    private static async Task<byte[]?> ReadContent(string file, bool allowMissing)
     {
-        await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 32768, true);
-        if (stream.Length is <= 0 or > MaxBytes) throw new InvalidDataException();
-        return Validate(await JsonSerializer.DeserializeAsync<DeviceBook>(stream, Options).ConfigureAwait(false));
+        try
+        {
+            await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 32768, true);
+            if (stream.Length is <= 0 or > MaxBytes) throw new InvalidDataException();
+            var bytes = new byte[(int)stream.Length];
+            await stream.ReadExactlyAsync(bytes).ConfigureAwait(false);
+            return bytes;
+        }
+        catch (IOException ex) when (allowMissing && ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
+
+    private static DeviceBook Decode(byte[] bytes) =>
+        Validate(JsonSerializer.Deserialize<DeviceBook>(bytes, Options));
+
+    private static byte[]? Revision(byte[]? contents) => contents == null ? null : SHA256.HashData(contents);
 
     internal async Task<DeviceBook> Load()
     {
         await gate.WaitAsync().ConfigureAwait(false);
-        try { return current ??= File.Exists(path) ? await Read(path).ConfigureAwait(false) : new(1, []); }
+        try
+        {
+            var bytes = await ReadContent(path, allowMissing: true).ConfigureAwait(false);
+            var stamp = Revision(bytes);
+            if (current != null && revision.AsSpan().SequenceEqual(stamp)) return current;
+            current = bytes == null ? new(1, []) : Decode(bytes);
+            revision = stamp;
+            return current;
+        }
         finally { gate.Release(); }
     }
 
@@ -92,13 +129,18 @@ internal sealed class DevicePlaylistStore(string path)
         try
         {
             if (!ReferenceEquals(previous, current)) throw new IOException("歌单已变化");
-            await Write(path, book, true).ConfigureAwait(false);
+            // Serialize commits across instances. A different copy, deletion or damaged
+            // file must be reopened explicitly, even if length and timestamp match.
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var lease = new FileStream(path + ".lock", FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 1, FileOptions.DeleteOnClose);
+            revision = await Write(path, book, revision).ConfigureAwait(false);
             current = book;
         }
         finally { gate.Release(); }
     }
 
-    private static async Task Write(string file, DeviceBook doc, bool replace)
+    private static async Task<byte[]> Write(string file, DeviceBook doc, byte[]? expected)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(Validate(doc), Options);
         if (bytes.Length > MaxBytes) throw new InvalidDataException();
@@ -107,7 +149,15 @@ internal sealed class DevicePlaylistStore(string path)
         try
         {
             await File.WriteAllBytesAsync(tmp, bytes).ConfigureAwait(false);
-            File.Move(tmp, file, replace);
+            var stamp = SHA256.HashData(bytes);
+            if (expected == null) File.Move(tmp, file, overwrite: false);
+            else
+            {
+                var actual = Revision(await ReadContent(file, allowMissing: true).ConfigureAwait(false));
+                if (!expected.AsSpan().SequenceEqual(actual)) throw new IOException("本机歌单文件已变化");
+                File.Replace(tmp, file, null);
+            }
+            return stamp;
         }
         finally { if (File.Exists(tmp)) File.Delete(tmp); }
     }
@@ -120,12 +170,12 @@ internal sealed class DevicePlaylistStore(string path)
             row.LocalFilePath = "";
             if (row.Source == MusicSource.Local) row.CoverUrl = "";
             return row;
-        }).ToList() }).ToList()), false);
+        }).ToList() }).ToList()), expected: null);
 
     internal static async Task<(DeviceBook Book, int Skipped)> Preview(string file, IEnumerable<TrackItem> library, long account)
     {
         var local = library.DistinctBy(t => t.Id).ToDictionary(t => t.Id);
-        var doc = await Read(file).ConfigureAwait(false);
+        var doc = Decode((await ReadContent(file, allowMissing: false).ConfigureAwait(false))!);
         int skipped = 0;
         foreach (var p in doc.Lists)
         {

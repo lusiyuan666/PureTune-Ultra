@@ -40,7 +40,7 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
     {
         var (title, artist) = Metadata(t);
         string value = $"{title} {artist.Split(" / ")[0]}".Trim();
-        return value.Length <= 160 ? value : value[..160];
+        return TextLimits.Prefix(value, 160);
     }
 
     private static string Normalize(string s)

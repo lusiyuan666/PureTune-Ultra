@@ -115,6 +115,20 @@ public partial class MainWindow
     private void ExportCross_Click(object sender, RoutedEventArgs e) => _ = BackupPlaylistsAsync(false);
     private void ImportCross_Click(object sender, RoutedEventArgs e) => _ = BackupPlaylistsAsync(true);
 
+    private void RevealBackupResult()
+    {
+        // The wrapped message can grow beyond the viewport. Wait for its new layout,
+        // and never pull a user back to a section they have already scrolled away from.
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!_isSettingsOpen || !BackupStatus.IsVisible || _isReallyExiting) return;
+            double top = ExportCrossButton.TranslatePoint(new Point(), SettingsScroll).Y;
+            double bottom = ImportCrossButton.TranslatePoint(new Point(0, ImportCrossButton.ActualHeight), SettingsScroll).Y;
+            if (bottom > 0 && top < SettingsScroll.ActualHeight)
+                BackupStatus.BringIntoView();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     private async Task BackupPlaylistsAsync(bool importing)
     {
         if (!ExportCrossButton.IsEnabled || _isReallyExiting) return;
@@ -122,6 +136,7 @@ public partial class MainWindow
         if (_editingPlaylist || BatchActive)
         {
             BackupStatus.Text = "请先完成歌单操作或退出多选。";
+            RevealBackupResult();
             return;
         }
         _editingPlaylist = true;
@@ -183,6 +198,7 @@ public partial class MainWindow
             _editingPlaylist = false;
             ExportCrossButton.IsEnabled = ImportCrossButton.IsEnabled = true;
             if (BackupStatus.Text.Length == 0) BackupStatus.Visibility = Visibility.Collapsed;
+            else RevealBackupResult();
             RefreshOrderHint();
         }
     }
@@ -262,38 +278,71 @@ public partial class MainWindow
     private async Task EnsureSecondaryLikesAsync(MusicSource source)
     {
         if (source == _activeSource || source == MusicSource.Local) return;
+        string account = "";
+        bool pending = false;
         try
         {
             if (source == MusicSource.Netease && !_api.CurrentUser.IsLoggedIn)
                 await _api.RefreshUserProfileAsync();
-            string account = Account(source);
-            if (account.Length == 0 || !_secondaryLikes.Add((source, account))) return;
+            account = Account(source);
+            if (source == _activeSource || account.Length == 0 || !_secondaryLikes.Add((source, account))) return;
+            pending = true;
             if (source == MusicSource.QQ)
             {
+                long revision = _qqLikeRevision;
                 var liked = await _qq.GetPlaylistSongsAsync("liked", 0);
-                if (Account(source) != account || source == _activeSource) return;
+                if (Account(source) != account || source == _activeSource || revision != _qqLikeRevision) return;
                 _qqLikedExternalIds.Clear();
                 foreach (var item in liked) _qqLikedExternalIds.Add(item.ExternalId);
             }
             else
             {
+                long revision = _neteaseLikeRevision;
                 var ids = await _api.GetLikedSongIdsAsync(_api.CurrentUser.UserId);
-                if (Account(source) != account || source == _activeSource) return;
+                if (ids == null || Account(source) != account || source == _activeSource || revision != _neteaseLikeRevision) return;
                 _likedSongIds = ids;
             }
-            SyncLikedFlags(_allTracksInView);
-            if (_player.CurrentTrack is { } current && current.Source == source)
-            {
-                SyncLikedFlags([current]);
-                UpdateBigLikeVisual(current);
-            }
+            pending = false;
+            SyncLoadedLikes();
         }
-        catch (Exception) { _secondaryLikes.Remove((source, Account(source))); }
+        catch (Exception) { /* A secondary read may fail without blocking the playlist. */ }
+        finally
+        {
+            if (pending) _secondaryLikes.Remove((source, account));
+        }
     }
 
     private void ForgetAccount(MusicSource source)
     {
         CancelListening(source);
+        if (_creationSource == source)
+        {
+            _creationAccount = "";
+            CreatePlaylistEditor.Visibility = Visibility.Collapsed;
+            NewPlaylistName.Clear();
+        }
+        if (source == MusicSource.Netease && _currentViewingAlbum != null)
+        {
+            _viewedAlbumCollected = false;
+            UpdateCollectAlbumButtonVisual();
+        }
+        _playlistMemoryCache.Clear();
+        // History contains closures over the old account's playlist objects.
+        _navHistory.Clear();
+        _currentNavAction = null;
+        UpdateBackButtonState();
+        if (source == _activeSource)
+        {
+            ResetDailyPreview();
+            ++_dailyPageVersion;
+            if (_activeViewKey is "daily_recommend" or "qq_daily_recommend")
+            {
+                EndBatchForNavigation();
+                EndTrackListSkeleton(animateReveal: false);
+                ReplaceCurrentTracks([]);
+                ViewSubtitleText.Text = "已退出登录";
+            }
+        }
         if (_activeViewKey == RecentPage && _historySource == source)
         {
             _historyRequest?.Cancel();
@@ -307,8 +356,9 @@ public partial class MainWindow
         _destinationCache = null;
         _boundTargets.Clear();
         _secondaryLikes.RemoveWhere(x => x.Item1 == source);
-        if (source == MusicSource.QQ) _qqLikedExternalIds.Clear();
-        else _likedSongIds.Clear();
+        if (source == MusicSource.QQ) { ++_qqLikeRevision; _qqLikedExternalIds.Clear(); }
+        else { ++_neteaseLikeRevision; _likedSongIds.Clear(); }
+        SyncLoadedLikes();
         _lastResults.Clear();
         if (_openOwner is { } owner && owner.Platform == source)
         {
@@ -316,6 +366,10 @@ public partial class MainWindow
             ResetImports();
             if (_activeViewKey == $"pl_{owner.Playlist}")
             {
+                EndBatchForNavigation();
+                EndTrackListSkeleton(animateReveal: false);
+                HideHeroCover();
+                ViewTitleText.Text = "歌单";
                 ReplaceCurrentTracks([]);
                 ViewSubtitleText.Text = "已退出登录";
             }

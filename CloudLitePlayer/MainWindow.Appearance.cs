@@ -284,11 +284,14 @@ public partial class MainWindow
     private string AvailableName(string name)
     {
         name = string.IsNullOrWhiteSpace(name) ? "我的搭配" : name.Trim();
-        if (name.Length > 30) name = name[..30];
+        name = TextLimits.Prefix(name, 30).TrimEnd();
         string key = name;
         int i = 2;
         while (_settings.AppearanceLibrary.Any(x => string.Equals(x.Name, key, StringComparison.OrdinalIgnoreCase)))
-            key = name[..Math.Min(25, name.Length)] + $" ({i++})";
+        {
+            string suffix = $" ({i++})";
+            key = TextLimits.Prefix(name, 30 - suffix.Length).TrimEnd() + suffix;
+        }
         return key;
     }
 
@@ -302,7 +305,7 @@ public partial class MainWindow
             _settings.LocalWallpapers[entry.Name] = SkinWallpaper;
         AppSettingsService.SaveAsync(_settings);
         RenderLookLibrary();
-        LookStatus.Text = importing ? $"已导入「{entry.Name}」，点击应用后生效。" : $"已保存「{entry.Name}」";
+        LookStatus.Text = importing ? $"已导入「{entry.Name}」，点「试用」预览，再点「应用」生效。" : $"已保存「{entry.Name}」";
     }
 
     private void SaveLook(object sender, RoutedEventArgs e) =>

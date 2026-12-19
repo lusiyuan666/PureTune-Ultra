@@ -241,6 +241,28 @@ public partial class MainWindow
             file.Write(176400); file.Write((short)4); file.Write((short)16);
             file.Write("data"u8); file.Write(size); file.BaseStream.SetLength(44+size);
         }
+        await OpenLocalMusicAsync();
+        await ImportLocalMusicAsync([audio], false);
+        var folder = Directory.CreateDirectory(Path.Combine(AppPaths.DataDirectory, "watched")).FullName;
+        WatchFolder(folder);
+        for (int i = 0; i < 40 && _importingLocalMusic; i++) await Task.Delay(50);
+        try
+        {
+            MultiTracks.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            SetBatchChecks(true);
+            Expect(BatchActive && SelectedBatch().Count == 1, "initial selection");
+            File.Copy(audio, Path.Combine(folder, "added.wav"));
+            for (int i = 0; i < 160 && !_libraryRefreshPending; i++) await Task.Delay(50);
+            Expect(_libraryRefreshPending && SelectedBatch().Count == 1 && _currentTracks.Count == 1,
+                "watcher disturbed batch selection");
+            CloseBatch();
+            for (int i = 0; i < 60 && _currentTracks.Count != 2; i++) await Task.Delay(50);
+            Expect(_currentTracks.Count == 2 && !_libraryRefreshPending && !BatchActive,
+                "new track invisible after dismissing batch");
+        }
+        finally { WatchFolder(""); }
+        Console.WriteLine("PASS live folder monitoring during batch and deferred refresh");
+
         var switching = Enumerable.Range(0,24).Select(i => new TrackItem { Source=MusicSource.Local,
             Id=77000+i, LocalFilePath=audio, DurationMs=60000, Name="Switch "+i }).ToArray();
         _player.RestoreOutputPreference(false, BassOutput.ListDevices().Last().Id);

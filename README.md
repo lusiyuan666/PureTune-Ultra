@@ -1,6 +1,6 @@
 # PureTune Ultra
 
-> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.47**
+> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.48**
 >
 > 原作 [i-han9 / PureTune](https://github.com/i-han9/PureTune)　·　Ultra 维护 [@lusiyuan666](https://github.com/lusiyuan666)
 
@@ -9,6 +9,8 @@ PureTune Ultra 支持 **QQ 音乐、网易云音乐和本地音乐**。在歌词
 [**下载 Windows x64 安装包**](https://github.com/lusiyuan666/PureTune-Ultra/releases/latest) · [相对原版的改动](#相比原版) · [问题修复](#问题修复) · [从源码构建](#从源码构建) · [完整更新日志](CHANGELOG.md)
 
 ---
+
+**v1.2.48**　修复 QQ 音乐专辑跳错平台、切换账号后部分红心和歌单未更新、取消添加后本机歌单仍带入上次选择等问题。改进部分显示器断开后的窗口恢复、设置快捷键和本地曲库刷新。
 
 **v1.2.47**　QQ 音乐的「臻品母带 / 臻品音质」优先播放母带，无可用母带时先尝试臻品音质。菜单保留方形 Hi-Res 金标，播放栏和歌词页根据当前音源切换图标。「臻品全景声」可单独选择，当前将多声道音源混合为立体声输出。可用音质取决于曲库和账号权限。
 

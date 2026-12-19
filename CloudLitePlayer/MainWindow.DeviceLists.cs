@@ -18,6 +18,15 @@ public partial class MainWindow
     private List<TrackItem> _addToNew = [];
     private bool _savingDevice;
 
+    private void SetPendingDeviceSongs(List<TrackItem>? songs = null)
+    {
+        _addToNew = songs?.DistinctBy(DevicePlaylistStore.Key).ToList() ?? [];
+        DeviceNewButton.Content = _addToNew.Count == 0 ? "新建" : $"新建并加入 {_addToNew.Count} 首";
+        DeviceCancelButton.Visibility = _addToNew.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        DeviceManageButtons.Visibility = _addToNew.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DeviceName.Tag = _addToNew.Count == 0 ? "歌单名称" : "新歌单名称";
+    }
+
     private async void NavDevice_Click(object sender, RoutedEventArgs e) => await OpenDeviceLists();
 
     private async Task OpenDeviceLists()
@@ -35,7 +44,10 @@ public partial class MainWindow
         }
         catch (Exception)
         {
-            if (OnMix) { ShowTrackView("本机歌单", "无法读取本机歌单，原文件已保留"); ReplaceCurrentTracks([]); }
+            if (!OnMix) return;
+            _deviceBook = null;
+            ShowTrackView("本机歌单", "无法读取本机歌单，原文件已保留");
+            ReplaceCurrentTracks([]);
         }
     }
 
@@ -58,6 +70,7 @@ public partial class MainWindow
             DeviceSelector.SelectedItem = list;
             DeviceSelector.Visibility = list == null ? Visibility.Collapsed : Visibility.Visible;
             DeviceName.Text = "";
+            SetPendingDeviceSongs();
         }
         else ViewSubtitleText.Text = summary;
         HeroActionRow.Visibility = TrackColumns.Visibility = songs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -114,6 +127,12 @@ public partial class MainWindow
     private async void DeviceAction_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string action } || _deviceBook is not { } book || !OnMix || _savingDevice) return;
+        if (action == "cancel")
+        {
+            SetPendingDeviceSongs();
+            DeviceName.Clear();
+            return;
+        }
         var list = ActiveMix;
         string name = DeviceName.Text.Trim();
         try
@@ -136,9 +155,15 @@ public partial class MainWindow
                 long user = _api.CurrentUser.UserId;
                 var library = await _localMusicLibrary.LoadAsync();
                 var preview = await Task.Run(() => DevicePlaylistStore.Preview(dialog.FileName, library, user));
-                var merged = DevicePlaylistStore.Merge(book, preview.Book);
+                var merged = await Task.Run(() => DevicePlaylistStore.Merge(book, preview.Book));
                 int add = merged.Lists.Sum(p => p.Songs.Count) - book.Lists.Sum(p => p.Songs.Count);
-                if (!await ConfirmOrderAsync("导入本机歌单？", $"新增 {merged.Lists.Count - book.Lists.Count} 个歌单、{add} 首。跳过未入库文件或其他账号云盘歌曲 {preview.Skipped} 首。只补缺失，不改已有顺序。", "导入") ||
+                if (!OnMix || user != _api.CurrentUser.UserId || _deviceBook != book) return;
+                if (add == 0 && merged.Lists.Count == book.Lists.Count)
+                {
+                    ShowToast($"没有需要新增的歌单或歌曲，跳过 {preview.Skipped} 首不可用歌曲");
+                    return;
+                }
+                if (!await ConfirmOrderAsync("导入本机歌单？", $"新增 {merged.Lists.Count - book.Lists.Count} 个歌单、{add} 首。跳过未入库文件或其他账号云盘歌曲 {preview.Skipped} 首。只补缺失，不改已有顺序。不同歌单重名时会自动加序号。", "导入") ||
                     !OnMix || user != _api.CurrentUser.UserId) return;
                 if (await SaveDevice(book, merged)) RenderDevice();
                 return;
@@ -157,7 +182,6 @@ public partial class MainWindow
             if (await SaveDevice(book, new(1, [.. book.Lists, created])))
             {
                 _mixKey = created.Key;
-                _addToNew = [];
                 RenderDevice();
                 ShowToast($"已创建本机歌单 · {created.Songs.Count} 首");
             }
@@ -182,6 +206,13 @@ public partial class MainWindow
         {
             var book = await Task.Run(_devices.Load);
             if (revision != _destinationRevision) return;
+            if (OnMix && !ReferenceEquals(_deviceBook, book))
+            {
+                _deviceBook = book;
+                RenderDevice();
+                ShowToast("本机歌单已更新，请重新选择歌曲");
+                return;
+            }
             _deviceBook = book;
             _boundTargets.Clear();
             _deviceTargets.Clear();
@@ -207,10 +238,9 @@ public partial class MainWindow
         if (key == Guid.Empty)
         {
             await OpenDeviceLists();
-            if (!OnMix) return;
-            _addToNew = songs;
+            if (!OnMix || _deviceBook == null) return;
+            SetPendingDeviceSongs(songs);
             DeviceName.Focus();
-            ShowToast($"输入名称后点「新建」，将添加 {songs.Count} 首");
             return;
         }
         if (book.Lists.Find(p => p.Key == key) is not { } list) return; // Target was resolved against the same snapshot.

@@ -30,9 +30,14 @@ public partial class MainWindow
         return OpenLocalPageAsync(new(section) { Offset = _localTabOffsets.GetValueOrDefault(section) });
     }
 
+    private bool _libraryRefreshPending;
+
     private async Task RefreshLocalMusicViewAsync()
     {
-        if (_activeViewKey != "local_music") return;
+        // Replacing the rows invalidates multi-selection. Defer a single refresh
+        // until selection ends, even when several watched files arrive together.
+        _libraryRefreshPending = !_isReallyExiting && _activeViewKey == "local_music" && BatchActive;
+        if (_libraryRefreshPending || _isReallyExiting || _activeViewKey != "local_music") return;
         RememberLocalPage();
         await OpenLocalPageAsync(_localPage, navigate: false);
     }

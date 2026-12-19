@@ -190,7 +190,7 @@ public sealed class TrayIconService : IDisposable
     private static string TruncateTooltip(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return "PureTune";
-        return text.Length <= 120 ? text : text[..117] + "...";
+        return text.Length <= 120 ? text : TextLimits.Prefix(text, 117) + "...";
     }
 
     public void Dispose()

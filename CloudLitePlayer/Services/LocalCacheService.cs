@@ -6,6 +6,7 @@ namespace CloudLitePlayer.Services;
 
 public class StartupCacheData
 {
+    public string? LibraryOwner { get; set; }
     public UserProfile? User { get; set; }
     public List<PlaylistItem> UserPlaylists { get; set; } = [];
     public List<PlaylistItem> DiscoverPlaylists { get; set; } = [];
@@ -27,6 +28,28 @@ public static class LocalCacheService
     private static readonly string PlaylistsDir = Path.Combine(AppPaths.DataDirectory, "playlists");
     private static readonly object IoLock = new();
 
+    // Local page IDs are not account IDs (e.g. QQ uses -1 for everyone's favourites).
+    internal static string? LibraryScope(MusicSource source, string account)
+    {
+        if (source is not (MusicSource.Netease or MusicSource.QQ) || string.IsNullOrWhiteSpace(account)) return null;
+        var identity = System.Text.Encoding.UTF8.GetBytes($"{source}:{account}");
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(identity).AsSpan(0, 16));
+    }
+
+    private static void WriteSnapshot(string path, string json)
+    {
+        lock (IoLock)
+        {
+            string temp = path + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, json);
+                File.Move(temp, path, overwrite: true);
+            }
+            finally { try { File.Delete(temp); } catch (IOException) { } }
+        }
+    }
+
     public static StartupCacheData? Load()
     {
         try
@@ -36,7 +59,15 @@ public static class LocalCacheService
             string json;
             lock (IoLock)
                 json = File.ReadAllText(CachePath);
-            return JsonSerializer.Deserialize<StartupCacheData>(json);
+            var data = JsonSerializer.Deserialize<StartupCacheData>(json);
+            if (data == null) return null;
+            data.UserPlaylists = data.UserPlaylists?.Where(p => p != null).ToList() ?? [];
+            data.DiscoverPlaylists = data.DiscoverPlaylists?.Where(p => p != null).ToList() ?? [];
+            data.TopLists = data.TopLists?.Where(p => p != null).ToList() ?? [];
+            data.NewSongs = data.NewSongs?.Where(t => t != null).ToList() ?? [];
+            data.LikedSongIds ??= [];
+            data.LastQueue = data.LastQueue?.Where(t => t != null).ToList() ?? [];
+            return data;
         }
         catch
         {
@@ -50,8 +81,7 @@ public static class LocalCacheService
         {
             Directory.CreateDirectory(AppPaths.DataDirectory);
             var json = JsonSerializer.Serialize(data);
-            lock (IoLock)
-                File.WriteAllText(CachePath, json);
+            WriteSnapshot(CachePath, json);
         }
         catch { }
     }
@@ -63,7 +93,8 @@ public static class LocalCacheService
             var path = Path.Combine(PlaylistsDir, $"{cacheKey}.json");
             if (!File.Exists(path))
                 return null;
-            var json = File.ReadAllText(path);
+            string json;
+            lock (IoLock) json = File.ReadAllText(path);
             return JsonSerializer.Deserialize<List<TrackItem>>(json);
         }
         catch
@@ -79,7 +110,7 @@ public static class LocalCacheService
             Directory.CreateDirectory(PlaylistsDir);
             var path = Path.Combine(PlaylistsDir, $"{cacheKey}.json");
             if (tracks.Any(t => t.IsImported)) throw new InvalidDataException("只允许缓存原平台歌单");
-            File.WriteAllText(path, JsonSerializer.Serialize(tracks));
+            WriteSnapshot(path, JsonSerializer.Serialize(tracks));
         }
         catch { }
     }

@@ -212,8 +212,8 @@ internal static class QueueChecks
     private static void CheckPresentation()
     {
         static bool UsesLayered(string preference, double scale = 1, int hz = 160, int tier = 2,
-            bool remote = false, bool software = false, bool forcedStandard = false, bool saver = false) =>
-            CloudLitePlayer.MainWindow.ResolvePresentation(preference, hz, tier, remote, software, forcedStandard, saver, scale).Layered;
+            bool remote = false, bool software = false, bool forcedStandard = false, bool saver = false, bool forcedDisplay = false) =>
+            CloudLitePlayer.MainWindow.ResolvePresentation(preference, hz, tier, remote, software, forcedStandard, saver, scale, forcedDisplay).Layered;
 
         foreach (var preference in new[] { "Auto", "Layered" })
         {
@@ -225,6 +225,10 @@ internal static class QueueChecks
         }
         Require(!UsesLayered("Standard") && !UsesLayered("Auto", hz: 60) && !UsesLayered("Auto", saver: true) &&
             UsesLayered("Layered", saver: true) && UsesLayered("Layered", hz: 60), "Preference vs auto routing");
+        Require(UsesLayered("Auto", 1.5, forcedDisplay: true) && UsesLayered("Layered", 2, forcedDisplay: true) &&
+            !UsesLayered("Standard", forcedDisplay: true) && !UsesLayered("Auto", forcedStandard: true, forcedDisplay: true) &&
+            !UsesLayered("Auto", software: true, forcedDisplay: true) && !UsesLayered("Auto", remote: true, forcedDisplay: true),
+            "Forced display should not supersede renderer overrides");
         var saved = CloudLitePlayer.MainWindow.ResolvePresentation("Layered", 160, 2, false, false, false, dpiScale: 1.5);
         Require(!saved.Layered && saved.Reason?.Contains("150%") == true, "Explain high-DPI fallback");
         Console.WriteLine("PASS presentation selection, saved preferences, high DPI and standard override");

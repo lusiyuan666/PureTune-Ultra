@@ -11,7 +11,7 @@ public partial class MainWindow
     // The choice is a preference. Check the presentation cost before WPF creates
     // the HWND, including for saved "Layered" choices from earlier releases.
     internal static (bool Layered, string? Reason) ResolvePresentation(string? choice, int hz, int tier,
-        bool remote, bool software, bool standardOverride, bool memorySaver = false, double dpiScale = 1)
+        bool remote, bool software, bool standardOverride, bool memorySaver = false, double dpiScale = 1, bool forcedDisplay = false)
     {
         if (standardOverride) return (false, "本次启动指定了标准窗口。");
         if (choice == "Standard") return (false, null);
@@ -19,6 +19,8 @@ public partial class MainWindow
         if (software || tier < 2) return (false, "当前图形加速能力有限，使用标准窗口更流畅。");
         // At 150% our default window covers ~1.93M pixels. Transferring the
         // layered surface during transitions costs more than normal presentation.
+        if (forcedDisplay)
+            return (true, "当前显示输出处于系统兼容状态，本次启动使用分层窗口以避免画面停顿。");
         if (dpiScale >= 1.5) return (false, "缩放达到 150% 时，使用标准窗口减少掉帧。");
         return (choice == "Layered" || (hz >= 120 && !memorySaver), null);
     }
@@ -29,12 +31,16 @@ public partial class MainWindow
     private (bool Layered, string? Reason) PreferredPresentation() =>
         ResolvePresentation(_settings.WindowPresentation, _monitorRefreshHz, RenderCapability.Tier >> 16,
             SystemParameters.IsRemoteSession, RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly, _standardWindowOverride,
-            _settings.AutoBackgroundSaver && _settings.DeepSaver, VisualTreeHelper.GetDpi(this).DpiScaleX);
+            _settings.AutoBackgroundSaver && _settings.DeepSaver, VisualTreeHelper.GetDpi(this).DpiScaleX,
+            Services.DisplayRenderGuard.ReadTargets() == true);
 
     private void ConfigurePresentation()
     {
         if (!PreferredPresentation().Layered)
+        {
+            (Application.Current as App)?.WatchStandardWindow();
             return;
+        }
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         // The window remains visually opaque. The reactive glass inside the
@@ -46,6 +52,11 @@ public partial class MainWindow
     private void ShowPresentationStatus()
     {
         var current = AllowsTransparency ? "分层窗口" : "标准窗口";
+        if (Application.Current is App { DisplayGuard.UsingFallback: true })
+        {
+            PresentationStatus.Text = $"当前为{current}。系统未连接有效显示器，暂用兼容渲染，重新连接后自动恢复。";
+            return;
+        }
         var (layered, reason) = PreferredPresentation();
         string target = layered ? "分层窗口" : "标准窗口";
         string status = layered == AllowsTransparency

@@ -799,27 +799,27 @@ public class NeteaseApiClient : IDisposable
         return list;
     }
 
-    public async Task<HashSet<long>> GetLikedSongIdsAsync(long userId, CancellationToken ct = default)
+    // null means the snapshot is unavailable. A confirmed empty list clears the last cached heart.
+    public async Task<HashSet<long>?> GetLikedSongIdsAsync(long userId, CancellationToken ct = default)
     {
-        var ids = new HashSet<long>();
-        if (userId <= 0)
-            return ids;
-
+        if (userId <= 0) return null;
         try
         {
             using var doc = await PostWeApiAsync("/weapi/song/like/get", new { uid = userId }, ct);
-            if (doc.RootElement.TryGetProperty("ids", out var arr) && arr.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var el in arr.EnumerateArray())
-                {
-                    if (el.ValueKind == JsonValueKind.Number)
-                        ids.Add(el.GetInt64());
-                }
-            }
-        }
-        catch (Exception error) when (CanIgnoreEndpointError(error, ct)) { }
+            if (ReadInt(doc.RootElement, "code") != 200 ||
+                !doc.RootElement.TryGetProperty("ids", out var ids) || ids.ValueKind != JsonValueKind.Array)
+                return null;
 
-        return ids;
+            var result = new HashSet<long>();
+            foreach (var value in ids.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long id) || id <= 0)
+                    return null;
+                result.Add(id);
+            }
+            return result;
+        }
+        catch (Exception error) when (CanIgnoreEndpointError(error, ct)) { return null; }
     }
 
     /// <summary>听歌统计：账号等级 + 累计听歌首数（需登录）。</summary>

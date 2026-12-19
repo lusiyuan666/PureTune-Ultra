@@ -363,10 +363,8 @@ public partial class MainWindow
     private void ApplyPlaylistEdit(PlaylistItem playlist, List<TrackItem> tracks, List<TrackItem>? alreadyDisplayed)
     {
         var key = $"pl_{playlist.Id}";
-        var native = tracks;
-        _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(key, native));
+        SaveNativeTracks(key, playlist.Source, tracks);
         if (playlist.Source != _activeSource) return;
-        CachePlaylistInMemory(key, tracks);
         var current = _createdPlaylists.FirstOrDefault(p => p.Id == playlist.Id) ?? playlist;
         current.TrackCount = tracks.Count;
         SyncQqPlaylistCoverFromTracks(current, tracks, key);

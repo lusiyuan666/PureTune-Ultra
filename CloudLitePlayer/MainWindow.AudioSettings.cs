@@ -16,13 +16,13 @@ public partial class MainWindow
     private int _deviceQuery;
     private bool _switchingDevice;
 
-    private async Task RefreshOutputDevicesAsync()
+    private async Task<bool> RefreshOutputDevicesAsync()
     {
         int version = ++_deviceQuery;
         try
         {
             var devices = await Task.Run(BassOutput.ListDevices);
-            if (version != _deviceQuery || _isReallyExiting || _switchingDevice) return;
+            if (version != _deviceQuery || _isReallyExiting || _switchingDevice) return false;
             string selected = _player.OutputDeviceId;
             var rows = devices.Select(device => new DeviceRow(device,
                 device.Id == selected ? "✓" : "")).ToArray();
@@ -31,22 +31,24 @@ public partial class MainWindow
             OutputDeviceLabel.Text = devices.Find(x => x.Id == selected)?.Name ?? "设备已断开";
             OutputDeviceButton.ToolTip = OutputDeviceLabel.Text;
             OutputStatus.Text = _player.OutputDescription;
+            return true;
         }
         catch (Exception ex)
         {
-            if (version != _deviceQuery) return;
+            if (version != _deviceQuery) return false;
             DiagnosticLogger.Error("Audio", "Enumerating output devices", ex);
             OutputStatus.Text = "无法读取播放设备，请检查系统声音设置后重试";
+            return false;
         }
     }
 
     private async void OutputDevice_Click(object sender, RoutedEventArgs e)
     {
         if (_switchingDevice || !MenuExclusiveButton.IsEnabled) return;
-        if (OutputDevices.HasItems) OutputDevicePopup.IsOpen = true;
         bool waiting = !OutputDevices.HasItems;
-        await RefreshOutputDevicesAsync();
-        if (waiting && _isSettingsOpen && OutputDevices.HasItems) OutputDevicePopup.IsOpen = true;
+        if (!waiting) OutputDevicePopup.IsOpen = true;
+        if (await RefreshOutputDevicesAsync() && waiting && _isSettingsOpen && OutputDeviceButton.IsVisible &&
+            OutputDevices.HasItems) OutputDevicePopup.IsOpen = true;
     }
 
     private async void SelectOutputDevice_Click(object sender, RoutedEventArgs e)

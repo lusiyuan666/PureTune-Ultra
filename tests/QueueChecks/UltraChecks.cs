@@ -25,6 +25,13 @@ internal static class UltraChecks
     }
     internal static async Task Run()
     {
+        var scope = LocalCacheService.LibraryScope(MusicSource.QQ, "117090220");
+        Check(scope is { Length: 32 } && !scope.Contains("117090220") &&
+            scope == LocalCacheService.LibraryScope(MusicSource.QQ, "117090220") &&
+            scope != LocalCacheService.LibraryScope(MusicSource.QQ, "117090221") &&
+            scope != LocalCacheService.LibraryScope(MusicSource.Netease, "117090220") &&
+            LocalCacheService.LibraryScope(MusicSource.Netease, "") == null &&
+            LocalCacheService.LibraryScope(MusicSource.Local, "117090220") == null, "playlist caches must be scoped");
         var levels = Enum.GetValues<AudioQuality>().Where(x => x != AudioQuality.QqPremium).ToArray();
         Check((int)AudioQuality.QqPremium == 9 && AudioQuality.QqPremium.ForQqPreference() == AudioQuality.Master &&
             AudioQuality.Master.IncludesStream(MusicSource.QQ, AudioQuality.QqPremium) &&
@@ -111,6 +118,20 @@ internal static class UltraChecks
         Console.WriteLine("PASS cloud 1200, malformed data, duplicate pages, snapshot and heartbeat account");
         var likedList = new {code=200,playlist=new[]{new {id=233,name="heart",specialType=5,creator=new{userId=188}}}};
         var qqSong = new TrackItem {Id=31,Source=MusicSource.QQ};
+        using (var likes = new NeteaseApiClient(new Wire(i => i switch
+        {
+            1 => new {code=200, ids=new long[] {123,123,456}},
+            2 => new {code=200, ids=Array.Empty<long>()},
+            3 => new {code=200, ids=new object[] {123,"bad"}},
+            4 => new {code=200},
+            _ => new {code=500}
+        })))
+        {
+            Check((await likes.GetLikedSongIdsAsync(188))?.SetEquals([123,456]) == true, "read liked IDs");
+            Check((await likes.GetLikedSongIdsAsync(188)) is { Count: 0 }, "confirmed empty favorites");
+            for (int i=0; i<3; i++)
+                Check(await likes.GetLikedSongIdsAsync(188) is null, "invalid reply must preserve cached favorites");
+        }
         var heartWire = new Wire(i => i switch
         {
             1 => likedList, 2 => new {code=200,ids=new[]{322}},
@@ -197,6 +218,30 @@ internal static class UltraChecks
             File.WriteAllText(backup, """{"Version":1,"Version":1,"Lists":[]}""");
             try { await DevicePlaylistStore.Preview(backup, [], 100); throw new Exception("duplicate property accepted"); }
             catch (JsonException) {}
+            var duplicateName = list with { Key = Guid.NewGuid(), Name = "MINE" };
+            var longName = new string('名', 35) + "🎵🎵";
+            var collision = new DeviceBook(1, [duplicateName, new(Guid.NewGuid(), longName, []), new(Guid.NewGuid(), longName, [])]);
+            var merged = DevicePlaylistStore.Merge(next, collision);
+            Check(merged.Lists[1].Name == "MINE (2)" &&
+                merged.Lists.All(p => p.Name.Length <= 40 && !p.Name.Contains('�')) &&
+                merged.Lists[3].Name == new string('名', 35) + " (2)" &&
+                DevicePlaylistStore.Merge(merged, collision).Lists.Count == 4, "ambiguous import or non-idempotent merge");
+
+            string path = Path.Combine(root, "lists.json");
+            var other = new DevicePlaylistStore(path);
+            var beforeChange = File.GetLastWriteTimeUtc(path);
+            await other.Save(await other.Load(), new(1, [list with { Name = "ours" }]));
+            File.SetLastWriteTimeUtc(path, beforeChange);
+            try { await store.Save(next, first); throw new Exception("overwrote another instance"); } catch (IOException) { }
+            var fresh = await store.Load();
+            Check(fresh.Lists.Single().Name == "ours" && ReferenceEquals(fresh, await store.Load()), "failed to reload external change");
+            File.WriteAllText(path, "{invalid");
+            try { await store.Save(fresh, first); throw new Exception("overwrote corrupt file"); } catch (IOException) { }
+            Check(File.ReadAllText(path) == "{invalid", "corrupt file not preserved");
+            try { await store.Load(); throw new Exception("returned invalid cache"); } catch (JsonException) { }
+            File.Delete(path);
+            try { await store.Save(fresh, first); throw new Exception("recreated externally removed file"); } catch (IOException) { }
+            Check(!File.Exists(path) && !File.Exists(path + ".lock"), "failed save left a stale lock");
             Console.WriteLine("PASS local playlist conflict detection, path sanitization, account isolation and merge");
             for(int i=0;i<270;i++) File.WriteAllBytes(Path.Combine(root,$"{i:x20}.jpg"), [1]);
             var mine = Path.Combine(root,"mine.jpg");
