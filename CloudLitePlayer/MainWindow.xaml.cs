@@ -1729,7 +1729,7 @@ public partial class MainWindow : Window
         TrackListView.Visibility = Visibility.Collapsed;
         TrackHeaderPanel.Visibility = Visibility.Collapsed;
         HeroActionRow.Visibility = Visibility.Collapsed;
-        HeroCoverBorder.Visibility = Visibility.Collapsed;
+        HideHeroCover();
         AnimateContentSwitch();
 
         if (_discoverPlaylists.Count > 0 && _newSongs.Count > 0)
@@ -2552,6 +2552,7 @@ public partial class MainWindow : Window
         _currentSourcePlaylistId = 0;
 
         DiscoverView.Visibility = Visibility.Collapsed;
+        HideHeroCover();
         TrackHeaderPanel.Visibility = Visibility.Collapsed;
         TrackListView.Visibility = Visibility.Collapsed;
         ListeningStatsView.Visibility = Visibility.Collapsed;
@@ -2688,6 +2689,7 @@ public partial class MainWindow : Window
         _currentSourcePlaylistId = 0;
 
         DiscoverView.Visibility = Visibility.Collapsed;
+        HideHeroCover();
         TrackHeaderPanel.Visibility = Visibility.Collapsed;
         TrackListView.Visibility = Visibility.Collapsed;
         ListeningStatsView.Visibility = Visibility.Collapsed;
@@ -3278,7 +3280,7 @@ public partial class MainWindow : Window
         TrackListView.Visibility = Visibility.Collapsed;
         TrackHeaderPanel.Visibility = Visibility.Collapsed;
         HeroActionRow.Visibility = Visibility.Collapsed;
-        HeroCoverBorder.Visibility = Visibility.Collapsed;
+        HideHeroCover();
         UpdateDiscoverHeadings();
         PushNavAction(LoadDiscoverAsync);
 
@@ -4088,6 +4090,8 @@ public partial class MainWindow : Window
 
     private void ShowTrackView(string title, string subtitle, string? heroCoverUrl = null)
     {
+        bool keepCover = TrackHeaderPanel.IsVisible && HeroCoverBorder.IsVisible && HeroCoverImage.Source != null &&
+                         !string.IsNullOrWhiteSpace(heroCoverUrl);
         ResetImports();
         SearchPlatforms.Visibility = Visibility.Collapsed;
         ViewCategoryBadge.Visibility = Visibility.Visible;
@@ -4125,22 +4129,15 @@ public partial class MainWindow : Window
         PlaylistFilterBox.Text = string.Empty;
         _suppressFilterRebuild = false;
 
-        ++_heroRequest;
         if (!string.IsNullOrWhiteSpace(heroCoverUrl))
         {
-            HeroCoverBorder.Visibility = Visibility.Visible;
+            LocalHeroInitial.Text = string.Empty;
             _ = LoadHeroCoverAsync(heroCoverUrl);
         }
-        else
-        {
-            HeroCoverBorder.Visibility = Visibility.Collapsed;
-            HeroCoverImage.Source = null;
-            if (PlaylistHeaderAmbientStop != null)
-                PlaylistHeaderAmbientStop.Color = Colors.Transparent;
-        }
+        else HideHeroCover();
 
         ShowTrackViewResetSkeleton();
-        if (_activeViewKey != "local_music") AnimateContentSwitch();
+        if (_activeViewKey != "local_music") AnimateContentSwitch(keepCover);
     }
 
     private void ShowTrackViewResetSkeleton()
@@ -4149,37 +4146,102 @@ public partial class MainWindow : Window
             EndTrackListSkeleton(animateReveal: false);
     }
 
-    private void AnimateContentSwitch()
+    private void AnimateContentSwitch(bool keepCover = false)
     {
-        // 位移 + 轻微淡入：统一使用冻结 QuarticEase，保留切换的丝滑过渡感，且不做 0→1 整屏重绘
-        ContentSwitchTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(210)) { EasingFunction = SharedEaseOutQuart });
-        MainContentContainer.BeginAnimation(OpacityProperty, new DoubleAnimation(0.76, 1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = SharedEaseOutQuart });
+        var slide = new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(210)) { EasingFunction = SharedEaseOutQuart, FillBehavior = FillBehavior.Stop };
+        var fade = new DoubleAnimation(0.76, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = SharedEaseOutQuart, FillBehavior = FillBehavior.Stop };
+        if (keepCover)
+        {
+            // A page-wide fade would dim even fully opaque artwork. Move only the text and rows.
+            ContentSwitchTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            MainContentContainer.BeginAnimation(OpacityProperty, null);
+            HeroInfoTravel.BeginAnimation(TranslateTransform.YProperty, slide);
+            HeroInfo.BeginAnimation(OpacityProperty, fade);
+            LocalListTravel.BeginAnimation(TranslateTransform.YProperty, slide);
+            TrackListView.BeginAnimation(OpacityProperty, fade);
+        }
+        else
+        {
+            ContentSwitchTranslate.BeginAnimation(TranslateTransform.YProperty, slide);
+            MainContentContainer.BeginAnimation(OpacityProperty, fade);
+        }
     }
 
     private int _heroRequest;
+    private string? _heroUrl;
+
+    private void ClearHeroCover()
+    {
+        ++_heroRequest;
+        _heroUrl = null;
+        HeroCoverFades.Children.Clear();
+        HeroCoverImage.Source = null;
+        PlaylistHeaderAmbientStop.Color = Colors.Transparent;
+    }
+
+    private void HideHeroCover()
+    {
+        ClearHeroCover();
+        HeroCoverBorder.Visibility = Visibility.Collapsed;
+        LocalHeroInitial.Text = string.Empty;
+    }
+
+    private void ShowHeroImage(ImageSource next)
+    {
+        var previous = HeroCoverImage.Source;
+        if (ReferenceEquals(previous, next)) return;
+        HeroCoverImage.Source = next;
+        if (previous == null || !SystemParameters.ClientAreaAnimation || PlaybackVisualsSuspended)
+        {
+            HeroCoverFades.Children.Clear();
+            return;
+        }
+
+        // The new cover stays opaque underneath. On rapid switches let earlier fades
+        // finish above this one so no frame exposes the backing brush or jumps back.
+        var outgoing = new Image { Source = previous, Stretch = HeroCoverImage.Stretch };
+        RenderOptions.SetBitmapScalingMode(outgoing, RenderOptions.GetBitmapScalingMode(HeroCoverImage));
+        HeroCoverFades.Children.Insert(0, outgoing);
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = SharedEaseOutCubic };
+        fade.Completed += (_, _) => HeroCoverFades.Children.Remove(outgoing);
+        outgoing.BeginAnimation(OpacityProperty, fade);
+    }
+
     private async Task LoadHeroCoverAsync(string url)
     {
+        // Sidebar, cached tracks and the refreshed QQ playlist can all report the same cover.
+        if (_heroUrl == url) return;
+        _heroUrl = url;
         int version = ++_heroRequest;
-        var bmp = await _imageCache.GetImageAsync(url, 320);
-            if (version != _heroRequest) return;
-        if (bmp != null)
-        {
-            HeroCoverImage.Source = bmp;
-            HeroCoverImage.BeginAnimation(OpacityProperty, new DoubleAnimation(0.3, 1.0, TimeSpan.FromMilliseconds(220)));
+        HeroCoverBorder.Visibility = Visibility.Visible;
+        var full = _imageCache.GetImageAsync(url, 320);
+        var preview = full.IsCompleted ? null : _imageCache.TryGetCached(url, 64);
+        if (preview != null) ShowHeroImage(preview);
 
-            // 提取歌单封面主色调，给头部区域铺一层极淡（~7.5%）自然向下淡出的氛围底色
-            try
+        var bmp = await full;
+        if (version != _heroRequest) return;
+        if (bmp == null)
+        {
+            _heroUrl = null; // Allow a later refresh to retry.
+            // A usable sidebar thumbnail can survive a failed high-resolution request.
+            bmp = preview ?? _imageCache.TryGetCached(url, 64);
+            if (bmp == null)
             {
-                var palette = await Task.Run(() => ColorExtractor.Extract(bmp));
-                if (version != _heroRequest) return;
-                if (PlaylistHeaderAmbientStop != null)
-                {
-                    var c = palette.Accent;
-                    PlaylistHeaderAmbientStop.Color = Color.FromArgb(20, c.R, c.G, c.B);
-                }
+                ClearHeroCover();
+                return;
             }
-            catch { }
         }
+        if (preview != null) HeroCoverImage.Source = bmp;
+        else ShowHeroImage(bmp);
+
+        try
+        {
+            var palette = await Task.Run(() => ColorExtractor.Extract(bmp));
+            if (version != _heroRequest) return;
+            var c = palette.Accent;
+            PlaylistHeaderAmbientStop.Color = Color.FromArgb(20, c.R, c.G, c.B);
+        }
+        catch { }
     }
 
     private void SyncLikedFlags(IEnumerable<TrackItem> tracks)

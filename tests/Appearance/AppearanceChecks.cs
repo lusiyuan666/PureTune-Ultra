@@ -114,6 +114,103 @@ public partial class MainWindow
         pump(50);
     }
 
+    private void CheckPlaylistCoverSwitch(Action<int> pump)
+    {
+        static string Artwork(long id, byte shade)
+        {
+            string file = LocalArtwork.ManualPath(id);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            var bmp = BitmapSource.Create(80, 80, 96, 96, PixelFormats.Gray8, null,
+                Enumerable.Repeat(shade, 80 * 80).ToArray(), 80);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            using var output = File.Create(file);
+            encoder.Save(output);
+            return LocalArtwork.Register(file, id);
+        }
+        void Finish(Task work)
+        {
+            var timeout = Stopwatch.StartNew();
+            while (!work.IsCompleted && timeout.ElapsedMilliseconds < 4000) pump(10);
+            AssertLook(work.IsCompletedSuccessfully, "cover load did not settle");
+        }
+
+        string a = Artwork(841, 24), b = Artwork(842, 144), c = Artwork(843, 78);
+        var first = _imageCache.GetImageAsync(a).GetAwaiter().GetResult();
+        var second = _imageCache.GetImageAsync(b).GetAwaiter().GetResult();
+        AssertLook(first != null && second != null, "cover fixtures");
+        _activeViewKey = "pl_1";
+        ShowTrackView("A", "", a);
+        pump(300);
+        var origin = HeroCoverBorder.TranslatePoint(new Point(), RootGrid);
+        var playlist = new PlaylistItem {Id=2, Name="B", Source=MusicSource.QQ, IsMine=true, CoverUrl=b};
+        var row = new TrackItem {Id=2, Source=MusicSource.QQ, CoverUrl=b};
+        int frames = 0;
+        bool steady = true;
+        void Observe(object? sender, EventArgs e)
+        {
+            frames++;
+            steady &= HeroCoverImage.Source != null && HeroCoverImage.Opacity == 1 && MainContentContainer.Opacity == 1 &&
+                HeroCoverBorder.IsVisible && (HeroCoverBorder.TranslatePoint(new Point(), RootGrid) - origin).Length < .1;
+        }
+        CompositionTarget.Rendering += Observe;
+        try
+        {
+            _activeViewKey = "pl_2";
+            ShowTrackView("B", "", b);
+            int request = _heroRequest;
+            if (SystemParameters.ClientAreaAnimation && !PlaybackVisualsSuspended)
+                AssertLook(HeroCoverFades.Children.Count == 1 && HeroCoverFades.Children[0] is Image old &&
+                    old.Source == first && HeroCoverImage.Source == second, "crossfade must start with the old image over the new cover");
+            pump(55);
+            SyncQqPlaylistCoverFromTracks(playlist, [row], _activeViewKey);
+            pump(235);
+            SyncQqPlaylistCoverFromTracks(playlist, [row], _activeViewKey);
+            pump(65);
+            AssertLook(request == _heroRequest && HeroCoverFades.Children.Count == 0 && HeroCoverImage.Source == second,
+                "cache or network refresh replayed the cover");
+            var thumbnail = _imageCache.GetImageAsync(c, 64).GetAwaiter().GetResult();
+            var loading = LoadHeroCoverAsync(c);
+            int inFlight = _heroRequest;
+            _ = LoadHeroCoverAsync(c);
+            AssertLook(_heroRequest == inFlight, "duplicate request while loading");
+            AssertLook(HeroCoverImage.Source == thumbnail || HeroCoverImage.Source == _imageCache.TryGetCached(c), "missing preview");
+            Finish(loading);
+            AssertLook(HeroCoverImage.Source == _imageCache.TryGetCached(c), "large image did not replace the preview");
+            foreach (string key in new[] { a, b, c, b, a }) { ShowTrackView("Switch", "", key); pump(25); }
+            pump(320);
+            AssertLook(HeroCoverImage.Source == first && HeroCoverFades.Children.Count == 0, "stale artwork after rapid switching");
+        }
+        finally { CompositionTarget.Rendering -= Observe; }
+        AssertLook(frames > 0 && steady, "blank, faded or displaced cover");
+
+        string partial = Artwork(846, 70);
+        var small = _imageCache.GetImageAsync(partial, 64).GetAwaiter().GetResult();
+        string original = LocalArtwork.ManualPath(846);
+        File.Move(original, original + ".offline");
+        try
+        {
+            Finish(LoadHeroCoverAsync(partial));
+            AssertLook(small != null && HeroCoverImage.Source == small && _heroUrl == null, "failed full image lost its thumbnail");
+        }
+        finally { File.Move(original + ".offline", original); }
+        Finish(LoadHeroCoverAsync(partial));
+        AssertLook(HeroCoverImage.Source != null && HeroCoverImage.Source != small, "full image retry kept the thumbnail");
+
+        var pending = LoadHeroCoverAsync(Artwork(844, 17));
+        ShowTrackView("No cover", "");
+        Finish(pending);
+        AssertLook(HeroCoverImage.Source == null && !HeroCoverBorder.IsVisible && HeroCoverFades.Children.Count == 0 &&
+                   PlaylistHeaderAmbientStop.Color == Colors.Transparent, "late artwork after navigation");
+        ShowTrackView("A", "", a);
+        string missing = LocalArtwork.Register(LocalArtwork.ManualPath(845), 845);
+        Finish(LoadHeroCoverAsync(missing));
+        AssertLook(HeroCoverImage.Source == null && _heroUrl == null, "failed load retained unrelated artwork");
+        Finish(LoadHeroCoverAsync(Artwork(845, 125)));
+        AssertLook(HeroCoverImage.Source != null && HeroCoverImage.Source != first, "cover retry");
+        Console.WriteLine($"PASS playlist cover stability across {frames} frames, duplicate refresh, rapid retarget, preview, stale load and retry");
+    }
+
     private void CheckTransportAndScroll(Action<string> shot, Action<int> pump, Action<Button> click, string dir)
     {
         var rows=Enumerable.Range(1,140).Select(i=>new TrackItem { Id=i, Source=MusicSource.QQ,
@@ -294,6 +391,7 @@ public partial class MainWindow
         AssertLook(!MiniLikeBtn.IsEnabled && MiniCollectBtn.IsEnabled && Equals(MiniQualityMark.Content,"原音"),"local player controls");
         ClosePlayerFlyouts();
         Console.WriteLine("PASS recent local and cloud fixtures, quality marks, plus menu");
+        CheckPlaylistCoverSwitch(pump);
         _activeViewKey="daily_recommend";
         UpdateNavIndicators();
         _player.ClearQueue();

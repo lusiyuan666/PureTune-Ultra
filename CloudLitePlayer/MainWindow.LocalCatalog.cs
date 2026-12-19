@@ -124,11 +124,14 @@ public partial class MainWindow
             {
                 LocalHeroInitial.Text = _detail.Initial;
                 HeroCoverBorder.Visibility = Visibility.Visible;
-                HeroCoverImage.Source = null;
                 if (_detail.Art is { } cover) _ = LoadHeroCoverAsync(cover);
-                else LoadLocalAvatar(_detail);
+                else
+                {
+                    ClearHeroCover();
+                    LoadLocalAvatar(_detail);
+                }
             }
-            else HeroCoverBorder.Visibility = Visibility.Collapsed;
+            else HideHeroCover();
             ReplaceCurrentTracks(visible);
             UpdateLocalMusicVisibility();
             if (page.Offset > 0 || reveal)

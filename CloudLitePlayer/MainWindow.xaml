@@ -715,11 +715,13 @@
                                     <Grid>
                                         <TextBlock x:Name="LocalHeroInitial" FontSize="54" FontWeight="Bold" Foreground="{DynamicResource ThemeTextSecondary}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         <Image x:Name="HeroCoverImage" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <Grid x:Name="HeroCoverFades" IsHitTestVisible="False"/>
                                     </Grid>
                                 </Border>
 
                                 <!-- Right Info Block aligned cleanly from top edge to bottom edge of the 188px cover -->
                                 <Grid x:Name="HeroInfo" Grid.Column="1" MinHeight="188">
+                                    <Grid.RenderTransform><TranslateTransform x:Name="HeroInfoTravel"/></Grid.RenderTransform>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="*"/>
