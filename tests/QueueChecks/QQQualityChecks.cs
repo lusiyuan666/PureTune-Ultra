@@ -13,14 +13,16 @@ internal static class QQQualityChecks
     {
         public object?[]? Sizes { get; set; }
         public object? HiResSize { get; set; } = 0;
+        public bool OmitFlac;
         public HttpStatusCode Status { get; set; } = HttpStatusCode.PartialContent;
         public byte[] Body { get; set; } = Flac();
         public int Details, Probes, InvalidRequests;
         public List<string> Names { get; } = [];
         public bool Denied, TimedOut;
+        public string? DeniedFile, AlternateFile;
         public CancellationTokenSource? CancelOnProbe;
 
-        public static byte[] Flac(int rate = 192000, int depth = 24)
+        public static byte[] Flac(int rate = 192000, int depth = 24, int channels = 2)
         {
             var header = new byte[42];
             "fLaC"u8.CopyTo(header);
@@ -28,7 +30,7 @@ internal static class QQQualityChecks
             header[7] = 34;
             header[18] = (byte)(rate >> 12);
             header[19] = (byte)(rate >> 4);
-            header[20] = (byte)((rate << 4) | 2 | ((depth - 1) >> 4));
+            header[20] = (byte)((rate << 4) | ((channels - 1) << 1) | ((depth - 1) >> 4));
             header[21] = (byte)((depth - 1) << 4);
             return header;
         }
@@ -63,6 +65,7 @@ internal static class QQQualityChecks
             {
                 ++Details;
                 var file = new Dictionary<string, object> { ["media_mid"] = "media", ["size_flac"] = 500 };
+                if (OmitFlac) file.Remove("size_flac");
                 if (Sizes != null) file["size_new"] = Sizes;
                 if (HiResSize != null) file["size_hires"] = HiResSize;
                 return Data(new { track_info = new { file } });
@@ -70,8 +73,8 @@ internal static class QQQualityChecks
             if (req.GetProperty("method").GetString() != "CgiGetVkey") ++InvalidRequests;
             string name = req.GetProperty("param").GetProperty("filename")[0].GetString()!;
             Names.Add(name);
-            bool denied = Denied && name == "AI00media.flac";
-            string purl = denied ? "" : "https://ws.stream.qqmusic.qq.com/" + name;
+            bool denied = (Denied && name == "AI00media.flac") || DeniedFile == name;
+            string purl = denied ? "" : "https://ws.stream.qqmusic.qq.com/" + (name.StartsWith("Q00") ? AlternateFile ?? name : name);
             return Data(new { midurlinfo = new[] { new { purl, result = denied ? 104003 : 0 } } });
         }
     }
@@ -106,7 +109,7 @@ internal static class QQQualityChecks
         Check(persisted.GetProperty("QQQuality").GetInt32() == 6 && persisted.GetProperty("Quality").GetInt32() == 4,
             "migrated preferences must round trip");
 
-        var replies = new Replies { Sizes = [190000000], HiResSize = 0, Body = Replies.Flac(192000) };
+        var replies = new Replies { Sizes = [190000000, 0, 0], HiResSize = 0, Body = Replies.Flac(192000) };
         using var api = Client(replies);
         Task<QQMusicApiClient.AudioStream> Select(bool retry = false) =>
             api.ResolveAudioAsync("song", AudioQuality.HiRes, "media", default, recheck: retry);
@@ -142,9 +145,101 @@ internal static class QQQualityChecks
         Console.WriteLine("PASS single QQ gold tier, legacy preference migration, Netease isolation, 404, retry and timeout (simulated)");
     }
 
+    private static async Task CheckPremiumAndSpatialAsync()
+    {
+        const string master = "AI00media.flac", stereo = "Q000media.flac", surround = "Q001media.flac", sq = "F000media.flac";
+        var replies = new Replies { Sizes = [0, "29791839", 77720419], Body = Replies.Flac(44100, 16) };
+        using var api = Client(replies);
+        async Task Resolve(AudioQuality preference, AudioQuality expected, params string[] files)
+        {
+            replies.Names.Clear();
+            var actual = await api.ResolveAudioAsync("song", preference, "media", default, recheck: true);
+            Check(actual.Url != null && actual.Error == null && actual.ActualQuality == expected &&
+                replies.Names.SequenceEqual(files) && replies.InvalidRequests == 0 && !api.NeedsLogin,
+                $"expected {preference} -> {expected}, got {actual.ActualQuality} using {string.Join(",", replies.Names)}");
+            if (expected == AudioQuality.Lossless && preference != AudioQuality.Lossless)
+                Check(!string.IsNullOrEmpty(actual.QualityNote), "downgrade reason");
+        }
+
+        await Resolve(AudioQuality.Master, AudioQuality.QqPremium, stereo);
+        MapBrief(api);
+        Check(api.HasFileTier("song", AudioQuality.Master) == false &&
+            api.HasFileTier("song", AudioQuality.QqPremium) == true &&
+            api.HasFileTier("song", AudioQuality.Spatial) == true, "independent file tiers survive sparse refresh");
+        await Resolve(AudioQuality.HiRes, AudioQuality.QqPremium, stereo);
+        await Resolve(AudioQuality.Lossless, AudioQuality.Lossless, sq);
+        await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, surround, sq); // stereo data in a surround file
+        foreach (int channels in new[] { 6, 8 })
+        {
+            replies.Body = Replies.Flac(48000, 24, channels);
+            await Resolve(AudioQuality.Spatial, AudioQuality.Spatial, surround);
+            await Resolve(AudioQuality.Master, AudioQuality.Lossless, stereo, sq);
+        }
+        replies.Sizes = [0, 0, 100];
+        await Resolve(AudioQuality.Master, AudioQuality.Lossless, sq);
+        replies.Sizes = [0, 20, 0];
+        await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, sq);
+        replies.OmitFlac = true;
+        await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, sq);
+        Check(api.HasFileTier("song", AudioQuality.Lossless) == null, "omitted SQ size is unknown");
+        replies.OmitFlac = false;
+        replies.Body = Replies.Flac(44100, 16);
+        replies.Sizes = [10, 20, 30];
+        replies.Denied = true;
+        await Resolve(AudioQuality.Master, AudioQuality.QqPremium, master, stereo);
+        replies.Denied = false;
+        await Resolve(AudioQuality.Master, AudioQuality.QqPremium, master, stereo); // invalid master quality
+        replies.Body = Replies.Flac();
+        await Resolve(AudioQuality.Master, AudioQuality.Master, master);
+        replies.Sizes = [0, 20, 30];
+        replies.DeniedFile = stereo;
+        await Resolve(AudioQuality.Master, AudioQuality.Lossless, stereo, sq);
+        replies.DeniedFile = surround;
+        await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, surround, sq);
+        replies.DeniedFile = null;
+        replies.AlternateFile = stereo;
+        await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, surround, sq);
+        replies.AlternateFile = surround;
+        replies.Body = Replies.Flac(44100, 16, 6);
+        await Resolve(AudioQuality.Master, AudioQuality.Lossless, stereo, sq);
+        replies.AlternateFile = null;
+        replies.Sizes = null;
+        await Resolve(AudioQuality.Spatial, AudioQuality.Spatial, surround);
+        foreach (byte[] bad in new[] { Replies.Flac(0, 24), Replies.Flac(44100, 16, 1), Replies.Flac()[..41], new byte[42] })
+        {
+            replies.Body = bad;
+            await Resolve(AudioQuality.Master, AudioQuality.Lossless, master, stereo, sq);
+            await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, surround, sq);
+        }
+        foreach (var preference in new[] { AudioQuality.Master, AudioQuality.Spatial })
+        {
+            var noPrivilege = new Replies { Sizes = [50, 50, 50] };
+            using var limited = Client(noPrivilege, super: false);
+            var lower = await limited.GetSongUrlAsync("song", preference);
+            Check(lower.ActualQuality == AudioQuality.Lossless && noPrivilege.Probes == 0 &&
+                noPrivilege.Names.SequenceEqual([sq]), "do not attempt premium files without membership");
+
+            using var cancel = new CancellationTokenSource();
+            var service = new Replies { Sizes = [0, 50, 50], CancelOnProbe = cancel };
+            using var active = Client(service);
+            try
+            {
+                await active.GetSongUrlAsync("song", preference, ct: cancel.Token);
+                throw new InvalidOperationException("Cancelled premium probe completed");
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+            Check(service.Names.Count == 1 && service.Probes == 1, "cancel during verification without fallback");
+        }
+        var outputOnly = JsonSerializer.Deserialize<AppSettings>("""{"Quality":9,"QQQuality":9}""")!;
+        Check(outputOnly.Quality == AudioQuality.ExHigh && outputOnly.QQQuality == AudioQuality.Master,
+            "output-only enum must not appear as a stored preference");
+        Console.WriteLine("PASS QQ master, enhanced stereo, spatial channel validation, access, fallbacks and cancellation (simulated)");
+    }
+
     public static async Task RunAsync()
     {
         await CheckSingleGoldTierAsync();
+        await CheckPremiumAndSpatialAsync();
         var replies = new Replies { Sizes = ["190000000", 0, 0] };
         using (var api = Client(replies))
         {
@@ -157,7 +252,7 @@ internal static class QQQualityChecks
             Check(api.HasFileTier("song", AudioQuality.Master) == true, "sparse refresh kept numeric-string size");
             MapBrief(api, "other");
             Check(api.HasFileTier("song", AudioQuality.Master) == null, "new file identity");
-            replies.Sizes = [0];
+            replies.Sizes = [0, 0, 0];
             var fresh = await api.ResolveAudioAsync("song", AudioQuality.Master, null, default, recheck: true);
             Check(fresh.ActualQuality == AudioQuality.Lossless && api.HasFileTier("song", AudioQuality.Master) == false &&
                 replies.Probes == 1 && replies.Names.Last() == "F000media.flac", "no master for confirmed zero");
@@ -195,6 +290,7 @@ internal static class QQQualityChecks
             new() { TimedOut = true }
         })
         {
+            failing.Sizes = [null, 0, 0];
             using var api = Client(failing);
             var result = await api.GetSongUrlAsync("song", AudioQuality.Master);
             Check(result.ActualQuality == AudioQuality.Lossless && !api.NeedsLogin &&

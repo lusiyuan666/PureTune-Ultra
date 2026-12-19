@@ -275,7 +275,7 @@ public partial class MainWindow
         {
             "标准" => ("StandardShape", null), "较高" => ("HigherShape", null),
             "HQ" or "SQ" or "HR" => (expected, "Wave"),
-            "全景" => ("PanoramaShape", "PanoramaLine"), "臻音" => (null, "SpatialLine"),
+            "臻品" => ("PremiumShape", null), "全景" => ("PanoramaShape", "PanoramaLine"), "臻音" => (null, "SpatialLine"),
             "环绕" => ("SkyShape", "SkyLine"), "臻音全景" => ("StageShape", "StageLine"),
             "原音" => (null, "OriginalLine"), "音质" or "母带" or "Hi-Res" => ("AdjustShape", "AdjustLine"),
             _ => throw new InvalidOperationException("Missing artwork for " + expected)
@@ -309,7 +309,7 @@ public partial class MainWindow
     {
         CheckQualityIcon(OptMarkExHigh, "HQ");
         CheckQualityIcon(OptMarkLossless, "SQ");
-        bool qq = QualTitleMaster.Text == "臻品母带";
+        bool qq = QualTitleMaster.Text == "臻品母带 / 臻品音质";
         CheckQualityIcon(OptMarkStandard, "标准");
         CheckQualityIcon(OptMarkSpatial, qq ? "全景" : "臻音");
         if (!qq)
@@ -913,7 +913,7 @@ public partial class MainWindow
         CheckQualityIcon(MiniQualityMark, "Hi-Res");
         CheckQualityIcon(BigQualityMark, "Hi-Res");
         UpdateQualityPopupForSource(MusicSource.QQ);
-        AssertLook(QualBadgeTextMaster.Text == "当前播放" && QualTitleMaster.Text == "臻品母带" &&
+        AssertLook(QualBadgeTextMaster.Text == "当前播放" && QualTitleMaster.Text == "臻品母带 / 臻品音质" &&
             QualOptHiRes.Visibility == Visibility.Collapsed, "gold badge must correspond to QQ master");
         UpdateQualityPopupForSource(MusicSource.Netease);
         AssertLook(QualOptHiRes.Visibility == Visibility.Collapsed && Equals(OptMarkMaster.Content, "母带") &&
@@ -921,6 +921,27 @@ public partial class MainWindow
         UpdateQualityPopupForSource(MusicSource.QQ);
         AssertLook(MiniQualityMark.Tag==null && BigQualityMark.Tag==null &&
             !MiniQualityBadge.ToolTip.ToString()!.Contains("404"), "stale fallback on successful recheck");
+        _actualTrackQuality=AudioQuality.QqPremium;
+        UpdateQualityBadgeTexts();
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        CheckQualityIcon(MiniQualityMark, "臻品");
+        CheckQualityIcon(BigQualityMark, "臻品");
+        CheckQualityIcon(OptMarkMaster, "Hi-Res");
+        AssertLook(QualBadgeTextMaster.Text=="当前播放" && QualSubMaster.Text.Contains("臻品音质") &&
+            CheckMaster.Visibility == Visibility.Visible && CheckSpatial.Visibility == Visibility.Collapsed &&
+            !QualityPlaybackStatus.Text.Contains("404") && !QualityPlaybackStatus.Text.Contains("暂不可用"),
+            "enhanced stereo belongs to master preference and has its own badge");
+        _settings.QQQuality=AudioQuality.Spatial;
+        _actualTrackQuality=AudioQuality.Spatial;
+        UpdateQualityBadgeTexts();
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        CheckQualityIcon(MiniQualityMark, "全景");
+        CheckQualityIcon(BigQualityMark, "全景");
+        CheckQualityIcon(OptMarkSpatial, "全景");
+        AssertLook(QualBadgeTextSpatial.Text=="当前播放" && QualTitleSpatial.Text=="臻品全景声" &&
+            QualSubSpatial.Text.Contains("立体声") && CheckSpatial.Visibility==Visibility.Visible &&
+            QualBadgeTextMaster.Text!="当前播放" && BigQualityBadge.ToolTip.ToString()!.Contains("立体声输出"),
+            "spatial preference stays separate and describes the output");
         _actualTrackQuality=null;
         _qualityFallback=default;
         foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.Lossless,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master})

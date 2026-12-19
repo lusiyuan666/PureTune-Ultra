@@ -13,6 +13,10 @@ public sealed class BassGaplessEngine : IDisposable
 {
     internal const int DefaultRate = 48000;
     public const int OutputChannels = 2;
+    // BASSmix otherwise takes only front L/R from surround recordings, losing
+    // the centre vocal and surrounds. Use the same matrix policy on every attach.
+    internal const BassFlags DecoderMixFlags = BassFlags.MixerChanNoRampin | BassFlags.AutoFree |
+        BassFlags.MixerChanDownMix;
 
     private readonly object _lock = new();
     private readonly SyncProcedure _mixtimeEndProc;
@@ -448,7 +452,7 @@ public sealed class BassGaplessEngine : IDisposable
             if (_currentHandle != 0)
             {
                 int decoder = _currentHandle;
-                var flags = BassFlags.MixerChanNoRampin | BassFlags.AutoFree;
+                var flags = DecoderMixFlags;
                 if (!_isPlaying) flags |= BassFlags.MixerChanPause;
                 BassMix.ChannelFlags(decoder, 0, BassFlags.AutoFree);
                 if (!BassMix.MixerRemoveChannel(decoder) || !BassMix.MixerAddChannel(replacement, decoder, flags))
@@ -733,7 +737,7 @@ public sealed class BassGaplessEngine : IDisposable
                 // Attach paused so that a failed format change cannot silently
                 // detach the previous song, or mix the two songs together.
                 if (!BassMix.MixerAddChannel(_mixer, newHandle,
-                    BassFlags.MixerChanNoRampin | BassFlags.AutoFree | BassFlags.MixerChanPause))
+                    DecoderMixFlags | BassFlags.MixerChanPause))
                 {
                     var reason = Bass.LastError;
                     Bass.StreamFree(newHandle);
@@ -853,7 +857,7 @@ public sealed class BassGaplessEngine : IDisposable
 
                     // 关键：在同一个 Mixtime 回调里将下一首直接拼进混音器！
                     // 严禁调用 ChannelSetPosition(_mixer, 0) 以免丢弃当前曲目最后几十毫秒的缓冲尾部！
-                    var flags = BassFlags.MixerChanNoRampin | BassFlags.AutoFree;
+                    var flags = DecoderMixFlags;
                     if (!_playWhenReady) flags |= BassFlags.MixerChanPause;
                     if (BassMix.MixerAddChannel(_mixer, nextH, flags))
                     {
@@ -1137,7 +1141,8 @@ public sealed class BassGaplessEngine : IDisposable
                 var info = Bass.ChannelGetInfo(_currentHandle);
                 if (info.Frequency <= 0) return "";
                 var depth = info.OriginalResolution;
-                return $"{info.Frequency / 1000d:0.###} kHz" + (depth is > 0 and <= 64 ? $" / {depth} bit" : "");
+                return $"{info.Frequency / 1000d:0.###} kHz" + (depth is > 0 and <= 64 ? $" / {depth} bit" : "") +
+                    (info.Channels > OutputChannels ? $" / {info.Channels} 声道" : "");
             }
         }
     }

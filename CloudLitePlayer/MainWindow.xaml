@@ -4638,14 +4638,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
+                                    <TextBlock Text="QQ 音乐优先播放母带" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="第一档保留方形 Hi-Res 金标。没有可用母带时先尝试臻品音质，再回到 SQ 等其他档位。播放栏和歌词页显示实际音质。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
+                                    <TextBlock Text="臻品全景声" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="单独选择多声道音源，播放器会将其混合为立体声输出。能否取得音源取决于歌曲和账号权限。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
                                     <TextBlock Text="歌词页过渡" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="从播放栏打开歌词页时，封面和背景先平滑浮现，歌词稍后依次跟上。短句和预加载后的入场节奏保持一致。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
-
-                                    <TextBlock Text="歌词定位" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="进场时恰逢换句，歌词会从当前画面继续滚动。回到后台播放的歌曲时，直接显示正在唱的那一句。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
-
-                                    <TextBlock Text="音质图标" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="歌词页的音质图标缩小到与律动按钮相近。切歌等待音质确认时保留原图标，确认后再切换，避免滑杆图标闪现。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="沿用 1.2.46 的入场动画。封面和背景先浮现，歌词随后跟上。从后台回来直接定位当前句。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -6420,7 +6420,7 @@
                                       GotKeyboardFocus="QualityHelp_Changed" LostKeyboardFocus="QualityHelp_Changed"
                                       AutomationProperties.Name="本曲只播放原音源" AutomationProperties.HelpText="从下次播放这首歌生效，不自动换平台"/>
                             <Border Height="1" Background="{DynamicResource ThemeTrackBgBrush}" Margin="10,0,10,5"/>
-                                        <!-- 网易云超清母带用黑胶唱片，QQ 臻品母带用方形金标。 -->
+                                        <!-- 网易云超清母带用黑胶唱片，QQ 母带优先选项始终保留方形金标。 -->
                             <Button x:Name="QualOptMaster" Tag="Master" Style="{StaticResource QualityRow}" Click="QualityOption_Click">
                                 <Grid MaxWidth="242">
                                     <ContentControl x:Name="OptMarkMaster" Style="{StaticResource QualityMark}" HorizontalAlignment="Left" Foreground="{DynamicResource QualityInk}"/>

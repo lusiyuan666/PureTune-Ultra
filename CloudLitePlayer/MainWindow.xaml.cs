@@ -4874,7 +4874,7 @@ public partial class MainWindow : Window
         {
             bool knownExpired = _qq.NeedsLogin;
             var stream = await _qq.ResolveAudioAsync(track.ExternalId, quality, track.MediaMid, ct,
-                recheck: forceRefresh && quality == AudioQuality.Master && track.Source == key.Source);
+                recheck: forceRefresh && quality is (AudioQuality.Master or AudioQuality.Spatial) && track.Source == key.Source);
             if (!knownExpired && _qq.NeedsLogin && !ct.IsCancellationRequested)
             {
                 if (_activeSource == MusicSource.QQ) RenderQQUserHeader(true);
@@ -7326,12 +7326,17 @@ public partial class MainWindow : Window
         OptMarkSky.Content = QualitySymbol(AudioQuality.Sky, source);
         OptMarkDolby.Content = QualitySymbol(AudioQuality.Dolby, source);
         OptMarkSpatial.Content = QualitySymbol(AudioQuality.Spatial, source);
-        OptMarkMaster.Content = QualitySymbol(AudioQuality.Master, source);
         var record = _player.CurrentTrack;
         bool same = record?.Source == source;
+        var actualTier = same && _playingSource == source ? CurrentPlaybackQuality(record) : null;
+        bool? premiumFile = isQQ && same ? _qq.HasFileTier(record!.ExternalId, AudioQuality.QqPremium) : null;
+        bool enhanced = isQQ && (actualTier == AudioQuality.QqPremium || actualTier != AudioQuality.Master &&
+            premiumFile == true && _qq.HasFileTier(record!.ExternalId, AudioQuality.Master) == false);
+        // The menu represents the preference. The two player badges represent the decoded track.
+        OptMarkMaster.Content = QualitySymbol(AudioQuality.Master, source);
         RecordingLock.Visibility = same && record is { CloudSongId: 0, IsLocal: false } ? Visibility.Visible : Visibility.Collapsed;
         RecordingLock.IsChecked = same && _settings.SourceLocks.Contains(DevicePlaylistStore.Key(record!));
-        QualityPlaybackStatus.Text = same ? QualityStatus(source) + $"\n曲目来源 · {(record!.CloudSongId > 0 ? "网易云盘" : PlatformName(source))}　首选 · {activeQ.ToDisplayName(source)}"
+        QualityPlaybackStatus.Text = same ? QualityStatus(source) + $"\n曲目来源 · {(record!.CloudSongId > 0 ? "网易云盘" : PlatformName(source))}　首选 · {activeQ.PreferenceName(source)}"
             : !isQQ && activeQ == AudioQuality.HiRes ? "首选 · HR 高解析无损（仅在有独立音源时显示）" : "";
         QualityPlaybackStatus.Visibility = QualityPlaybackStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -7356,14 +7361,15 @@ public partial class MainWindow : Window
                 : "网易云音乐音质 · 未确认 VIP 权益";
         }
 
-        QualTitleMaster.Text = AudioQuality.Master.ToDisplayName(source);
-        QualSubMaster.Text = "最高 192 kHz / 24 bit";
+        QualTitleMaster.Text = AudioQuality.Master.PreferenceName(source);
+        QualSubMaster.Text = !isQQ ? "最高 192 kHz / 24 bit" :
+            enhanced ? "本曲可用臻品音质" : "母带优先 · 其次臻品音质";
         QualBadgeMaster.Background = goldBg;
         QualBadgeTextMaster.Foreground = gold;
         if (isQQ)
         {
             QualTitleSpatial.Text = "臻品全景声";
-            QualSubSpatial.Text = "全景空间环绕音效";
+            QualSubSpatial.Text = "多声道音源 · 立体声输出";
             QualBadgeTextSpatial.Text = "超级会员";
             QualBadgeSpatial.Background = goldBg;
             QualBadgeTextSpatial.Foreground = gold;
@@ -7427,19 +7433,26 @@ public partial class MainWindow : Window
             button.Background = preferred ? accentBg : Brushes.Transparent;
             bool? file = !same ? null : isQQ ? _qq.HasFileTier(record!.ExternalId, tier)
                 : (record!.ReportedTiers & (1 << (int)tier)) != 0 ? true : null;
+            if (isQQ && tier == AudioQuality.Master) file |= premiumFile;
             bool access = HasMembershipForQuality(source, tier);
-            bool actual = same && _playingSource == source && CurrentPlaybackQuality(record) == tier;
-            if (actual && tier == AudioQuality.Master && _player.DecodedFormat is { Length: > 0 } format)
-                QualSubMaster.Text = "实际音源 · " + format;
+            bool actual = tier.IncludesStream(source, actualTier);
+            if (actual && tier == AudioQuality.Master)
+            {
+                string name = isQQ ? actualTier!.Value.ToDisplayName(source) : "实际音源";
+                QualSubMaster.Text = _player.DecodedFormat is { Length: > 0 } format
+                    ? name + " · " + format : name;
+            }
+            if (isQQ && actual && tier == AudioQuality.Spatial && _player.DecodedFormat is { Length: > 0 } surround)
+                QualSubSpatial.Text = surround + " → 立体声";
             if (actual && tier == AudioQuality.HiRes && _player.DecodedFormat is { Length: > 0 } hiFormat)
                 QualSubHiRes.Text = "实际音源 · " + hiFormat;
             bool retry = preferred && CanRetryQuality(source, tier);
-            string hint = actual ? "当前播放" : retry ? "点击重试" : file == false ? "未见此档" :
+            string hint = actual && retry ? "重试母带" : actual ? "当前播放" : retry ? "点击重试" : file == false ? "未见此档" :
                 !access ? "需会员" : file == true ? "有音源" : "待确认";
             label.Text = hint;
             button.Opacity = preferred || actual || access && file != false ? 1 : .78;
             System.Windows.Automation.AutomationProperties.SetHelpText(button, actual
-                ? "当前播放 · " + tier.ToDisplayName(source)
+                ? "当前播放 · " + actualTier!.Value.ToDisplayName(source)
                 : (preferred ? "首选 · " : "") + hint + " · 播放档位取决于账号和音源");
         }
         Describe(QualOptMaster, QualBadgeTextMaster, CheckMaster, AudioQuality.Master);

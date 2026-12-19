@@ -114,7 +114,12 @@ public class AppSettings
     }
 
     public int LastPlayMode { get; set; } = 0;
-    public AudioQuality Quality { get; set; } = AudioQuality.ExHigh;
+    private AudioQuality _quality = AudioQuality.ExHigh;
+    public AudioQuality Quality
+    {
+        get => _quality;
+        set => _quality = value == AudioQuality.QqPremium ? AudioQuality.ExHigh : value;
+    }
     private AudioQuality _qqQuality = AudioQuality.ExHigh;
     public AudioQuality QQQuality
     {

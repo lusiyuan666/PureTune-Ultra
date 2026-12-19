@@ -25,7 +25,10 @@ internal static class UltraChecks
     }
     internal static async Task Run()
     {
-        var levels = Enum.GetValues<AudioQuality>();
+        var levels = Enum.GetValues<AudioQuality>().Where(x => x != AudioQuality.QqPremium).ToArray();
+        Check((int)AudioQuality.QqPremium == 9 && AudioQuality.QqPremium.ForQqPreference() == AudioQuality.Master &&
+            AudioQuality.Master.IncludesStream(MusicSource.QQ, AudioQuality.QqPremium) &&
+            !AudioQuality.Master.IncludesStream(MusicSource.Netease, AudioQuality.QqPremium), "QQ output-only tier");
         Check((int)AudioQuality.Spatial == 5 && (int)AudioQuality.Master == 6 && levels.Length == 9, "legacy IDs");
         Check(levels.All(q => AudioQualityExtensions.FromApiLevel(q.ToApiLevel()) == q) &&
             AudioQuality.Sky.ToApiLevel()=="sky" && AudioQuality.Dolby.ToApiLevel()=="dolby" &&

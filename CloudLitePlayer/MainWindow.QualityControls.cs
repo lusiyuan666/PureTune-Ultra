@@ -30,6 +30,7 @@ public partial class MainWindow
         AudioQuality.Lossless => "SQ",
         AudioQuality.Master => source == MusicSource.QQ ? "Hi-Res" : "母带",
         AudioQuality.HiRes => "HR",
+        AudioQuality.QqPremium => "臻品",
         AudioQuality.Spatial => source == MusicSource.QQ ? "全景" : "臻音",
         AudioQuality.Sky => "环绕",
         AudioQuality.Dolby => "臻音全景",
@@ -91,7 +92,7 @@ public partial class MainWindow
         var status = $"实际播放 · {PlatformName(_playingSource)} · {quality.ToDisplayName(_playingSource)}";
         if (_playingSource != source) return status + "\n原音源不可用，已切换平台";
         var preferred = GetPreferredQuality(source);
-        if (quality == preferred) return status;
+        if (preferred.IncludesStream(source, quality)) return status;
         if (_qualityChangeCts != null) return status + "\n正在切换音质";
         if (_qualityFallback.Requested == preferred && _qualityFallback.Reason is { } reason)
             return status + "\n" + reason;
@@ -119,7 +120,7 @@ public partial class MainWindow
         var quality = GetPreferredQuality(source);
         string actual = QualityStatus(source);
         string tip = local ? "本地音乐 · 按原文件音质播放" :
-            $"{PlatformName(source)} · 已选 {quality.ToDisplayName(source)}" +
+            $"{PlatformName(source)} · 已选 {quality.PreferenceName(source)}" +
             (actual.Length == 0 ? "" : "\n" + actual) + "\n点击切换音质";
         var playing = CurrentPlaybackQuality(song);
         // Only a confirmed master gets the provider's artwork. A preference stays neutral.
@@ -136,9 +137,11 @@ public partial class MainWindow
             MiniQualityMark.Tag = BigQualityMark.Tag = !_hasConfirmedQualityMark && quality == AudioQuality.Master ? "Pending" : null;
             MiniQualityMark.Content = BigQualityMark.Content = symbol;
         }
-        if (playing is AudioQuality.Master or AudioQuality.HiRes &&
+        if (playing is AudioQuality.Master or AudioQuality.HiRes or AudioQuality.QqPremium or AudioQuality.Spatial &&
             _player.DecodedFormat is { Length: > 0 } format)
             tip += "\n音源格式 · " + format;
+        if (_playingSource == MusicSource.QQ && playing == AudioQuality.Spatial)
+            tip += "\n多声道音源 · 立体声输出";
         BigQualityBadge.ToolTip = MiniQualityBadge.ToolTip = tip;
         System.Windows.Automation.AutomationProperties.SetName(BigQualityBadge, tip);
         System.Windows.Automation.AutomationProperties.SetName(MiniQualityBadge, tip);

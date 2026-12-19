@@ -15,7 +15,10 @@ public enum AudioQuality
     Master,
     // Append only. Old settings persist numeric quality IDs.
     Sky,
-    Dolby
+    Dolby,
+    // QQ returns this stereo stream as the second choice of the Master
+    // preference. It is never a separate preference or a NetEase API level.
+    QqPremium
 }
 
 public static class AudioQualityExtensions
@@ -23,10 +26,17 @@ public static class AudioQualityExtensions
     // QQ merged its old preference into Master. Netease's separate HR level keeps its ID.
     internal static AudioQuality ForQqPreference(this AudioQuality q) => q switch
     {
-        AudioQuality.HiRes => AudioQuality.Master,
+        AudioQuality.HiRes or AudioQuality.QqPremium => AudioQuality.Master,
         AudioQuality.Higher or AudioQuality.Sky or AudioQuality.Dolby => AudioQuality.ExHigh,
         _ => Enum.IsDefined(q) ? q : AudioQuality.ExHigh
     };
+
+    internal static bool IncludesStream(this AudioQuality preference, MusicSource source, AudioQuality? actual) =>
+        preference == actual ||
+        source == MusicSource.QQ && preference == AudioQuality.Master && actual == AudioQuality.QqPremium;
+
+    internal static string PreferenceName(this AudioQuality q, MusicSource source) =>
+        source == MusicSource.QQ && q == AudioQuality.Master ? "臻品母带 / 臻品音质" : q.ToDisplayName(source);
 
     public static string ToApiLevel(this AudioQuality q) => q switch
     {
@@ -63,6 +73,7 @@ public static class AudioQualityExtensions
             return q switch
             {
                 AudioQuality.Master => "臻品母带",
+                AudioQuality.QqPremium => "臻品音质",
                 AudioQuality.Spatial => "臻品全景声",
                 AudioQuality.HiRes => "Hi-Res 品质",
                 AudioQuality.Lossless => "SQ 无损",

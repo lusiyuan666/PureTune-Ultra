@@ -5,6 +5,8 @@ using System.Windows;
 using System.Windows.Threading;
 using CloudLitePlayer.Models;
 using CloudLitePlayer.Services;
+using ManagedBass;
+using ManagedBass.Mix;
 
 namespace CloudLitePlayer;
 
@@ -53,6 +55,68 @@ public partial class MainWindow
 {
     // No tray icon, global hotkeys, media registration or automatic sign-in in this build.
     protected override void OnSourceInitialized(EventArgs e) { }
+    // Decode-only. Each channel has its own time slot, so a silent centre
+    // or discarded surround channels cannot be hidden by front L/R audio.
+    private static void VerifyStereoMix(string directory, int channels)
+    {
+        const int rate = 48000, frames = 512;
+        string file = Path.Combine(directory, $"mix-{channels}.wav");
+        using (var w = new BinaryWriter(File.Create(file)))
+        {
+            int bytes = frames * channels * channels * sizeof(short);
+            w.Write("RIFF"u8);
+            w.Write(36 + bytes);
+            w.Write("WAVEfmt "u8);
+            w.Write(16);
+            w.Write((short)1);
+            w.Write((short)channels);
+            w.Write(rate);
+            w.Write(rate * channels * sizeof(short));
+            w.Write((short)(channels * sizeof(short)));
+            w.Write((short)16);
+            w.Write("data"u8);
+            w.Write(bytes);
+            for (int active = 0; active < channels; active++)
+                for (int i = 0; i < frames; i++)
+                    for (int c = 0; c < channels; c++)
+                        w.Write((short)(c == active ? 8192 * Math.Sin(2 * Math.PI * i / 32) : 0));
+        }
+
+        int mixer = BassMix.CreateMixerStream(rate, 2, BassFlags.Decode | BassFlags.Float);
+        if (mixer == 0) throw new InvalidOperationException($"stereo mixer {Bass.LastError}");
+        try
+        {
+            int track = Bass.CreateStream(file, 0, 0, BassFlags.Decode | BassFlags.Float);
+            if (track == 0) throw new InvalidOperationException($"multichannel PCM {Bass.LastError}");
+            if (!BassMix.MixerAddChannel(mixer, track, BassGaplessEngine.DecoderMixFlags))
+            {
+                var error = Bass.LastError;
+                Bass.StreamFree(track);
+                throw new InvalidOperationException($"multichannel attach {error}");
+            }
+            var data = new float[frames * channels * 2];
+            int bytes = data.Length * sizeof(float);
+            if (Bass.ChannelGetData(mixer, data, bytes) != bytes)
+                throw new InvalidOperationException($"incomplete multichannel mix {Bass.LastError}");
+            for (int c = 0; c < channels; c++)
+            {
+                if (c == 3) continue; // Bass management for LFE is output dependent.
+                float left = 0, right = 0;
+                for (int i = c * frames; i < (c + 1) * frames; i++)
+                {
+                    left = Math.Max(left, Math.Abs(data[i * 2]));
+                    right = Math.Max(right, Math.Abs(data[i * 2 + 1]));
+                }
+                bool routed = c == 2 ? left > .01 && Math.Abs(left - right) < .001 :
+                    c % 2 == 0 ? left > .01 && left > right : right > .01 && right > left;
+                if (!routed || channels == 2 && Math.Abs(Math.Max(left, right) - .25) > .001)
+                    throw new InvalidOperationException($"{channels}ch source channel {c} got L={left:F4}, R={right:F4}");
+            }
+            Console.WriteLine($"PASS native {channels}ch to stereo routing");
+        }
+        finally { Bass.StreamFree(mixer); }
+    }
+
     internal void CheckBackground(string dir)
     {
         try { RunPlaybackChecks(dir); }
@@ -121,6 +185,7 @@ public partial class MainWindow
             Pump(100);
         }
         if (!ok) throw new InvalidOperationException("Playback failed");
+        foreach (int channels in new[] { 2, 6, 8 }) VerifyStereoMix(dir, channels);
         int visual = 0, clock = 0;
         _player.PositionUpdated += (_, _) => visual++;
         _player.ListeningTick += (_, _) => clock++;

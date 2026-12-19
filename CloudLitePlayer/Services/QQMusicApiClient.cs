@@ -38,7 +38,8 @@ public sealed class QQMusicApiClient : IDisposable
     private sealed record SongFileMeta(
         string MediaMid,
         long SizeMaster,
-        long SizeAtmos,
+        long SizePremium,
+        long SizeSurround,
         long SizeFlac,
         long Size320,
         long Size192Ogg,
@@ -1233,7 +1234,8 @@ public sealed class QQMusicApiClient : IDisposable
 
         quality = quality.ForQqPreference();
         if (recheck) RefreshFileInfo(songMid);
-        var meta = await ResolveSongFileMetaAsync(songMid, mediaMidHint, ct, quality == AudioQuality.Master && IsSuperVip);
+        bool superVip = HasCookie && !NeedsLogin && IsSuperVip;
+        var meta = await ResolveSongFileMetaAsync(songMid, mediaMidHint, ct, superVip ? quality : null);
         ct.ThrowIfCancellationRequested();
         string mm = !string.IsNullOrEmpty(meta?.MediaMid)
             ? meta.MediaMid
@@ -1241,9 +1243,10 @@ public sealed class QQMusicApiClient : IDisposable
 
         // Some list responses omit size_new. Unknown availability still requires an authorized
         // provider response and a validated stream. An explicit zero means the file is absent.
-        bool canMaster = IsSuperVip && meta?.SizeMaster != 0;
-        bool canAtmos = IsSuperVip && meta != null && meta.SizeAtmos > 0;
-        bool canFlac = meta == null || meta.SizeFlac > 0;
+        bool canMaster = superVip && meta?.SizeMaster != 0;
+        bool canPremium = superVip && meta?.SizePremium != 0;
+        bool canSurround = superVip && meta?.SizeSurround != 0;
+        bool canFlac = meta?.SizeFlac != 0;
         bool can320 = meta == null || meta.Size320 > 0;
         bool can192Ogg = meta != null && meta.Size192Ogg > 0;
         bool can128 = meta == null || meta.Size128 > 0;
@@ -1255,43 +1258,25 @@ public sealed class QQMusicApiClient : IDisposable
                 candidates.Add(fn);
         }
 
-        // QQ 的金标只请求臻品母带。旧版的独立 Hi-Res 选项已合并，不再请求旧档位。
+        // The two-channel enhanced mix and the multichannel mix are separate
+        // recordings. Spatial audio is opt-in, never an automatic stereo fallback.
         switch (quality)
         {
             case AudioQuality.Master:
                 AddIf(canMaster, $"AI00{mm}.flac");
-                AddIf(canFlac, $"F000{mm}.flac");
-                AddIf(can320, $"M800{mm}.mp3");
-                AddIf(can192Ogg, $"O600{mm}.ogg");
-                AddIf(can128, $"M500{mm}.mp3");
-                AddIf(true, $"C400{mm}.m4a");
-                AddIf(true, null);
-                break;
+                AddIf(canPremium, $"Q000{mm}.flac");
+                goto case AudioQuality.Lossless;
             case AudioQuality.Spatial:
-                AddIf(canAtmos, $"Q000{mm}.flac");
-                AddIf(canFlac, $"F000{mm}.flac");
-                AddIf(can320, $"M800{mm}.mp3");
-                AddIf(can192Ogg, $"O600{mm}.ogg");
-                AddIf(can128, $"M500{mm}.mp3");
-                AddIf(true, $"C400{mm}.m4a");
-                AddIf(true, null);
-                break;
+                AddIf(canSurround, $"Q001{mm}.flac");
+                goto case AudioQuality.Lossless;
             case AudioQuality.Lossless:
                 AddIf(canFlac, $"F000{mm}.flac");
-                AddIf(can320, $"M800{mm}.mp3");
-                AddIf(can192Ogg, $"O600{mm}.ogg");
-                AddIf(can128, $"M500{mm}.mp3");
-                AddIf(true, $"C400{mm}.m4a");
-                AddIf(true, null);
-                break;
+                goto case AudioQuality.ExHigh;
             case AudioQuality.ExHigh:
             case AudioQuality.Higher:
                 AddIf(can320, $"M800{mm}.mp3");
                 AddIf(can192Ogg, $"O600{mm}.ogg");
-                AddIf(can128, $"M500{mm}.mp3");
-                AddIf(true, $"C400{mm}.m4a");
-                AddIf(true, null);
-                break;
+                goto default;
             default:
                 AddIf(can128, $"M500{mm}.mp3");
                 AddIf(true, $"C400{mm}.m4a");
@@ -1299,17 +1284,20 @@ public sealed class QQMusicApiClient : IDisposable
                 break;
         }
 
-        // 只记录首选档位的结果，后续成功的 SQ/HQ 请求不能覆盖原始原因。
         string? note = quality switch
         {
-            AudioQuality.Master when !HasCookie || NeedsLogin => "请先登录 QQ 音乐",
-            AudioQuality.Master when !IsSuperVip => "当前未确认超级会员权益",
-            AudioQuality.Master when !canMaster => "QQ 暂未列出本曲的臻品母带",
+            AudioQuality.Master or AudioQuality.Spatial when !HasCookie || NeedsLogin => "请先登录 QQ 音乐",
+            AudioQuality.Master or AudioQuality.Spatial when !superVip => "当前未确认超级会员权益",
+            AudioQuality.Master when !canMaster && !canPremium => "本曲未提供臻品母带或臻品音质",
+            AudioQuality.Master when !canMaster => "本曲未提供臻品母带",
+            AudioQuality.Spatial when !canSurround => "本曲未提供臻品全景声",
             _ => null
         };
         async Task<AudioStream?> CheckAsync(string? fileName, string? url, int code)
         {
-            bool target = quality == AudioQuality.Master && fileName?.StartsWith("AI00", StringComparison.Ordinal) == true;
+            ct.ThrowIfCancellationRequested();
+            var requested = fileName == null ? (AudioQuality?)null : InferQualityFromUrl(fileName);
+            bool target = requested is AudioQuality.Master or AudioQuality.QqPremium or AudioQuality.Spatial;
             if (string.IsNullOrEmpty(url))
             {
                 if (target) note = code switch
@@ -1322,16 +1310,20 @@ public sealed class QQMusicApiClient : IDisposable
             }
 
             var actual = InferQualityFromUrl(url);
-            if (actual is AudioQuality.Master or AudioQuality.HiRes)
+            if (target && actual != requested)
             {
-                if (await CheckHiResStreamAsync(url, ct) is { } reason)
+                note = "QQ 返回的音质与请求不同";
+                return null;
+            }
+            if (actual is AudioQuality.Master or AudioQuality.HiRes or AudioQuality.QqPremium or AudioQuality.Spatial)
+            {
+                if (actual == AudioQuality.Spatial && quality != AudioQuality.Spatial) return null;
+                if (await CheckFlacStreamAsync(url, actual, ct) is { } reason)
                 {
                     if (target) note = reason;
                     return null;
                 }
             }
-            else if (actual == AudioQuality.Spatial && !await ProbeUrlReachableAsync(url, ct)) return null;
-            if (target && actual != quality) note = "QQ 返回的音质与首选不同";
             return new(url, actual, null, actual == quality ? null : note);
         }
 
@@ -1378,7 +1370,8 @@ public sealed class QQMusicApiClient : IDisposable
     {
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri)) url = Path.GetFileName(uri.AbsolutePath);
         if (url.StartsWith("AI00", StringComparison.OrdinalIgnoreCase)) return AudioQuality.Master;
-        if (url.StartsWith("Q000", StringComparison.OrdinalIgnoreCase) || url.StartsWith("Q001", StringComparison.OrdinalIgnoreCase)) return AudioQuality.Spatial;
+        if (url.StartsWith("Q000", StringComparison.OrdinalIgnoreCase)) return AudioQuality.QqPremium;
+        if (url.StartsWith("Q001", StringComparison.OrdinalIgnoreCase)) return AudioQuality.Spatial;
         if (url.StartsWith("RS01", StringComparison.OrdinalIgnoreCase)) return AudioQuality.HiRes;
         if (url.StartsWith("F000", StringComparison.OrdinalIgnoreCase) || url.Contains(".flac", StringComparison.OrdinalIgnoreCase)) return AudioQuality.Lossless;
         if (url.StartsWith("M800", StringComparison.OrdinalIgnoreCase) || url.StartsWith("O600", StringComparison.OrdinalIgnoreCase)) return AudioQuality.ExHigh;
@@ -1402,8 +1395,9 @@ public sealed class QQMusicApiClient : IDisposable
             return quality switch
             {
                 AudioQuality.Master when meta.SizeMaster >= 0 => meta.SizeMaster > 0,
-                AudioQuality.Spatial => meta.SizeAtmos > 0,
-                AudioQuality.Lossless => meta.SizeFlac > 0,
+                AudioQuality.QqPremium when meta.SizePremium >= 0 => meta.SizePremium > 0,
+                AudioQuality.Spatial when meta.SizeSurround >= 0 => meta.SizeSurround > 0,
+                AudioQuality.Lossless when meta.SizeFlac >= 0 => meta.SizeFlac > 0,
                 AudioQuality.ExHigh => meta.Size320 > 0 || meta.Size192Ogg > 0,
                 AudioQuality.Standard when meta.Size128 > 0 => true,
                 _ => null
@@ -1416,28 +1410,41 @@ public sealed class QQMusicApiClient : IDisposable
         lock (_fileMetaLock) _songFileMetaCache.Remove(songMid);
     }
 
-    private void CacheSongFileMeta(string songMid, SongFileMeta meta)
+    private SongFileMeta CacheSongFileMeta(string songMid, SongFileMeta meta)
     {
         if (string.IsNullOrEmpty(songMid) || string.IsNullOrEmpty(meta.MediaMid))
-            return;
+            return meta;
         lock (_fileMetaLock)
         {
             if (_songFileMetaCache.Count > 500)
                 _songFileMetaCache.Clear();
-            if (meta.SizeMaster < 0 && _songFileMetaCache.TryGetValue(songMid, out var known) &&
-                meta.MediaMid == known.MediaMid)
-                meta = meta with { SizeMaster = known.SizeMaster };
+            if (_songFileMetaCache.TryGetValue(songMid, out var known) && meta.MediaMid == known.MediaMid)
+                meta = meta with
+                {
+                    SizeMaster = meta.SizeMaster < 0 ? known.SizeMaster : meta.SizeMaster,
+                    SizePremium = meta.SizePremium < 0 ? known.SizePremium : meta.SizePremium,
+                    SizeSurround = meta.SizeSurround < 0 ? known.SizeSurround : meta.SizeSurround,
+                    SizeFlac = meta.SizeFlac < 0 ? known.SizeFlac : meta.SizeFlac
+                };
             _songFileMetaCache[songMid] = meta;
+            return meta;
         }
     }
 
-    private async Task<SongFileMeta?> ResolveSongFileMetaAsync(string songMid, string? mediaMidHint, CancellationToken ct, bool checkMaster = false)
+    private async Task<SongFileMeta?> ResolveSongFileMetaAsync(string songMid, string? mediaMidHint, CancellationToken ct, AudioQuality? requested = null)
     {
+        SongFileMeta? cached;
         lock (_fileMetaLock)
         {
-            if (_songFileMetaCache.TryGetValue(songMid, out var cached))
+            if (_songFileMetaCache.TryGetValue(songMid, out cached))
             {
-                if (!checkMaster || cached.SizeMaster >= 0) return cached;
+                bool incomplete = requested switch
+                {
+                    AudioQuality.Master => cached.SizeMaster < 0 || (cached.SizeMaster == 0 && cached.SizePremium < 0),
+                    AudioQuality.Spatial => cached.SizeSurround < 0,
+                    _ => false
+                };
+                if (!incomplete) return cached;
                 mediaMidHint = cached.MediaMid;
             }
         }
@@ -1456,17 +1463,18 @@ public sealed class QQMusicApiClient : IDisposable
                 if (string.IsNullOrEmpty(mm))
                     mm = !string.IsNullOrEmpty(mediaMidHint) ? mediaMidHint : songMid;
 
-                var meta = ParseSongFileMeta(fileEl, mm);
-                CacheSongFileMeta(songMid, meta);
-                return meta;
+                ct.ThrowIfCancellationRequested();
+                return CacheSongFileMeta(songMid, ParseSongFileMeta(fileEl, mm));
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch
         {
+            // The list may already have valid partial metadata even if detail lookup fails.
         }
-
+        if (cached != null) return cached;
         return !string.IsNullOrEmpty(mediaMidHint)
-            ? new SongFileMeta(mediaMidHint, -1, 0, 1, 1, 0, 1)
+            ? new SongFileMeta(mediaMidHint, -1, -1, -1, 1, 1, 0, 1)
             : null;
     }
 
@@ -1479,35 +1487,29 @@ public sealed class QQMusicApiClient : IDisposable
             _ => -1
         };
 
-        long sizeMaster = -1;
-        long sizeAtmos = 0;
-        if (fileEl.TryGetProperty("size_new", out var sizeNew) && sizeNew.ValueKind == JsonValueKind.Array)
-        {
-            int idx = 0;
-            foreach (var el in sizeNew.EnumerateArray())
-            {
-                long val = ReadSize(el);
-                if (idx == 0) sizeMaster = val;
-                else if (idx is 1 or 2 && val > sizeAtmos) sizeAtmos = val;
-                idx++;
-                if (idx > 2) break;
-            }
-        }
-
+        fileEl.TryGetProperty("size_new", out var sizes);
+        long Size(int slot) => sizes.ValueKind == JsonValueKind.Array && sizes.GetArrayLength() > slot
+            ? ReadSize(sizes[slot]) : -1;
         return new SongFileMeta(
             mediaMid,
-            sizeMaster,
-            sizeAtmos,
-            GetLong(fileEl, "size_flac"),
+            Size(0), // AI00, master
+            Size(1), // Q000, enhanced stereo
+            Size(2), // Q001, surround
+            fileEl.TryGetProperty("size_flac", out var flac) ? ReadSize(flac) : -1,
             GetLong(fileEl, "size_320mp3"),
             GetLong(fileEl, "size_192ogg"),
             GetLong(fileEl, "size_128mp3"));
     }
 
     // A playback URL can still return 404, and some QQ nodes use audio/x-ogg for real FLAC.
-    private async Task<string?> CheckHiResStreamAsync(string url, CancellationToken ct)
+    private async Task<string?> CheckFlacStreamAsync(string url, AudioQuality tier, CancellationToken ct)
     {
-        const string invalid = "音频文件未通过高解析度校验";
+        string invalid = tier switch
+        {
+            AudioQuality.QqPremium => "臻品音质未通过双声道音源校验",
+            AudioQuality.Spatial => "臻品全景声未通过多声道音源校验",
+            _ => "音频文件未通过高解析度校验"
+        };
         if (!PlaybackPreparation.IsQqCdnUrl(url)) return "无法确认音源地址";
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
         probe.CancelAfter(TimeSpan.FromSeconds(6));
@@ -1527,8 +1529,15 @@ public sealed class QQMusicApiClient : IDisposable
                 header[5] != 0 || header[6] != 0 || header[7] != 34) return invalid;
             int sampleRate = (header[18] << 12) | (header[19] << 4) | (header[20] >> 4);
             int bitDepth = (((header[20] & 1) << 4) | (header[21] >> 4)) + 1;
-            return sampleRate is > 0 and <= 655350 && bitDepth is >= 4 and <= 32 &&
-                (bitDepth >= 24 || sampleRate > 48000) ? null : invalid;
+            int channels = ((header[20] >> 1) & 7) + 1;
+            if (sampleRate is <= 0 or > 655350 || bitDepth is < 4 or > 32) return invalid;
+            bool valid = tier switch
+            {
+                AudioQuality.QqPremium => channels == 2,
+                AudioQuality.Spatial => channels is 6 or 8,
+                _ => bitDepth >= 24 || sampleRate > 48000
+            };
+            return valid ? null : invalid;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return "音源校验超时"; }
         catch (EndOfStreamException) { return "音频文件头不完整"; }
@@ -1536,21 +1545,6 @@ public sealed class QQMusicApiClient : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             return "连接 QQ 音源失败";
-        }
-    }
-
-    private async Task<bool> ProbeUrlReachableAsync(string url, CancellationToken ct)
-    {
-        try
-        {
-            using var req = new HttpRequestMessage(HttpMethod.Head, url);
-            req.Headers.Referrer = new Uri("https://y.qq.com/");
-            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-            return resp.IsSuccessStatusCode;
-        }
-        catch
-        {
-            return false;
         }
     }
 
