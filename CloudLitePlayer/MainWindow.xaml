@@ -4114,7 +4114,7 @@
                                     <StackPanel Orientation="Horizontal">
                     <Button x:Name="BigQualityBadge" Style="{StaticResource IconButtonStyle}" Width="40" Height="28"
                                                 Padding="0" ToolTip="选择音质" AutomationProperties.Name="选择音质" Click="QualityBtn_Click">
-                                            <ContentControl x:Name="BigQualityMark" Style="{StaticResource QualityMark}" Foreground="{DynamicResource LyricInk}"/>
+                                            <ContentControl x:Name="BigQualityMark" Style="{StaticResource LyricsQualityMark}" Foreground="{DynamicResource LyricInk}"/>
                                         </Button>
                                         <ToggleButton x:Name="LyricsCoverRhythm" AutomationProperties.Name="歌词页封面律动"
                                    Margin="4,0,0,0" Width="34" Height="28" Cursor="Hand" IsChecked="{Binding IsChecked, ElementName=ChkCoverRhythm, Mode=TwoWay}">
@@ -4638,14 +4638,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="播放栏自动适应窗口宽度" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="宽窗口用横线分隔歌名和歌手，小窗口分两行显示。悬停可看全名，右键点击歌手可查看主页。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="歌词页过渡" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="从播放栏打开歌词页时，封面和背景先平滑浮现，歌词稍后依次跟上。短句和预加载后的入场节奏保持一致。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="音质图标跟随深浅主题" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="HQ、SQ、HR 改用透明底声波图标。QQ 臻品母带用金标，网易云超清母带用黑胶。原 QQ Hi-Res 首选会转为臻品母带。网易云有独立高解析音源时才显示 HR，播放栏以实际音质为准。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="歌词定位" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="进场时恰逢换句，歌词会从当前画面继续滚动。回到后台播放的歌曲时，直接显示正在唱的那一句。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="侧栏入口可以单独隐藏" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="打开「偏好设置 → 侧栏显示」即可调整。隐藏入口会保留歌单和记录，随时可以恢复默认。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="音质图标" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="歌词页的音质图标缩小到与律动按钮相近。切歌等待音质确认时保留原图标，确认后再切换，避免滑杆图标闪现。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 

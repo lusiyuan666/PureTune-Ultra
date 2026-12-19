@@ -38,7 +38,7 @@ internal sealed class LyricFollowMotion
 
     // Resolve variable row heights before starting an optional entrance at the final scroll offset.
     internal bool PlaceInitial(ItemsControl items, ScrollViewer viewer, VirtualizingStackPanel panel, int index,
-        int entranceMs = 0, int fps = 60)
+        bool entering = false, int fps = 60)
     {
         Clear();
         viewer.UpdateLayout();
@@ -63,10 +63,11 @@ internal sealed class LyricFollowMotion
                 _anchor = row;
                 _anchorIndex = index;
                 _corrections = 6;
-                // The scroll position is final before the first visible frame. Only the
-                // rows move, using the same short stagger as a non-adjacent lyric cue.
-                if (entranceMs > 0 && index > 0 && Math.Abs(delta) < PositionTolerance)
-                    AnimateRows(items, viewer, index, panel.VerticalOffset, entranceMs, fps);
+                // Let the page start lifting before the lyrics follow it. In the original
+                // view this interval varied with layout time. Keep it independent of both
+                // preloading and the current cue length. A new cue takes over in Follow.
+                if (entering && index > 0 && Math.Abs(delta) < PositionTolerance)
+                    AnimateRows(items, viewer, index, panel.VerticalOffset, 470, fps, leadInMs: 42);
                 return true;
             }
             panel.SetVerticalOffset(Math.Max(0, panel.VerticalOffset + delta));
@@ -100,18 +101,25 @@ internal sealed class LyricFollowMotion
             offsets[row] = transform.Y;
             carry = Math.Max(carry, Math.Abs(transform.Y));
         }
-        Clear();
+        // A cue can arrive in CompositionTarget.Rendering, between two ticks.
+        // Leave the outgoing clocks in place until BeginAnimation replaces them:
+        // clearing them first exposes a single frame with every translation at 0.
+        if (_seekMotion != null) ClearMotion();
+        _moving.Clear();
         _anchor = anchor;
         _anchorIndex = index;
         _corrections = 6;
 
         AnimateRows(items, viewer, index, delta, maxDurationMs, fps, adjacent, offsets, carry, pendingScroll: delta);
+        foreach (var row in offsets.Keys)
+            if (!_moving.ContainsKey(row) && row.RenderTransform is TranslateTransform old)
+                old.BeginAnimation(TranslateTransform.YProperty, null);
         viewer.ScrollToVerticalOffset(target);
     }
 
     private void AnimateRows(ItemsControl items, ScrollViewer viewer, int index, double delta, int maxDurationMs,
         int fps, bool adjacent = false, Dictionary<FrameworkElement, double>? offsets = null,
-        double carry = 0, double pendingScroll = 0)
+        double carry = 0, double pendingScroll = 0, int leadInMs = 0)
     {
         // A distant seek still lands near the new cue instead of traversing the song.
         double limit = Math.Min(220, viewer.ViewportHeight * 0.35);
@@ -138,7 +146,7 @@ internal sealed class LyricFollowMotion
 
             // The focus line leads; upcoming rows follow in reading order.
             int lag = Math.Clamp((i - index) * direction, 0, 5);
-            int delay = lag * Math.Min(22, durationMs / 22);
+            int delay = leadInMs + lag * Math.Min(22, durationMs / 22);
             var move = row.RenderTransform as TranslateTransform;
             if (move == null || move.IsFrozen)
                 row.RenderTransform = move = new TranslateTransform();

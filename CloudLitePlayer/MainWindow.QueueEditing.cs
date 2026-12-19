@@ -184,6 +184,7 @@ public partial class MainWindow
         _lyricTimingTrackKey = null;
         _rawSweep = [];
         _actualTrackQuality = null;
+        UpdateQualityBadgeTexts();
         SweepPopup.IsOpen = false;
         RefreshSweepChoice();
         SetLyricsTarget(null);

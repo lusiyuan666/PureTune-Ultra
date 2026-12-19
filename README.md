@@ -1,6 +1,6 @@
 # PureTune Ultra
 
-> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.45**
+> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.46**
 >
 > 原作 [i-han9 / PureTune](https://github.com/i-han9/PureTune)　·　Ultra 维护 [@lusiyuan666](https://github.com/lusiyuan666)
 
@@ -9,6 +9,8 @@ PureTune Ultra 支持 **QQ 音乐、网易云音乐和本地音乐**。在歌词
 [**下载 Windows x64 安装包**](https://github.com/lusiyuan666/PureTune-Ultra/releases/latest) · [相对原版的改动](#相比原版) · [问题修复](#问题修复) · [从源码构建](#从源码构建) · [完整更新日志](CHANGELOG.md)
 
 ---
+
+**v1.2.46**　从播放栏打开歌词页时，封面和背景先淡入，歌词再依次跟上。切回播放器时直接定位当前句，切歌时音质图标不再短暂变成滑杆。
 
 **v1.2.45**　底部播放栏在宽窗口并排显示歌名和歌手，小窗口自动切换为两行。长名字悬停可看全。播放栏、歌词页和音质菜单统一使用扁平矢量图标。HQ、SQ 和 HR 采用透明底、直立字母和短声波，随所在界面切换深浅色。QQ 音乐的臻品母带用方形 Hi-Res 金标，网易云的超清母带用黑胶唱片图标。旧版 QQ Hi-Res 首选会转为臻品母带，网易云有独立高解析文件的歌曲会额外显示普通 HR 选项。打开「偏好设置 → 侧栏显示」可以隐藏不常用的入口，也可一键恢复默认。
 

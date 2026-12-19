@@ -246,7 +246,12 @@ public partial class MainWindow
         AssertLook(Equals(mark.Content, expected) && mark.Width == 36 && mark.Height == 26 &&
             element is { Width: 26, Height: 26, Effect: null }, $"unstable {expected} icon on {mark.Name}");
 
-        if (mark.Tag == null && expected is ("母带" or "Hi-Res"))
+        bool master = mark.Tag == null && expected is ("母带" or "Hi-Res");
+        double glyphSize = mark.Name == "BigQualityMark" ? (master ? 18 : 23.4) : 26;
+        var display = mark.RenderTransform.TransformBounds(new Rect(0, 0, element.Width, element.Height));
+        AssertLook(Math.Abs(display.Width - glyphSize) < .01 && Math.Abs(display.Height - glyphSize) < .01,
+            $"wrong rendered size on {mark.Name}: {expected}");
+        if (master)
         {
             var icon = (DrawingImage)mark.FindResource(expected == "母带" ? "QualityVinyl" : "QualityHiRes");
             AssertLook(element is Image { Stretch: Stretch.Uniform } image && image.Source == icon &&
@@ -396,6 +401,67 @@ public partial class MainWindow
         _settings.Quality = preference;
         _actualTrackQuality = null;
         Console.WriteLine("PASS Netease vinyl, QQ master, plain HR, distinct file, missing tier, actual fallback and switching");
+    }
+
+    private void CheckQualityHandoff(Action<int> pump)
+    {
+        var original = _settings.QQQuality;
+        var first = new TrackItem { Id = 461, Source = MusicSource.QQ, Name = "金标" };
+        var next = new TrackItem { Id = 462, Source = MusicSource.QQ, Name = "下一首" };
+        var other = new TrackItem { Id = 462, Source = MusicSource.Netease, Name = "相同编号" };
+        void Select(TrackItem song) => _player.SetQueueAndSelect([first, next, other], song);
+        void Confirm(TrackItem song, AudioQuality quality)
+        {
+            _playingSource = _actualQualitySource = song.Source;
+            _actualQualityTrackId = song.Id;
+            _actualTrackQuality = quality;
+            UpdateQualityBadgeTexts();
+        }
+        void Verify(string symbol)
+        {
+            pump(32);
+            AssertLook(MiniQualityMark.Tag == null && BigQualityMark.Tag == null, "transient placeholder");
+            CheckQualityIcon(MiniQualityMark, symbol);
+            CheckQualityIcon(BigQualityMark, symbol);
+        }
+
+        _settings.QQQuality = AudioQuality.Master;
+        Select(first);
+        Confirm(first, AudioQuality.Master);
+        Verify("Hi-Res");
+        var start = _startingTrackCts = BeginTrackWork(next);
+        Select(next);
+        OnTrackChanged(next);
+        Verify("Hi-Res");
+        OnTrackChanged(next); // selection followed by stream attachment
+        Verify("Hi-Res");
+        AssertLook(CurrentPlaybackQuality(next) == null && QualityStatus(next.Source).Contains("待音源确认"),
+            "held artwork must not confirm the new track");
+        Confirm(next, AudioQuality.Lossless);
+        FinishTrackStart(start);
+        Verify("SQ");
+
+        var obsolete = _startingTrackCts = BeginTrackWork(first);
+        Select(first);
+        UpdateQualityBadgeTexts();
+        var latest = _startingTrackCts = BeginTrackWork(other);
+        Select(other);
+        UpdateQualityBadgeTexts();
+        FinishTrackStart(obsolete);
+        Verify("SQ");
+        Confirm(other, AudioQuality.Master);
+        FinishTrackStart(latest);
+        Verify("母带");
+
+        var failed = _startingTrackCts = BeginTrackWork(next);
+        Select(next);
+        UpdateQualityBadgeTexts();
+        Verify("母带");
+        FinishTrackStart(failed);
+        AssertLook(MiniQualityMark.Tag != null && BigQualityMark.Tag != null && !_qualityMarkDeferred,
+            "failed track left stale master artwork");
+        _settings.QQQuality = original;
+        Console.WriteLine("PASS stable quality on select, attach, rapid switches, failure and cross-source fallback");
     }
 
     private void CheckMiniCredits(Action<int> pump)
@@ -875,6 +941,7 @@ public partial class MainWindow
         AssertLook(AddToPlaylistPopup.IsOpen && !MiniAddCard.IsVisible && ReferenceEquals(song,_editSong),"playlist submenu");
         AddToPlaylistPopup.IsOpen=false;
         CheckNeteaseGrades(click, pump);
+        CheckQualityHandoff(pump);
         _player.SetQueueAndSelect([local],local);
         UpdateQualityBadgeTexts();
         click(MiniAddBtn);
@@ -1779,11 +1846,21 @@ public partial class MainWindow
             int visible = 0, partial = 0, missing = 0;
             bool staggered = false;
             bool monotonic = true;
+            var watch = Stopwatch.StartNew();
+            double previousOpacity = 0, previousLift = 36;
+            double mostlyVisibleMs = -1, liftEndMs = -1;
+            bool smoothPage = true;
             void OnFrame(object? sender, EventArgs args)
             {
                 if (!ImmersiveLyricsLayer.IsVisible || ImmersiveLyricsLayer.Opacity <= 0) return;
                 visible++;
-                if (ImmersiveLyricsLayer.Opacity < 1) partial++;
+                double opacity = ImmersiveLyricsLayer.Opacity, lift = LyricsLayerTranslate.Y;
+                if (opacity < 1) partial++;
+                smoothPage &= opacity + 0.001 >= previousOpacity && lift <= previousLift + 0.01 && lift >= -0.01;
+                if (mostlyVisibleMs < 0 && opacity >= .9) mostlyVisibleMs = watch.Elapsed.TotalMilliseconds;
+                if (liftEndMs < 0 && lift < .1) liftEndMs = watch.Elapsed.TotalMilliseconds;
+                previousOpacity = opacity;
+                previousLift = lift;
                 if (_activeLyricIndex != expected ||
                     LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(expected) is not FrameworkElement { ActualHeight: > 0 } row)
                 {
@@ -1809,6 +1886,15 @@ public partial class MainWindow
             finally { CompositionTarget.Rendering -= OnFrame; }
             Console.WriteLine($"entrance line={expected} visible={visible} fade={partial} missing={missing} travel={peak:F2} maxError={worst:F2}");
             AssertLook(visible > 0 && partial > 0 && missing == 0 && worst < 2, $"initial lyric placement {expected}");
+            if (slideRows)
+            {
+                // Bound the page itself, independently of the text underneath. The old
+                // front-loaded curve could finish most of the lift in a few frames.
+                Console.WriteLine($"entry layer 90%={mostlyVisibleMs:F1}ms lift end={liftEndMs:F1}ms");
+                AssertLook(smoothPage && mostlyVisibleMs >= 145 && liftEndMs >= 250 &&
+                    previousOpacity == 1 && previousLift == 0 && MainShellGrid.Visibility == Visibility.Hidden,
+                    "page opens gradually and completes without a jump");
+            }
             AssertLook(monotonic && last < 0.1 && (slideRows ? peak > 20 && staggered : peak < 0.1),
                 $"entry motion or unwanted replay {expected}");
         }
@@ -1817,6 +1903,54 @@ public partial class MainWindow
         CheckEntrance(292, () => OpenLyricsView_Click(this,new RoutedEventArgs()));
         CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(340);
 
+        // Switch cues on a rendering tick, just as the playback clock does.
+        // Track the same physical rows on both sides of the index change.
+        _pendingResumeSeconds = 79 * 2 + .4;
+        double prior = double.PositiveInfinity, rebound = 0, nextPosition = 0, firstShift = 0;
+        bool changed = false;
+        void ChangeDuringEntrance(object? sender, EventArgs e)
+        {
+            if (ImmersiveLyricsLayer.Opacity <= 0 ||
+                LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(80) is not FrameworkElement row) return;
+            double Center() => row.TranslatePoint(new Point(), LyricsScrollViewer).Y + row.ActualHeight / 2;
+            if (!changed && ImmersiveLyricsLayer.Opacity >= .35)
+            {
+                firstShift = (row.RenderTransform as TranslateTransform)?.Y ?? 0;
+                double before = Center();
+                _pendingResumeSeconds += 2;
+                UpdateActiveLyric(LyricPlaybackPosition);
+                rebound = Math.Abs(Center() - before);
+                changed = true;
+            }
+            nextPosition = Center();
+            rebound = Math.Max(rebound, nextPosition - prior);
+            prior = nextPosition;
+        }
+        CompositionTarget.Rendering += ChangeDuringEntrance;
+        try { OpenLyricsView_Click(this, new RoutedEventArgs()); Pump(1000); }
+        finally { CompositionTarget.Rendering -= ChangeDuringEntrance; }
+        AssertLook(changed && _activeLyricIndex == 80 && firstShift > 1 && rebound < 2 &&
+            Math.Abs(nextPosition - LyricsScrollViewer.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight) < 2,
+            $"interrupted entry snapped or reversed by {rebound:F2}");
+        Console.WriteLine($"PASS entry across cue boundary; initial shift={firstShift:F2} bounce={rebound:F2}");
+        CloseLyricsView_Click(this, new RoutedEventArgs()); Pump(340);
+
+        // A prebound view and short lyrics must take the same time to enter.
+        var regularCues = _lyrics;
+        _lyrics = Enumerable.Range(0, 160).Select(i => new LyricLine
+        {
+            Time = TimeSpan.FromMilliseconds(i * 200), Text = $"短句 {i}"
+        }).ToList();
+        _lyricsBound = false;
+        CheckEntrance(42, () =>
+        {
+            _pendingResumeSeconds = 8.45;
+            BindLyricsToVisualTree();
+            OpenLyricsView_Click(this,new RoutedEventArgs());
+        }, slideRows: true);
+        CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(340);
+        _lyrics = regularCues;
+        _lyricsBound = false;
         CheckEntrance(0, () => OpenLyricsView_Click(this,new RoutedEventArgs()));
         CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(340);
 
@@ -1894,6 +2028,48 @@ public partial class MainWindow
         Pump(400);
         AssertLook(_activeLyricIndex == 180 && _seekTrail.Children.Count == 0, "last rapid seek wins");
         Console.WriteLine("PASS nonlinear lyric seek, both directions, first/last, browse, resume and rapid retarget");
+        void CheckRestoredCue(int expected)
+        {
+            ObserveForegroundCover(23);
+            ObserveForegroundCover(23);
+            _pendingResumeSeconds = expected * 2 + .15;
+            double drift = 0;
+            int samples = 0, missing = 0;
+            void Restored(object? sender, EventArgs e)
+            {
+                samples++;
+                if (_activeLyricIndex != expected || _seekTrail.Children.Count != 0 || _browsingLyrics ||
+                    LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(expected) is not FrameworkElement row)
+                {
+                    missing++;
+                    return;
+                }
+                double center = row.TranslatePoint(new Point(), LyricsScrollViewer).Y + row.ActualHeight / 2;
+                drift = Math.Max(drift, Math.Abs(center - LyricsScrollViewer.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight));
+                foreach (FrameworkElement visible in _lyricRows.Children)
+                    if (visible.RenderTransform is TranslateTransform move) drift = Math.Max(drift, Math.Abs(move.Y));
+            }
+            CompositionTarget.Rendering += Restored;
+            try { ObserveForegroundCover(0); Pump(245); }
+            finally { CompositionTarget.Rendering -= Restored; }
+            AssertLook(samples > 0 && missing == 0 && drift < 2, $"resume {expected} missing={missing} drift={drift:F2}");
+            Console.WriteLine($"PASS resume line={expected} samples={samples} drift={drift:F2}");
+        }
+        _pendingResumeSeconds += 2;
+        UpdateActiveLyric(LyricPlaybackPosition);
+        Pump(80);
+        CheckRestoredCue(181);
+        CheckRestoredCue(184);
+        CheckRestoredCue(220);
+        _pendingResumeSeconds = 12.1;
+        UpdateActiveLyric(LyricPlaybackPosition, seeking: true);
+        Pump(55);
+        CheckRestoredCue(31);
+        BeginLyricBrowse();
+        LyricsScrollViewer.ScrollToVerticalOffset(LyricsScrollViewer.VerticalOffset + 290);
+        Pump(60);
+        CheckRestoredCue(31);
+        AssertLook(_lyrics[30].LineOpacity < Helpers.LyricDepthPresenter.BrowseOpacity, "stale browse mode after restore");
         _pendingResumeTrack = null;
         _pendingResumeSeconds = 0;
         Console.WriteLine("PASS initial placement on resume, reversed close, late lyrics and subsequent motion");

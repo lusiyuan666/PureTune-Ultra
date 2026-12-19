@@ -100,6 +100,17 @@ public partial class MainWindow
         return status + "\n首选音质暂不可用，已按可用档位播放";
     }
 
+    private bool _hasConfirmedQualityMark;
+    private bool _qualityMarkDeferred;
+
+    private void FinishTrackStart(CancellationTokenSource owner)
+    {
+        if (!ReferenceEquals(_startingTrackCts, owner)) return;
+        _startingTrackCts = null;
+        // Failed or unknown streams must also settle, even if no audio event arrives.
+        if (_qualityMarkDeferred && !_isReallyExiting) UpdateQualityBadgeTexts();
+    }
+
     private void UpdateQualityBadgeTexts()
     {
         var song = _player.CurrentTrack;
@@ -112,11 +123,19 @@ public partial class MainWindow
             (actual.Length == 0 ? "" : "\n" + actual) + "\n点击切换音质";
         var playing = CurrentPlaybackQuality(song);
         // Only a confirmed master gets the provider's artwork. A preference stays neutral.
-        string symbol = local ? "原音" : playing is { } tier
-            ? QualitySymbol(tier, _playingSource)
-            : quality == AudioQuality.HiRes && !CanOfferHiRes(source) ? "音质" : QualitySymbol(quality, source);
-        MiniQualityMark.Tag = BigQualityMark.Tag = playing == null && quality == AudioQuality.Master ? "Pending" : null;
-        MiniQualityMark.Content = BigQualityMark.Content = symbol;
+        // Selection and stream attachment can each notify us before the decoder
+        // confirms the new tier. Hold only the artwork, never the playback metadata.
+        _qualityMarkDeferred = _hasConfirmedQualityMark && song != null && !local && playing == null &&
+            _startingTrackCts is { IsCancellationRequested: false };
+        if (!_qualityMarkDeferred)
+        {
+            _hasConfirmedQualityMark = local || playing != null;
+            string symbol = local ? "原音" : playing is { } tier
+                ? QualitySymbol(tier, _playingSource)
+                : quality == AudioQuality.HiRes && !CanOfferHiRes(source) ? "音质" : QualitySymbol(quality, source);
+            MiniQualityMark.Tag = BigQualityMark.Tag = !_hasConfirmedQualityMark && quality == AudioQuality.Master ? "Pending" : null;
+            MiniQualityMark.Content = BigQualityMark.Content = symbol;
+        }
         if (playing is AudioQuality.Master or AudioQuality.HiRes &&
             _player.DecodedFormat is { Length: > 0 } format)
             tip += "\n音源格式 · " + format;

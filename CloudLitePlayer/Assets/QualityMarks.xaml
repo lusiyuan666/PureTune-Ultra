@@ -213,4 +213,23 @@
             </Trigger>
         </Style.Triggers>
     </Style>
+    <!-- Match the 19 × 18 rhythm glyph without shrinking the button. The ink
+         in the monochrome 26-unit canvas only spans about 20 units. -->
+    <ScaleTransform x:Key="LyricsMonoScale" ScaleX="0.9" ScaleY="0.9"/>
+    <ScaleTransform x:Key="LyricsMasterScale" ScaleX="0.69230769" ScaleY="0.69230769"/>
+    <Style x:Key="LyricsQualityMark" TargetType="ContentControl" BasedOn="{StaticResource QualityMark}">
+        <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+        <Setter Property="RenderTransform" Value="{StaticResource LyricsMonoScale}"/>
+        <Style.Triggers>
+            <Trigger Property="Content" Value="Hi-Res">
+                <Setter Property="RenderTransform" Value="{StaticResource LyricsMasterScale}"/>
+            </Trigger>
+            <Trigger Property="Content" Value="母带">
+                <Setter Property="RenderTransform" Value="{StaticResource LyricsMasterScale}"/>
+            </Trigger>
+            <Trigger Property="Tag" Value="Pending">
+                <Setter Property="RenderTransform" Value="{StaticResource LyricsMonoScale}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
 </ResourceDictionary>

@@ -179,6 +179,18 @@ public partial class MainWindow
                 $"Lost state after resume (playing={_player.IsPlaying}, clock={CanFollowLyrics}, audio={_player.Position.TotalSeconds:F2}, UI={_lastProgressSecond}, lyric={_activeLyricIndex})");
         }
         // A transient overlay and switching between different windows must not freeze the UI.
+        void CheckRestoreFrame(string scenario)
+        {
+            int index = _activeLyricIndex;
+            Check(index >= 0 && LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement,
+                $"No current row on restore: {scenario}");
+            var row = (FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index);
+            double center = row.TranslatePoint(new Point(), LyricsScrollViewer).Y + row.ActualHeight * .5;
+            double delta = center - _lyricRows.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight;
+            Check(Math.Abs(delta) < 2 && _seekTrail.Children.Count == 0, $"Restore motion: {scenario}, {delta:F2}");
+            Console.WriteLine($"PASS {scenario} restore at line {index}, delta={delta:F2}");
+        }
+
         var otherMonitor = new RECT { Left = -1920, Top = 0, Right = 0, Bottom = 1080 };
         var sameMonitor = new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
         Check(!FullyCovers(otherMonitor, sameMonitor) &&
@@ -318,6 +330,7 @@ public partial class MainWindow
         Check(_settings.LastPositionSeconds > saved && _settings.LastTrack?.Id == track.Id, "Lost checkpoint");
         Check(ImmersiveLyricsLayer.IsVisible && !CanFollowLyrics, "Surface discarded");
         Cover(0);
+        CheckRestoreFrame("covered playback");
         Check(!_backgroundTrim.IsEnabled && !_hiddenAmbientTime.HasValue, "Background state survived foreground restore");
         Check(Math.Abs(Blob1Translate.X - heldX) < 2, $"Ambient position jumped on resume ({heldX} to {Blob1Translate.X})");
         Pump(450);
@@ -357,6 +370,7 @@ public partial class MainWindow
         LoadSample();
         _lyricsReleased = false;
         WindowState = WindowState.Normal;
+        CheckRestoreFrame("minimized playback");
         Pump(600);
         _fullscreenWatchTimer.Stop();
         AssertAligned();
@@ -366,6 +380,7 @@ public partial class MainWindow
             Pump(90);
             Check(!CanFollowLyrics && !_rhythmTimer!.IsEnabled, "Clock still running");
             Cover(0);
+            CheckRestoreFrame($"cycle {i}");
             Pump(130);
             AssertAligned();
         }

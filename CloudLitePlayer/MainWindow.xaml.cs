@@ -5194,7 +5194,7 @@ public partial class MainWindow : Window
             }
 
             ct.ThrowIfCancellationRequested();
-            if (ReferenceEquals(_startingTrackCts, cts)) _startingTrackCts = null;
+            FinishTrackStart(cts);
             // 切歌时异步持久化最新曲目与歌单队列（不阻塞 UI 线程）
             _settings.LastTrack = SavedTrackSnapshot.FromTrack(track);
             _settings.LastPositionSeconds = startPos?.TotalSeconds ?? 0.0;
@@ -5213,7 +5213,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            if (ReferenceEquals(_startingTrackCts, cts)) _startingTrackCts = null;
+            FinishTrackStart(cts);
         }
     }
 
@@ -6521,7 +6521,7 @@ public partial class MainWindow : Window
     private void ScrollLyricToCenter(int index, bool entering = false, bool seeking = false)
     {
         if ((uint)index >= (uint)_lyrics.Count || !_isLyricsViewOpen || _isCoverFocusMode) return;
-        if (!LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
+        if (PlaybackVisualsSuspended || !LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
         CancelWheelScroll(LyricsScrollViewer);
         int maxDuration = 620;
         if (index + 1 < _lyrics.Count)
@@ -6533,7 +6533,7 @@ public partial class MainWindow : Window
         {
             _initialLyricPlacement = false;
             if (_lyricFollow.PlaceInitial(LyricsItemsControl, LyricsScrollViewer, _lyricRows, index,
-                entering ? maxDuration : 0, EffectiveAnimationFps)) return;
+                entering, EffectiveAnimationFps)) return;
         }
         if ((seeking || _lyricFollow.IsSeekingAnotherRow(index)) &&
             _lyricFollow.Seek(LyricsItemsControl, LyricsScrollViewer, _lyricRows, _seekTrail,
@@ -6605,6 +6605,14 @@ public partial class MainWindow : Window
     private int _lyricsTransitionGeneration;
     private BitmapCache? _lyricsShellCache;
 
+    private static DoubleAnimationUsingKeyFrames LyricsEntryMotion(double from, double to, int ms, KeySpline curve)
+    {
+        var motion = new DoubleAnimationUsingKeyFrames();
+        motion.KeyFrames.Add(new DiscreteDoubleKeyFrame(from, TimeSpan.Zero));
+        motion.KeyFrames.Add(new SplineDoubleKeyFrame(to, TimeSpan.FromMilliseconds(ms), curve));
+        return motion;
+    }
+
     private void AnimateLyricsLayer(int generation, Action completed)
     {
         // 中途反向时接续当前合成值，避免从全亮或全透明重新开始。
@@ -6632,15 +6640,26 @@ public partial class MainWindow : Window
         if (opening && _initialLyricPlacement && !_browsingLyrics)
             ScrollLyricToCenter(Math.Max(0, _activeLyricIndex), entering: hidden);
 
-        // 退场末段先降到零，再结束位移，避免最后一帧仍能看到整页歌词。
-        var fade = new DoubleAnimation(opacity, targetOpacity, TimeSpan.FromMilliseconds(opening ? 240 : 190))
+        DoubleAnimationBase fade, slide;
+        if (opening && hidden)
         {
-            EasingFunction = opening ? SharedEaseOutCubic : SharedEaseInOutSine
-        };
-        var slide = new DoubleAnimation(y, targetY, TimeSpan.FromMilliseconds(opening ? 260 : 220))
+            // A warm page can paint immediately. Give the cover and background a
+            // gentle start instead of spending most of the lift in the first 60 ms.
+            fade = LyricsEntryMotion(opacity, targetOpacity, 340, new KeySpline(0.25, 0.25, 0.25, 1));
+            slide = LyricsEntryMotion(y, targetY, 360, new KeySpline(0.25, 0.08, 0.24, 1));
+        }
+        else
         {
-            EasingFunction = opening ? SharedEaseOutExpo : SharedEaseInOutSine
-        };
+            // 反向时从屏幕当前位置接续。退场先结束淡出，避免最后一帧歌词残影。
+            fade = new DoubleAnimation(opacity, targetOpacity, TimeSpan.FromMilliseconds(opening ? 240 : 190))
+            {
+                EasingFunction = opening ? SharedEaseOutCubic : SharedEaseInOutSine
+            };
+            slide = new DoubleAnimation(y, targetY, TimeSpan.FromMilliseconds(opening ? 260 : 220))
+            {
+                EasingFunction = opening ? SharedEaseOutExpo : SharedEaseInOutSine
+            };
+        }
         int fps = EffectiveAnimationFps;
         Timeline.SetDesiredFrameRate(fade, fps);
         Timeline.SetDesiredFrameRate(slide, fps);
@@ -8417,7 +8436,14 @@ public partial class MainWindow : Window
         CancelLyricCue();
         _wordClock.Stop();
         StopWheelScrolling();
-        InterruptLyricFollow();
+        // A hidden page has no scroll gesture to continue. Do not commit a
+        // half-finished row/seek translation as a queued ScrollViewer offset.
+        if (_browsingLyrics)
+        {
+            EndLyricBrowse(recenter: false);
+            RefreshLyricDepth();
+        }
+        _lyricFollow.Clear();
         _rhythmTimer?.Stop();
         _queueWarmup?.Stop();
         _viewWarmup?.Stop();
@@ -8446,6 +8472,14 @@ public partial class MainWindow : Window
         if (_isLyricsViewOpen)
         {
             if (!_lyricsBound && !_lyricsReleased) BindLyricsToVisualTree();
+            if (_lyricsBound && _lyrics.Count > 0)
+            {
+                // Realign before SetBackgroundMode can send the first playback tick.
+                // Restoring a window is neither an entrance nor a sequence of missed cues.
+                _initialLyricPlacement = true;
+                UpdateActiveLyric(LyricPlaybackPosition);
+                if (_initialLyricPlacement) ScrollLyricToCenter(Math.Max(0, _activeLyricIndex));
+            }
             StartCoverRhythm();
         }
         // 恢复时只采当前进度，不回放遮挡期间错过的帧。暂停或媒体键定位后也要更新。
