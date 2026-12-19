@@ -80,7 +80,10 @@ internal static class BackupWindowChecks
         await source.ChangeAsync(neKey, [new TrackItem { Id = -500, Name = "Song", Source = MusicSource.QQ, ExternalId = "m500" }], false);
         await source.OrderAsync(neKey, await source.LoadAsync(neKey), [2, 1]);
         await source.ExportAsync(file, scope, () => true);
-        Set("_activeViewKey", "pl_789"); Call("ShowTrackView", list.Name, "test", null);
+        var activeView = ty.GetProperty("_activeViewKey", flags)
+            ?? throw new MissingMemberException(ty.FullName, "_activeViewKey");
+        activeView.SetValue(w, "pl_789");
+        Call("ShowTrackView", list.Name, "test", null);
         Set("_openOwner", neKey); Set("_openPlaylist", list);
         Call("ReplaceCurrentTracks", new List<TrackItem> { new() { Id = 1, Name = "A", Source = MusicSource.Netease }, new() { Id = 2, Name = "B", Source = MusicSource.Netease } }, false);
         Layout();

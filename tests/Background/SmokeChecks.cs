@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Automation;
 using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -176,11 +177,18 @@ public partial class MainWindow
         UpdateQualityPopupForSource(MusicSource.Netease);
         Expect(QualOptSky.Visibility == Visibility.Visible && QualOptDolby.Visibility == Visibility.Visible &&
             !Equals(OptMarkSky.Content,OptMarkSpatial.Content) && !Equals(OptMarkSky.Content,OptMarkDolby.Content), "missing distinct tiers");
-        Expect(QualOptStandard.ToolTip != null && QualOptHigher.ToolTip != null &&
+        // The glass menu shows help inline, including keyboard focus, without a native tooltip.
+        Expect(QualOptStandard.ToolTip == null && QualOptHigher.ToolTip == null &&
+            QualOptHigher.Visibility == Visibility.Visible &&
+            AutomationProperties.GetHelpText(QualOptStandard).Contains(QualBadgeTextStandard.Text) &&
+            AutomationProperties.GetHelpText(QualOptHigher).Contains(QualBadgeTextHigher.Text) &&
                !string.IsNullOrWhiteSpace(QualBadgeTextStandard.Text) &&
                !string.IsNullOrWhiteSpace(QualBadgeTextHigher.Text), "basic quality tier status missing");
         UpdateQualityPopupForSource(MusicSource.QQ);
-        Expect(QualOptSky.Visibility == Visibility.Collapsed && QualOptDolby.Visibility == Visibility.Collapsed, "QQ tier leak");
+        Expect(QualOptSky.Visibility == Visibility.Collapsed && QualOptDolby.Visibility == Visibility.Collapsed &&
+            QualOptHigher.Visibility == Visibility.Collapsed, "QQ tier leak");
+        Expect(!string.IsNullOrWhiteSpace(QualBadgeTextStandard.Text) &&
+            AutomationProperties.GetHelpText(QualOptStandard).Contains(QualBadgeTextStandard.Text), "QQ basic quality status missing");
         for (int k=0; k<80; k++)
         {
             var old = BeginTrackWork(row).Token;
