@@ -1096,7 +1096,7 @@
 
                             <!-- Daily Recommend Minimalist Editorial Card (Pure neutral surface + subtle single-hue wash, zero rainbow blobs) -->
                             <Border x:Name="DailyBannerCard" CornerRadius="20" Height="174" Margin="0,0,0,26" Cursor="Hand"
-                                    BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" MouseLeftButtonUp="DailyBanner_Click">
+                                    BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="DailyBanner_Click">
                                 <Border.Background>
                                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.9">
                                         <GradientStop x:Name="DailyBannerBg1" Color="#F5F5F7" Offset="0"/>
@@ -1245,7 +1245,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <StackPanel Width="166" Margin="0,0,18,0" Background="Transparent" Cursor="Hand"
-                                                        MouseLeftButtonUp="DiscoverCard_Click"
+                                                        PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="DiscoverCard_Click"
                                                         MouseEnter="CoverCard_MouseEnter" MouseLeave="CoverCard_MouseLeave"
                                                         Tag="{Binding}">
                                                 <Grid x:Name="CoverStage" Width="166" Height="166" RenderTransformOrigin="0.5,0.5">
@@ -1307,7 +1307,7 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <StackPanel Width="166" Margin="0,0,18,0" Background="Transparent" Cursor="Hand"
-                                                            MouseLeftButtonUp="DiscoverCard_Click"
+                                                            PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="DiscoverCard_Click"
                                                             MouseEnter="CoverCard_MouseEnter" MouseLeave="CoverCard_MouseLeave"
                                                             Tag="{Binding}">
                                                     <Grid x:Name="CoverStage" Width="166" Height="166" RenderTransformOrigin="0.5,0.5">
@@ -1357,7 +1357,7 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <StackPanel Width="156" Margin="0,0,18,0" Background="Transparent" Cursor="Hand"
-                                                            MouseLeftButtonUp="DiscoverCard_Click"
+                                                            PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="DiscoverCard_Click"
                                                             MouseEnter="CoverCard_MouseEnter" MouseLeave="CoverCard_MouseLeave"
                                                             Tag="{Binding}">
                                                     <Grid x:Name="CoverStage" Width="156" Height="156" RenderTransformOrigin="0.5,0.5">
@@ -1395,7 +1395,7 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Border Margin="0,0,12,8" Padding="8,7" CornerRadius="12" Cursor="Hand"
-                                                MouseLeftButtonUp="NewSongCard_Click" Tag="{Binding}">
+                                                PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="NewSongCard_Click" Tag="{Binding}">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="Transparent"/>
@@ -1528,7 +1528,7 @@
                                         <TranslateTransform Y="0"/>
                                     </StackPanel.RenderTransform>
                                     <TextBlock Text="最新发行" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,12"/>
-                                    <Grid Cursor="Hand" MouseLeftButtonUp="ArtistLatestAlbum_Click">
+                                    <Grid Cursor="Hand" PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="ArtistLatestAlbum_Click">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="128"/>
                                             <ColumnDefinition Width="*"/>
@@ -1571,7 +1571,7 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <Border Margin="0,0,10,8" Padding="6" CornerRadius="8" Background="{DynamicResource ThemeSurfaceBrush}"
-                                                        Cursor="Hand" MouseLeftButtonUp="ArtistTopSongCard_Click" Tag="{Binding}">
+                                                        Cursor="Hand" PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="ArtistTopSongCard_Click" Tag="{Binding}">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="42"/>
@@ -1614,7 +1614,7 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel Width="148" Margin="0,0,16,18" Background="Transparent" Cursor="Hand"
-                                                    MouseLeftButtonUp="AlbumCard_Click"
+                                                    PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="AlbumCard_Click"
                                                     MouseEnter="CoverCard_MouseEnter" MouseLeave="CoverCard_MouseLeave"
                                                     Tag="{Binding}">
                                             <Grid x:Name="CoverStage" Width="148" Height="148" RenderTransformOrigin="0.5,0.5">
@@ -1674,7 +1674,7 @@
                                                     Background="{DynamicResource ThemeSurfaceBrush}"
                                                     BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1"
                                                     Cursor="Hand" Tag="{Binding}" ToolTip="点击进入歌手主页"
-                                                    MouseLeftButtonUp="SearchArtistCard_Click">
+                                                    PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="SearchArtistCard_Click">
                                                 <Grid Margin="12,0,14,0">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="52"/>
@@ -1771,7 +1771,7 @@
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  ScrollViewer.CanContentScroll="True"
                                  ItemContainerStyle="{StaticResource TrackListItemStyle}"
-                                 PreviewMouseUp="TrackPlaylistMenu_RightClick"
+                                 PreviewMouseRightButtonDown="SurfacePressed" PreviewMouseUp="TrackPlaylistMenu_RightClick"
                                  MouseDoubleClick="TracksListBox_MouseDoubleClick">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -1992,7 +1992,7 @@
                                         <TextBlock Grid.Column="3" Text="{Binding Album}" FontSize="13"
                                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,14,0"
                                                    Cursor="Hand" ToolTip="{Binding Album}" ToolTipService.ShowDuration="10000" Tag="{Binding}"
-                                                   MouseLeftButtonUp="TrackAlbum_Click">
+                                                   PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="TrackAlbum_Click">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}"/>
@@ -2476,7 +2476,7 @@
                         <Border x:Name="SidebarLogoBtn" Grid.Column="0" Width="28" Height="28" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center"
                                 Background="{DynamicResource ThemeAccentBrush}"
                                 Cursor="Hand" ToolTip="返回主页" shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                                MouseLeftButtonUp="SidebarLogo_Click">
+                                PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="SidebarLogo_Click">
                             <Viewbox Width="16" Height="16">
                                 <!-- Original PureTune 5-Bar Acoustic Soundwave Mark -->
                                 <Canvas Width="24" Height="24">
@@ -3067,7 +3067,7 @@
 
                     <!-- Row 6: Unified Bottom Docked User Profile (Avatar stays centered in 52px col; Name appears on expand!) -->
                     <Border x:Name="SidebarUserCard" Grid.Row="6" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="0,1,0,0"
-                            Height="54" Cursor="Hand" MouseLeftButtonUp="UserCard_Click">
+                            Height="54" Cursor="Hand" PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="UserCard_Click">
                         <Grid Width="246" HorizontalAlignment="Left">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="62"/>
@@ -3331,7 +3331,7 @@
 
                             <StackPanel x:Name="MiniActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
 <Button x:Name="MuteBtn" Width="32" Height="34" Padding="0" ToolTip="调节音量 · 滚轮微调 · 右键静音" AutomationProperties.Name="调节音量"
-                     Style="{StaticResource IconButtonStyle}" Click="ToggleVolume" PreviewMouseWheel="VolumeArea_PreviewMouseWheel" MouseRightButtonUp="VolumeMute">
+                     Style="{StaticResource IconButtonStyle}" Click="ToggleVolume" PreviewMouseWheel="VolumeArea_PreviewMouseWheel" PreviewMouseRightButtonDown="SurfacePressed" MouseRightButtonUp="VolumeMute">
               <Viewbox Width="16" Height="16"><Path x:Name="MuteIcon" Data="{StaticResource IconVolumeGeometry}" Fill="{DynamicResource ThemeIconFill}" Stretch="Uniform"/></Viewbox>
             </Button>
 <Button x:Name="MiniExclusiveButton" Width="32" Height="34" Padding="0" Style="{StaticResource IconButtonStyle}"
@@ -3595,7 +3595,7 @@
                                         ToolTip="清空待播清单" FontSize="11" Foreground="{DynamicResource LyricInk}" Style="{StaticResource IconButtonStyle}" Click="QueueClear_Click"/>
                                     <TextBlock x:Name="CoverQueueCount" Foreground="{DynamicResource LyricSecondary}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ListBox x:Name="CoverQueueList" PreviewMouseRightButtonUp="QueueRow_RightClick" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                                <ListBox x:Name="CoverQueueList" PreviewMouseRightButtonDown="SurfacePressed" PreviewMouseRightButtonUp="QueueRow_RightClick" Grid.Row="1" Background="Transparent" BorderThickness="0"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                          ScrollViewer.CanContentScroll="True" VirtualizingPanel.CacheLength="1.5,1.5" VirtualizingPanel.CacheLengthUnit="Page"
                                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
@@ -3754,7 +3754,7 @@
                         <Border x:Name="BigCoverContainer" Width="360" Height="360" CornerRadius="24"
                                 Background="#20FFFFFF" RenderTransformOrigin="0.5,0.5"
                                 Cursor="Hand" ToolTip="点击放大居中封面 / 切换歌词显示"
-                                MouseLeftButtonUp="BigCover_Click">
+                                PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="BigCover_Click">
                             <Border.RenderTransform>
                                 <TransformGroup>
                                     <ScaleTransform x:Name="BigCoverScale" ScaleX="0.94" ScaleY="0.94"/>
@@ -4091,7 +4091,7 @@
                                             <CubicEase x:Key="LyricFocusEase" EasingMode="EaseOut"/>
                                         </DataTemplate.Resources>
                                         <Border x:Name="LyricItemBorder" Margin="{DynamicResource LyricsRowMargin}" Padding="{DynamicResource LyricsRowPadding}" CornerRadius="10" Cursor="Hand"
-                                                MouseLeftButtonUp="LyricLine_Click" Tag="{Binding}">
+                                                PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="LyricLine_Click" Tag="{Binding}">
                                             <Border.Style>
                                                 <Style TargetType="Border">
                                                     <Setter Property="Background" Value="Transparent"/>
@@ -6516,7 +6516,7 @@
                                 Style="{StaticResource IconButtonStyle}" Click="CloseQueueBtn_Click"/>
                     </Grid>
 
-                    <ListBox x:Name="QueueListBox" PreviewMouseRightButtonUp="QueueRow_RightClick" Grid.Row="1" Margin="8,0,8,12"
+                    <ListBox x:Name="QueueListBox" PreviewMouseRightButtonDown="SurfacePressed" PreviewMouseRightButtonUp="QueueRow_RightClick" Grid.Row="1" Margin="8,0,8,12"
                              Background="Transparent" BorderThickness="0"
                              VirtualizingPanel.IsVirtualizing="True"
                              VirtualizingPanel.VirtualizationMode="Recycling"
@@ -6524,7 +6524,7 @@
                              ScrollViewer.CanContentScroll="True" VirtualizingPanel.CacheLength="0.40,0.55"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              ItemContainerStyle="{StaticResource TrackListItemStyle}"
-                             MouseLeftButtonUp="QueueListBox_Click"
+                             PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="QueueListBox_Click"
                              MouseDoubleClick="QueueListBox_DoubleClick">
                         <ListBox.ItemsPanel><ItemsPanelTemplate><helpers:TrackScrollPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
                         <ListBox.ItemTemplate>
@@ -6752,7 +6752,7 @@
                         <StackPanel x:Name="RoamOptions" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,3,0,16">
                             <CheckBox x:Name="RoamRemember" Visibility="Visible" Style="{StaticResource BatchCheck}" AutomationProperties.Name="不再提示"/>
                             <Label Target="{Binding ElementName=RoamRemember}" Padding="5,4,2,4" Cursor="Hand" Content="不再提示"
-                                   Foreground="{DynamicResource ThemeTextPrimary}" MouseLeftButtonUp="RoamRemember_Click"/>
+                                   Foreground="{DynamicResource ThemeTextPrimary}" PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="RoamRemember_Click"/>
                         </StackPanel>
                         <UniformGrid Columns="2">
                             <Button x:Name="RoamCancel" Content="取消" Height="36" Margin="0,0,5,0" Click="RoamCancel_Click"

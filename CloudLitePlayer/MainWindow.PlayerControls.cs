@@ -140,6 +140,57 @@ public partial class MainWindow
         else OpenSongActions(MiniAddBtn, song, System.Windows.Controls.Primitives.PlacementMode.Top, collectOnly: true);
     }
 
+    // A mouse-up over a card can start anywhere, including outside the window.
+    // Only activate the same item, before either drag threshold is crossed.
+    private (FrameworkElement Target, object? Item, Point Start, MouseButton Button)? _surfacePress;
+
+    private static object? SurfaceItem(FrameworkElement element, MouseButtonEventArgs e)
+    {
+        if (element is ListBox list)
+            return e.OriginalSource is DependencyObject node &&
+                   ItemsControl.ContainerFromElement(list, node) is ListBoxItem row ? row.DataContext : null;
+        return element.Tag ?? element.DataContext;
+    }
+
+    private void SurfacePressed(object sender, MouseButtonEventArgs e)
+    {
+        CancelSurfacePress();
+        if (sender is not FrameworkElement target) return;
+        var item = SurfaceItem(target, e);
+        if (target is ListBox && item is not TrackItem) return;
+        _surfacePress = (target, item, e.GetPosition(this), e.ChangedButton);
+        target.PreviewMouseMove += CheckSurfaceDrag;
+        target.MouseLeave += CancelSurfacePress;
+        target.Unloaded += CancelSurfacePress;
+    }
+
+    private static bool IsTapDistance(Point start, Point end) =>
+        Math.Abs(start.X - end.X) < SystemParameters.MinimumHorizontalDragDistance &&
+        Math.Abs(start.Y - end.Y) < SystemParameters.MinimumVerticalDragDistance;
+
+    private void CheckSurfaceDrag(object sender, MouseEventArgs e)
+    {
+        if (_surfacePress is { } press && !IsTapDistance(press.Start, e.GetPosition(this)))
+            CancelSurfacePress();
+    }
+
+    private void CancelSurfacePress(object? sender = null, RoutedEventArgs? e = null)
+    {
+        if (_surfacePress is not { } press) return;
+        _surfacePress = null;
+        press.Target.PreviewMouseMove -= CheckSurfaceDrag;
+        press.Target.MouseLeave -= CancelSurfacePress;
+        press.Target.Unloaded -= CancelSurfacePress;
+    }
+
+    private bool IsSurfaceClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_surfacePress is not { } press || press.Button != e.ChangedButton) return false;
+        CancelSurfacePress();
+        return press.Target == sender && ReferenceEquals(press.Item, SurfaceItem(press.Target, e)) &&
+               IsTapDistance(press.Start, e.GetPosition(this));
+    }
+
     private Point? _lyricsPress;
     private FrameworkElement? _volumeAnchor;
     private DispatcherTimer? _audioHintTimer;
@@ -173,8 +224,7 @@ public partial class MainWindow
         _lyricsPress = null;
         var end = e.GetPosition(NormalPlayerControls);
         if (start is not Point p || _isDraggingSlider || !IsLyricsEntry(end) ||
-            Math.Abs(end.X - p.X) >= SystemParameters.MinimumHorizontalDragDistance ||
-            Math.Abs(end.Y - p.Y) >= SystemParameters.MinimumVerticalDragDistance) return;
+            !IsTapDistance(p, end)) return;
         e.Handled = true;
         OpenLyricsView_Click(this, e);
     }
@@ -189,6 +239,7 @@ public partial class MainWindow
 
     private void VolumeMute(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         e.Handled = true;
         MuteBtn_Click(sender, e);
     }

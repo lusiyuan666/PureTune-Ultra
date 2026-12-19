@@ -19,8 +19,9 @@ public partial class MainWindow
 
     private void TrackPlaylistMenu_RightClick(object sender, MouseButtonEventArgs e)
     {
+        if (e.ChangedButton != MouseButton.Right || !IsSurfaceClick(sender, e)) return;
         if (_batchHost == TracksListBox) return;
-        if (e.ChangedButton != MouseButton.Right || e.OriginalSource is not DependencyObject node ||
+        if (e.OriginalSource is not DependencyObject node ||
             ItemsControl.ContainerFromElement(TracksListBox, node) is not ListBoxItem { DataContext: TrackItem track } row)
             return;
         e.Handled = true;

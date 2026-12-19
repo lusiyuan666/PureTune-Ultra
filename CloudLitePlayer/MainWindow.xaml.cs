@@ -315,7 +315,7 @@ public partial class MainWindow : Window
         EnableRowOrdering(TracksListBox);
         EnableRowOrdering(QueueListBox);
         EnableRowOrdering(CoverQueueList);
-        Deactivated += (_, _) => { CancelHotkeyRecording(); ClearDrag(); ClosePlayerFlyouts(); };
+        Deactivated += (_, _) => { CancelSurfacePress(); CancelHotkeyRecording(); ClearDrag(); ClosePlayerFlyouts(); };
         ImmersiveTrackInfoPanel.SizeChanged += (_, _) => SyncCoverQueueSize();
         ImmersiveControlsPanel.SizeChanged += (_, _) => UpdateFullscreenProportions();
         DiscoverPlaylistsGrid.ItemsSource = _discoverPlaylists;
@@ -1389,6 +1389,7 @@ public partial class MainWindow : Window
 
     private async void UserCard_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (_isSidebarCollapsed)
         {
             SetSidebarCollapsed(false, animate: true);
@@ -1535,6 +1536,7 @@ public partial class MainWindow : Window
 
     private void SidebarLogo_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (_isSidebarCollapsed)
         {
             SetSidebarCollapsed(false, animate: true);
@@ -1751,6 +1753,7 @@ public partial class MainWindow : Window
 
     private void DailyBanner_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         NavDaily_Click(this, new RoutedEventArgs());
     }
 
@@ -1795,6 +1798,7 @@ public partial class MainWindow : Window
 
     private async void NewSongCard_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (sender is FrameworkElement fe && fe.Tag is TrackItem track)
         {
             _isRoamingMode = false;
@@ -1891,6 +1895,7 @@ public partial class MainWindow : Window
 
     private void RoamRemember_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         RoamRemember.IsChecked = RoamRemember.IsChecked != true;
         e.Handled = true;
     }
@@ -2228,6 +2233,7 @@ public partial class MainWindow : Window
 
     private async void DiscoverCard_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (sender is FrameworkElement fe && fe.Tag is PlaylistItem pl)
         {
             await OpenPlaylistAsync(pl);
@@ -2436,6 +2442,7 @@ public partial class MainWindow : Window
 
     private async void TrackAlbum_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         e.Handled = true;
         if (sender is FrameworkElement fe && fe.Tag is TrackItem track)
         {
@@ -2995,6 +3002,7 @@ public partial class MainWindow : Window
 
     private async void ArtistTopSongCard_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (sender is FrameworkElement fe && fe.Tag is TrackItem track)
         {
             _isRoamingMode = false;
@@ -3073,12 +3081,14 @@ public partial class MainWindow : Window
 
     private async void ArtistLatestAlbum_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (_currentArtistLatestAlbum != null)
             await OpenAlbumAsync(_currentArtistLatestAlbum);
     }
 
     private async void AlbumCard_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (sender is FrameworkElement fe && fe.Tag is AlbumItem album)
             await OpenAlbumAsync(album);
     }
@@ -4123,6 +4133,7 @@ public partial class MainWindow : Window
 
     private async void SearchArtistCard_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (sender is FrameworkElement fe && fe.Tag is ArtistSuggestion artist)
         {
             if (artist.Source == MusicSource.QQ)
@@ -6648,6 +6659,7 @@ public partial class MainWindow : Window
 
     private void LyricLine_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (sender is FrameworkElement fe && fe.Tag is LyricLine line)
         {
             var target = LyricAudioTime(line);
@@ -6825,6 +6837,7 @@ public partial class MainWindow : Window
 
     private void BigCover_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (!_isLyricsViewOpen)
             return;
         if (_coverQueueOpen) SetCoverQueue(false, animate: true);
@@ -11003,8 +11016,9 @@ public partial class MainWindow : Window
 
     private async void QueueListBox_Click(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (_batchHost == QueueListBox || IsQueueShortcut(e)) return;
-        if (QueueListBox.SelectedItem is TrackItem track &&
+        if (SurfaceItem(QueueListBox, e) is TrackItem track &&
             !AudioPlayerService.SameSong(_player.CurrentTrack, track))
         {
             await PlayTrackAsync(track);
@@ -11014,9 +11028,8 @@ public partial class MainWindow : Window
 
     private async void QueueListBox_DoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (_batchHost == QueueListBox) return;
-        if (IsQueueShortcut(e)) return;
-        if (QueueListBox.SelectedItem is TrackItem track)
+        if (e.ChangedButton != MouseButton.Left || _batchHost == QueueListBox || IsQueueShortcut(e)) return;
+        if (SurfaceItem(QueueListBox, e) is TrackItem track)
         {
             await PlayTrackAsync(track);
             RefreshQueueList();
@@ -11025,6 +11038,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        CancelSurfacePress();
         if (_recordingHotkeyAction != null && !GlobalHotkeysPanel.IsMouseOver)
             CancelHotkeyRecording();
         if (_qualityAnchor is { } anchor && !QualityCard.IsMouseOver && !anchor.IsMouseOver)

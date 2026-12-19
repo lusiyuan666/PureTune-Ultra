@@ -2152,6 +2152,31 @@ public partial class MainWindow
         AssertLook(following?.RenderTransform is TranslateTransform { HasAnimatedProperties: true },
             "preserve normal cue-to-cue motion after opening");
         Pump(650);
+        // A release from a drag that started off the lyric, or from a recycled row,
+        // must not change the saved position of a paused track.
+        MouseButtonEventArgs LeftButton(RoutedEvent kind) =>
+            new(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = kind };
+        var lineBorder = FindDescendant<Border>(following!)!;
+        AssertLook(lineBorder.Tag == _lyrics[63], "current lyric target");
+        double resumeBeforeDrag = _pendingResumeSeconds;
+        lineBorder.RaiseEvent(LeftButton(UIElement.MouseLeftButtonUpEvent));
+        AssertLook(_pendingResumeSeconds == resumeBeforeDrag, "release over lyrics without a press");
+        var wrongRow = new Border { Tag = _lyrics[62] };
+        SurfacePressed(wrongRow, LeftButton(UIElement.PreviewMouseLeftButtonDownEvent));
+        lineBorder.RaiseEvent(LeftButton(UIElement.MouseLeftButtonUpEvent));
+        AssertLook(_pendingResumeSeconds == resumeBeforeDrag, "release over another lyric row");
+        SurfacePressed(wrongRow, LeftButton(UIElement.PreviewMouseLeftButtonDownEvent));
+        wrongRow.Tag = _lyrics[64];
+        LyricLine_Click(wrongRow, LeftButton(UIElement.MouseLeftButtonUpEvent));
+        AssertLook(_pendingResumeSeconds == resumeBeforeDrag && _surfacePress == null, "recycled lyric row");
+        lineBorder.RaiseEvent(LeftButton(UIElement.PreviewMouseLeftButtonDownEvent));
+        AssertLook(_surfacePress?.Target == lineBorder, "lyric press registered");
+        lineBorder.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = Mouse.MouseLeaveEvent });
+        lineBorder.RaiseEvent(LeftButton(UIElement.MouseLeftButtonUpEvent));
+        AssertLook(_pendingResumeSeconds == resumeBeforeDrag && !IsTapDistance(new Point(), new Point(120, 0)) &&
+                   !IsTapDistance(new Point(), new Point(0, 90)), "drag cannot become a lyric click");
+        Console.WriteLine("PASS lyric release, cross-row drag and recycled item guards");
+
         void CheckSeek(int expected, int direction, bool fromBrowse = false)
         {
             if (fromBrowse)
@@ -2184,8 +2209,9 @@ public partial class MainWindow
             CompositionTarget.Rendering += OnFrame;
             try
             {
-                LyricLine_Click(new Border { Tag = _lyrics[expected] },
-                    new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left));
+                var target = new Border { Tag = _lyrics[expected] };
+                SurfacePressed(target, LeftButton(UIElement.PreviewMouseLeftButtonDownEvent));
+                LyricLine_Click(target, LeftButton(UIElement.MouseLeftButtonUpEvent));
                 OnPositionUpdated(TimeSpan.Zero, TimeSpan.Zero); // decoder detach during resume
                 Pump(450);
             }

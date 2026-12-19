@@ -16,6 +16,7 @@ public partial class MainWindow
 
     private void QueueRow_RightClick(object sender, MouseButtonEventArgs e)
     {
+        if (!IsSurfaceClick(sender, e)) return;
         if (sender == _batchHost) return;
         if (e.OriginalSource is not DependencyObject node ||
             ItemsControl.ContainerFromElement((ListBox)sender, node) is not ListBoxItem { DataContext: TrackItem track } row) return;
