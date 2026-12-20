@@ -32,6 +32,28 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
+        <!-- 只在音源准备中显示细环。暂停/继续的图形留在中心，按钮的命中范围不变。 -->
+        <Style x:Key="TransportBufferRing" TargetType="Path">
+            <Setter Property="Data" Value="M12,1.5 A10.5,10.5 0 1 1 1.5,12"/>
+            <Setter Property="StrokeThickness" Value="1.7"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/>
+            <Setter Property="StrokeEndLineCap" Value="Round"/>
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+            <Setter Property="RenderTransform"><Setter.Value><RotateTransform/></Setter.Value></Setter>
+            <Style.Triggers>
+                <Trigger Property="IsVisible" Value="True">
+                    <Trigger.EnterActions>
+                        <BeginStoryboard Name="Turn">
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                 From="0" To="360" Duration="0:0:0.9" RepeatBehavior="Forever"/>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </Trigger.EnterActions>
+                    <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Turn"/></Trigger.ExitActions>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <!-- Shared, read-only preference pickers. Keep ComboBox semantics and native keyboard navigation. -->
         <Style x:Key="PreferenceItem" TargetType="ComboBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
@@ -3221,10 +3243,15 @@
                             </Button>
                             <Button x:Name="PlayPauseBtn" Width="36" Height="36" Margin="2,0"
                                     ToolTip="播放 / 暂停" Style="{StaticResource IconButtonStyle}" Click="PlayPauseBtn_Click">
-                                <Viewbox Width="17" Height="17" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <Path x:Name="PlayPauseIcon" Data="{StaticResource IconPlayGeometry}" Fill="{DynamicResource ThemeIconFill}"
-                                          Stretch="Uniform" Margin="1.5,0,0,0"/>
-                                </Viewbox>
+                                <Grid Width="26" Height="26" IsHitTestVisible="False">
+                                    <Viewbox x:Name="PlayBufferRing" Visibility="Collapsed">
+                                        <Path Width="24" Height="24" Style="{StaticResource TransportBufferRing}" Stroke="{DynamicResource ThemeIconFill}"/>
+                                    </Viewbox>
+                                    <Viewbox x:Name="PlayGlyph" Width="17" Height="17">
+                                        <Path x:Name="PlayPauseIcon" Data="{StaticResource IconPlayGeometry}" Fill="{DynamicResource ThemeIconFill}"
+                                              Stretch="Uniform" Margin="1.5,0,0,0"/>
+                                    </Viewbox>
+                                </Grid>
                             </Button>
                             <Button Width="32" Height="32" Margin="4,0" ToolTip="下一首"
                                     Style="{StaticResource IconButtonStyle}" Click="NextBtn_Click">
@@ -3977,12 +4004,17 @@
                                         <Path Data="{StaticResource IconPrevGeometry}" Fill="{DynamicResource LyricInk}"/>
                                     </Viewbox>
                                 </Button>
-                                <Button Width="54" Height="50" Margin="4,0" ToolTip="播放 / 暂停"
+                                <Button x:Name="BigPlayPauseBtn" Width="54" Height="50" Margin="4,0" ToolTip="播放 / 暂停"
                                         Style="{StaticResource IconButtonStyle}" Click="PlayPauseBtn_Click">
-                                    <Viewbox Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Path x:Name="BigPlayPauseIcon" Data="{StaticResource IconPlayGeometry}" Fill="{DynamicResource LyricInk}"
-                                              Stretch="Uniform" Margin="2,0,0,0"/>
-                                    </Viewbox>
+                                    <Grid Width="34" Height="34" IsHitTestVisible="False">
+                                        <Viewbox x:Name="BigPlayBufferRing" Visibility="Collapsed">
+                                            <Path Width="24" Height="24" Style="{StaticResource TransportBufferRing}" Stroke="{DynamicResource LyricInk}"/>
+                                        </Viewbox>
+                                        <Viewbox x:Name="BigPlayGlyph" Width="24" Height="24">
+                                            <Path x:Name="BigPlayPauseIcon" Data="{StaticResource IconPlayGeometry}" Fill="{DynamicResource LyricInk}"
+                                                  Stretch="Uniform" Margin="2,0,0,0"/>
+                                        </Viewbox>
+                                    </Grid>
                                 </Button>
                                 <Button Width="42" Height="44" ToolTip="下一首"
                                         Style="{StaticResource IconButtonStyle}" Click="NextBtn_Click">

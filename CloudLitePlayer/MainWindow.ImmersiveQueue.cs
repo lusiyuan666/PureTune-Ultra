@@ -127,7 +127,7 @@ public partial class MainWindow
     {
         if (sender is not Button { DataContext: TrackItem track }) return;
         if (!ReferenceEquals(_player.CurrentTrack, track)) await PlayTrackAsync(track);
-        else if (!_player.IsPlaying) PlayPauseBtn_Click(sender, e);
+        else if (!TransportWantsPlay) PlayPauseBtn_Click(sender, e);
     }
 
     private void SyncExclusiveButtons()

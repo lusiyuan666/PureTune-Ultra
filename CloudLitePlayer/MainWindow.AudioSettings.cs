@@ -9,7 +9,6 @@ namespace CloudLitePlayer;
 public partial class MainWindow
 {
     private CancellationTokenSource? _qualityChangeCts;
-    private CancellationTokenSource? _startingTrackCts;
     private int _qualityRevision;
 
     private sealed record DeviceRow(OutputDevice Device, string Check);
@@ -167,7 +166,7 @@ public partial class MainWindow
         _playbackRevisions.Advance(source);
         InvalidatePlaybackArtifacts(source);
         // 首次起播仍由 PlayTrackAsync 独占提交；它会发现新偏好并重新取链。
-        bool starting = _startingTrackCts != null && ReferenceEquals(_startingTrackCts, _playTrackCts);
+        bool starting = IsPreparingTrack;
         if (!starting && _player.CurrentTrack?.Source == source)
         {
             _ = ApplyQualityToCurrentTrackAsync(quality, source, retry: !changed);

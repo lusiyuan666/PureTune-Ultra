@@ -164,6 +164,7 @@ public partial class MainWindow : Window
 
     private CancellationTokenSource? _toastCts;
     private CancellationTokenSource? _playTrackCts;
+    private CancellationTokenSource? _startingTrackCts;
     private TrackItem? _pendingResumeTrack;
     private double _pendingResumeSeconds;
     private long _lastProgressSaveTickMs;
@@ -351,7 +352,7 @@ public partial class MainWindow : Window
                 _showInstanceMsg = App.RegisterWindowMessageW(App.ShowInstanceMessageName);
                 try
                 {
-                    _trayIcon = new TrayIconService(src.Handle, () => _player.IsPlaying);
+                    _trayIcon = new TrayIconService(src.Handle, () => TransportWantsPlay);
                     _trayIcon.RestoreRequested += () => Dispatcher.BeginInvoke(RestoreFromTray);
                     _trayIcon.PlayPauseRequested += () => Dispatcher.BeginInvoke(() => PlayPauseBtn_Click(this, new RoutedEventArgs()));
                     _trayIcon.NextTrackRequested += () => Dispatcher.BeginInvoke(() => NextBtn_Click(this, new RoutedEventArgs()));
@@ -379,12 +380,12 @@ public partial class MainWindow : Window
                 {
                     _smtc.PlayRequested += () => Dispatcher.BeginInvoke(() =>
                     {
-                        if (_pendingResumeTrack != null || !_player.IsPlaying)
+                        if (!TransportWantsPlay)
                             PlayPauseBtn_Click(this, new RoutedEventArgs());
                     });
                     _smtc.PauseRequested += () => Dispatcher.BeginInvoke(() =>
                     {
-                        if (_player.IsPlaying || _automaticAdvance != null)
+                        if (TransportWantsPlay || _automaticAdvance != null)
                             PlayPauseBtn_Click(this, new RoutedEventArgs());
                     });
                     _smtc.NextRequested += () => Dispatcher.BeginInvoke(() => NextBtn_Click(this, new RoutedEventArgs()));
@@ -5155,6 +5156,7 @@ public partial class MainWindow : Window
         _reconnectCts?.Cancel();
         _qualityChangeCts?.Cancel();
         _playTrackCts?.Cancel();
+        if (next == null && _startingTrackCts is { } start) FinishTrackStart(start);
         _lyricsLookup?.Cancel();
         _lyricsPicker?.Cancel();
         if (next == null || _player.CurrentTrack == null || !AudioPlayerService.SameSong(next, _player.CurrentTrack))
@@ -5174,6 +5176,16 @@ public partial class MainWindow : Window
         CancelTrackWork(track);
         _playTrackCts?.Dispose();
         return _playTrackCts = new CancellationTokenSource();
+    }
+
+    private void FinishTrackStart(CancellationTokenSource owner)
+    {
+        if (!ReferenceEquals(_startingTrackCts, owner)) return;
+        _startingTrackCts = null;
+        if (!owner.IsCancellationRequested) _player.FinishPreparingPlayback(owner.Token);
+        if (_isReallyExiting) return;
+        RefreshTransportButtons();
+        if (_qualityMarkDeferred) UpdateQualityBadgeTexts();
     }
 
     private CancellationTokenSource PrefetchDeadline(int seconds)
@@ -5218,6 +5230,8 @@ public partial class MainWindow : Window
             if (!_player.HasPreloadedTrack(track))
                 _player.StopImmediatelyForSwitch();
 
+            _player.PreparePlayback(track, ct);
+            RefreshTransportButtons();
             TimeSpan? startPos = startPositionSeconds > 0.5 ? TimeSpan.FromSeconds(startPositionSeconds) : null;
             if (!track.IsLocal && _player.NetworkStreamingUnsupported)
             {
@@ -5273,10 +5287,17 @@ public partial class MainWindow : Window
             }
 
             ct.ThrowIfCancellationRequested();
+            // Paused opens get no playback ticks. Once attached, use the decoder even
+            // if the user pressed pause before the first position notification.
+            if (_player.IsCurrentTrackLoaded && AudioPlayerService.SameSong(_pendingResumeTrack, track))
+            {
+                _pendingResumeTrack = null;
+                _pendingResumeSeconds = 0;
+            }
             FinishTrackStart(cts);
             // 切歌时异步持久化最新曲目与歌单队列（不阻塞 UI 线程）
             _settings.LastTrack = SavedTrackSnapshot.FromTrack(track);
-            _settings.LastPositionSeconds = startPos?.TotalSeconds ?? 0.0;
+            _settings.LastPositionSeconds = _player.ReadProgressPosition().TotalSeconds;
             _settings.LastPlayMode = (int)_player.Mode;
             _lastProgressSaveTickMs = Environment.TickCount64;
             AppSettingsService.SaveAsync(_settings);
@@ -6297,7 +6318,6 @@ public partial class MainWindow : Window
         AnimatePlaybackBars = isPlaying && !PlaybackVisualsSuspended;
         if (_isLyricsViewOpen && !PlaybackVisualsSuspended && _lyricsBound)
             UpdateActiveLyric(LyricPlaybackPosition);
-        _taskbarPreview.SetPlaying(isPlaying);
         if (!isPlaying && _pendingResumeTrack == null && _player.CurrentTrack != null)
             SaveLastPlaybackState(saveToDisk: true);
 
@@ -6305,15 +6325,7 @@ public partial class MainWindow : Window
         if (_player.Duration > TimeSpan.Zero)
             _smtc?.UpdateTimeline(_player.Position, _player.Duration);
 
-        _desktopLyricsWindow?.SetPlayState(isPlaying);
-        var iconKey = isPlaying ? "IconPauseGeometry" : "IconPlayGeometry";
-        if (Application.Current.Resources[iconKey] is Geometry geom)
-        {
-            PlayPauseIcon.Data = geom;
-            PlayPauseIcon.Margin = isPlaying ? new Thickness(0) : new Thickness(1.5, 0, 0, 0);
-            BigPlayPauseIcon.Data = geom;
-            BigPlayPauseIcon.Margin = isPlaying ? new Thickness(0) : new Thickness(2, 0, 0, 0);
-        }
+        RefreshTransportButtons();
 
         // Apple Music signature artwork spring scale on play/pause (skip hidden animation clock when lyrics view is closed)
         var targetScale = isPlaying ? 1.0 : 0.90;
@@ -6662,19 +6674,7 @@ public partial class MainWindow : Window
         if (!IsSurfaceClick(sender, e)) return;
         if (sender is FrameworkElement fe && fe.Tag is LyricLine line)
         {
-            var target = LyricAudioTime(line);
-            if (_pendingResumeTrack is { } pending)
-            {
-                var duration = TimeSpan.FromMilliseconds(pending.DurationMs);
-                _pendingResumeSeconds = Math.Max(0, target.TotalSeconds);
-                if (duration > TimeSpan.Zero)
-                    _pendingResumeSeconds = Math.Min(_pendingResumeSeconds, duration.TotalSeconds);
-                _seekingTrack = true;
-                try { OnPositionUpdated(TimeSpan.FromSeconds(_pendingResumeSeconds), duration); }
-                finally { _seekingTrack = false; }
-                SaveLastPlaybackState(saveToDisk: true);
-            }
-            else SeekCurrentTrack(target);
+            SeekCurrentTrack(LyricAudioTime(line));
         }
     }
 
@@ -7125,17 +7125,43 @@ public partial class MainWindow : Window
 
     #region Transport, Sliders & Window Controls
 
+    private bool IsPreparingTrack => _startingTrackCts is { IsCancellationRequested: false } start &&
+        ReferenceEquals(start, _playTrackCts);
+    private bool TransportWantsPlay => IsPreparingTrack ? _player.PlayWhenReady : _player.IsPlaying;
+
+    private void RefreshTransportButtons()
+    {
+        bool preparing = IsPreparingTrack;
+        bool pause = TransportWantsPlay;
+        _taskbarPreview.SetPlaying(pause);
+        _desktopLyricsWindow?.SetPlayState(pause);
+        if (Application.Current.Resources[pause ? "IconPauseGeometry" : "IconPlayGeometry"] is Geometry icon)
+        {
+            PlayPauseIcon.Data = BigPlayPauseIcon.Data = icon;
+            PlayPauseIcon.Margin = pause ? default : new Thickness(1.5, 0, 0, 0);
+            BigPlayPauseIcon.Margin = pause ? default : new Thickness(2, 0, 0, 0);
+        }
+        PlayBufferRing.Visibility = BigPlayBufferRing.Visibility = preparing ? Visibility.Visible : Visibility.Collapsed;
+        PlayGlyph.Width = PlayGlyph.Height = preparing ? 11 : 17;
+        BigPlayGlyph.Width = BigPlayGlyph.Height = preparing ? 15 : 24;
+        PlayPauseBtn.ToolTip = BigPlayPauseBtn.ToolTip = preparing
+            ? (pause ? "正在缓冲，点击暂停" : "已暂停，点击继续播放")
+            : "播放 / 暂停";
+    }
+
     private void PlayPauseBtn_Click(object sender, RoutedEventArgs e)
     {
         ++_transportRevision;
         if (CancelAutomaticAdvance()) return;
+        if (IsPreparingTrack)
+        {
+            _player.TogglePreparingPlayback(_startingTrackCts!.Token);
+            RefreshTransportButtons();
+            return;
+        }
         if (_pendingResumeTrack != null)
         {
-            var resumeTrack = _pendingResumeTrack;
-            double resumeSec = _pendingResumeSeconds;
-            _pendingResumeTrack = null;
-            _pendingResumeSeconds = 0;
-            _ = PlayTrackAsync(resumeTrack, resumeSec);
+            _ = PlayTrackAsync(_pendingResumeTrack, _pendingResumeSeconds);
             return;
         }
         if (_player.IsPlaying)
@@ -7659,9 +7685,13 @@ public partial class MainWindow : Window
             BigCurrentTimeText.Text = formatted;
             if (seekNow)
             {
-                var resumeTrack = _pendingResumeTrack;
-                if (_isLyricsViewOpen) UpdateActiveLyric(TimeSpan.FromSeconds(targetSec), seeking: true);
-                _ = PlayTrackAsync(resumeTrack, targetSec);
+                if (IsPreparingTrack)
+                    SeekCurrentTrack(TimeSpan.FromSeconds(targetSec));
+                else
+                {
+                    if (_isLyricsViewOpen) UpdateActiveLyric(TimeSpan.FromSeconds(targetSec), seeking: true);
+                    _ = PlayTrackAsync(_pendingResumeTrack, targetSec);
+                }
             }
             return;
         }
@@ -7691,7 +7721,23 @@ public partial class MainWindow : Window
         }
         // Seek reports the clamped position synchronously, including when paused.
         _seekingTrack = true;
-        try { _player.Seek(position); }
+        try
+        {
+            if (_pendingResumeTrack is { } pending)
+            {
+                var duration = TimeSpan.FromMilliseconds(pending.DurationMs);
+                _pendingResumeSeconds = Math.Max(0, position.TotalSeconds);
+                if (duration > TimeSpan.Zero)
+                    _pendingResumeSeconds = Math.Min(_pendingResumeSeconds, duration.TotalSeconds);
+                var target = TimeSpan.FromSeconds(_pendingResumeSeconds);
+                if (IsPreparingTrack && AudioPlayerService.SameSong(_player.CurrentTrack, pending))
+                    _player.Seek(target);
+                else
+                    OnPositionUpdated(target, duration);
+                SaveLastPlaybackState(saveToDisk: true);
+            }
+            else _player.Seek(position);
+        }
         finally { _seekingTrack = false; }
         if (reconnecting && _player.PlayWhenReady && _player.CurrentTrack is TrackItem track)
             _ = ReconnectCurrentTrackAsync(track, _player.GetResumePosition(track) ?? position);
@@ -8825,7 +8871,7 @@ public partial class MainWindow : Window
             _settings.ShowLyricsTranslation,
             _settings.DesktopLyricsClickThrough);
 
-        _desktopLyricsWindow.SetPlayState(_player.IsPlaying);
+        _desktopLyricsWindow.SetPlayState(TransportWantsPlay);
         if (_lyricsReleased)
             ReloadLyricsIfReleased();
         else if (_lyrics.Count == 0 && _player.CurrentTrack is TrackItem curTrack)
@@ -11371,7 +11417,7 @@ public partial class MainWindow : Window
             case Key.Space:
                 if (_player.CurrentTrack != null || _pendingResumeTrack != null)
                 {
-                    PlayPauseBtn_Click(this, new RoutedEventArgs());
+                    if (!e.IsRepeat) PlayPauseBtn_Click(this, new RoutedEventArgs());
                     e.Handled = true;
                 }
                 break;
@@ -11384,7 +11430,7 @@ public partial class MainWindow : Window
                 }
                 else if (_player.CurrentTrack != null)
                 {
-                    SeekCurrentTrack(_player.Position + TimeSpan.FromSeconds(5));
+                    SeekCurrentTrack(LyricPlaybackPosition + TimeSpan.FromSeconds(5));
                     e.Handled = true;
                 }
                 break;
@@ -11397,7 +11443,7 @@ public partial class MainWindow : Window
                 }
                 else if (_player.CurrentTrack != null)
                 {
-                    SeekCurrentTrack(_player.Position - TimeSpan.FromSeconds(5));
+                    SeekCurrentTrack(LyricPlaybackPosition - TimeSpan.FromSeconds(5));
                     e.Handled = true;
                 }
                 break;

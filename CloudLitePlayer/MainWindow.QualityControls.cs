@@ -104,14 +104,6 @@ public partial class MainWindow
     private bool _hasConfirmedQualityMark;
     private bool _qualityMarkDeferred;
 
-    private void FinishTrackStart(CancellationTokenSource owner)
-    {
-        if (!ReferenceEquals(_startingTrackCts, owner)) return;
-        _startingTrackCts = null;
-        // Failed or unknown streams must also settle, even if no audio event arrives.
-        if (_qualityMarkDeferred && !_isReallyExiting) UpdateQualityBadgeTexts();
-    }
-
     private void UpdateQualityBadgeTexts()
     {
         var song = _player.CurrentTrack;

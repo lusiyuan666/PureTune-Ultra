@@ -35,7 +35,7 @@ public class AudioPlayerService : IDisposable
     private long _pendingGeneration;
     private bool _playWhenReady;
     private CancellationToken _logicalRequestToken;
-    private (MusicSource Source, long Id)? _logicalRequestTrack;
+    private TrackItem? _logicalRequestTrack;
     private PlayMode _mode = PlayMode.Sequential;
     private double _lastObservedPosSec = -1;
     private long _lastPosAdvanceTickMs;
@@ -514,7 +514,11 @@ public class AudioPlayerService : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         CancelFadeOut();
         DiscardResumePositionForOtherTrack(track);
-        startPosition ??= GetResumePosition(track);
+        // A seek made while resolving the URL wins over the original checkpoint.
+        if (SamePlayRequest(track, cancellationToken) && GetResumePosition(track) is { } latest)
+            startPosition = latest;
+        else
+            startPosition ??= GetResumePosition(track);
         if (startPosition is { } resumePosition) RememberResumePosition(track, resumePosition);
         ListeningInterrupted?.Invoke();
         _pendingSeekTarget = startPosition;
@@ -550,15 +554,37 @@ public class AudioPlayerService : IDisposable
         return await AttachAsync(track, url, isLocalFile, startPosition, fadeInMs, isValid, generation, ct);
     }
 
+    // 取地址、打开解码器和同一次请求的缓冲回退共用播放意图。暂停不应重开音源。
+    internal void PreparePlayback(TrackItem track, CancellationToken owner, bool play = true)
+    {
+        _logicalRequestToken = owner;
+        _logicalRequestTrack = track;
+        _playWhenReady = play;
+    }
+
+    internal void TogglePreparingPlayback(CancellationToken owner)
+    {
+        if (owner.IsCancellationRequested || owner != _logicalRequestToken) return;
+        if (_pendingGeneration != 0 || IsPlaying)
+            TogglePlayPause();
+        else
+            _playWhenReady = !_playWhenReady; // 取地址阶段还没有可操作的解码器。
+    }
+
+    internal void FinishPreparingPlayback(CancellationToken owner)
+    {
+        if (owner == _logicalRequestToken && _pendingGeneration == 0 && !IsPlaying && !IsCurrentTrackLoaded)
+            _playWhenReady = false;
+    }
+
+    private bool SamePlayRequest(TrackItem track, CancellationToken token) =>
+        token.CanBeCanceled && token == _logicalRequestToken && SameSong(_logicalRequestTrack, track);
+
     private (long Generation, CancellationToken Token) BeginPlayRequest(TrackItem track, bool startPlaying, CancellationToken cancellationToken)
     {
         ListeningInterrupted?.Invoke();
         // PrepareAsync 的修订重试使用同一外部 token；保留该逻辑请求中最新的暂停/恢复意图。
-        var identity = (track.Source, track.Id);
-        bool retry = cancellationToken.CanBeCanceled && cancellationToken == _logicalRequestToken && _logicalRequestTrack == identity;
-        if (!retry) _playWhenReady = startPlaying;
-        _logicalRequestToken = cancellationToken;
-        _logicalRequestTrack = identity;
+        if (!SamePlayRequest(track, cancellationToken)) PreparePlayback(track, cancellationToken, startPlaying);
         _playCts?.Cancel();
         _playCts?.Dispose();
         _playCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

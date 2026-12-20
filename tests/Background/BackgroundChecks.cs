@@ -818,6 +818,75 @@ public partial class MainWindow
         Check(_player.IsPlaying && _player.Position.TotalSeconds is > 15.2 and < 17, "Resume after paused seek");
         Console.WriteLine($"PASS natural end skipped missing file, pause held at {paused.TotalSeconds:F3}s, seek and resume");
         _player.StopImmediatelyForSwitch();
+        // A saved progress bar can exist before there is a decoder. Exercise the
+        // actual buttons in that state, including a failed first open and retry.
+        var restored = new TrackItem { Source = MusicSource.Local, Id = 44403, Name = "Restored",
+            LocalFilePath = Path.Combine(dir, "restored.wav"), DurationMs = 100000 };
+        _settings.LastTrack = SavedTrackSnapshot.FromTrack(restored);
+        _settings.LastPositionSeconds = 37.6;
+        AppSettingsService.SaveLastQueue("Resume test", [restored, after]);
+        RestoreLastPlaybackState();
+        Check(_pendingResumeTrack?.Id == restored.Id && !_player.IsCurrentTrackLoaded, "Missing cold resume selection");
+        Click(PlayPauseBtn);
+        Pump(80);
+        Check(!IsPreparingTrack && !_player.PlayWhenReady && _pendingResumeSeconds == 37.6 &&
+            PlayBufferRing.Visibility == Visibility.Collapsed && BigPlayBufferRing.Visibility == Visibility.Collapsed,
+            "Failed start left a busy button or lost the resume point");
+        File.Copy(wav, restored.LocalFilePath);
+        Click(PlayPauseBtn);
+        var firstOpen = _playTrackCts;
+        Click(BigPlayPauseBtn);
+        Check(firstOpen == _playTrackCts && !_player.PlayWhenReady, "Pause restarted a cold open");
+        wait.Restart();
+        while (IsPreparingTrack && wait.ElapsedMilliseconds < 6000) Pump(20);
+        Check(!IsPreparingTrack && _pendingResumeTrack == null && _player.IsCurrentTrackLoaded &&
+            !_player.IsPlaying && Math.Abs(_player.Position.TotalSeconds - 37.6) < .1, "Late audio after pause while loading");
+        Click(PlayPauseBtn);
+        Pump(650);
+        Check(_player.IsPlaying && _playTrackCts == firstOpen && _player.Position.TotalSeconds is > 37.8 and < 40,
+            "First play after paused open reloaded the file or lost position");
+        Console.WriteLine("PASS cold resume, failure retry, pause before first tick, continue on the same decoder");
+
+        // Hold the URL resolution phase open deterministically, without network access.
+        _player.StopImmediatelyForSwitch();
+        var selected = _player.CurrentTrack!;
+        _pendingResumeTrack = selected;
+        _pendingResumeSeconds = 37.6;
+        var request = BeginTrackWork(selected);
+        _startingTrackCts = request;
+        _player.PreparePlayback(selected, request.Token);
+        RefreshTransportButtons();
+        Check(PlayBufferRing.Visibility == Visibility.Visible && BigPlayBufferRing.Visibility == Visibility.Visible,
+            "No immediate buffering feedback");
+        for (int i = 0; i < 6; i++)
+        {
+            Click(i % 2 == 0 ? PlayPauseBtn : BigPlayPauseBtn);
+            Check(!request.IsCancellationRequested && _playTrackCts == request && TransportWantsPlay == (i % 2 != 0),
+                "Repeated input replaced a pending request or lost the latest intent");
+        }
+        Click(PlayPauseBtn);
+        ApplyProgressRatio(.42, true);
+        ApplyProgressRatio(.17, true);
+        Check(!request.IsCancellationRequested && !_player.PlayWhenReady && _pendingResumeSeconds == 17,
+            "Dragging during preparation restarted playback");
+        var attach = _player.PlayUrlAsync(selected, selected.LocalFilePath, true,
+            cancellationToken: request.Token, startPosition: TimeSpan.FromSeconds(37.6));
+        wait.Restart();
+        while (!attach.IsCompleted && wait.ElapsedMilliseconds < 6000) Pump(20);
+        Check(attach.IsCompletedSuccessfully && attach.Result && !_player.IsPlaying &&
+            Math.Abs(_player.Position.TotalSeconds - 17) < .1, "New seek or pause lost at attachment");
+        _ = PlayTrackAsync(after);
+        var replacement = _startingTrackCts;
+        FinishTrackStart(request);
+        Check(request.IsCancellationRequested && _startingTrackCts == replacement,
+            "A stale completion modified the new start");
+        wait.Restart();
+        while (IsPreparingTrack && wait.ElapsedMilliseconds < 6000) Pump(20);
+        Check(!IsPreparingTrack && _player.IsPlaying && _player.CurrentTrack?.Id == after.Id &&
+            PlayBufferRing.Visibility == Visibility.Collapsed && BigPlayBufferRing.Visibility == Visibility.Collapsed,
+            "The new selection inherited the previous pause or remained busy");
+        Console.WriteLine("PASS repeated play/pause, shared loading state, latest seek and song replacement");
+        _player.StopImmediatelyForSwitch();
         Console.WriteLine("PASS isolated playback");
     }
 }
