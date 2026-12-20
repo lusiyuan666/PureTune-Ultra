@@ -415,7 +415,12 @@ public partial class MainWindow : Window
         _player.ListeningInterrupted += _listening.Interrupt;
         _player.PlayStateChanged += OnPlayStateChanged;
         _player.PositionUpdated += OnPositionUpdated;
-        _player.SeekUnavailable += () => ShowToast("目标位置还未缓冲完成，已保留当前播放位置");
+        _player.SeekCompleted += reached =>
+        {
+            if (!reached) ShowToast("未能跳到目标位置，已保留当前播放位置");
+            else if (!_player.PlayWhenReady && _pendingResumeTrack == null)
+                SaveLastPlaybackState(saveToDisk: true, explicitSeek: true);
+        };
         _player.PlaybackError += msg => Dispatcher.Invoke(() => ShowToast($"播放失败：{msg}"));
         _player.RequestPlayTrack += track => Dispatcher.Invoke(async () =>
             await PlayTrackAsync(track, _player.GetResumePosition(track)?.TotalSeconds ?? 0));
@@ -5031,14 +5036,14 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private void SaveLastPlaybackState(bool saveToDisk)
+    private void SaveLastPlaybackState(bool saveToDisk, bool explicitSeek = false)
     {
         try
         {
             if (_player.CurrentTrack is TrackItem cur && _pendingResumeTrack == null)
             {
                 _settings.RememberTrack(cur, _player.ReadProgressPosition().TotalSeconds, _player.IsPlaying,
-                    _currentProgressRatio > 0 && _lastProgressSecond != 0);
+                    !explicitSeek && _currentProgressRatio > 0 && _lastProgressSecond != 0);
             }
             else if (_pendingResumeTrack != null)
             {

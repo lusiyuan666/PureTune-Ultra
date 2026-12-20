@@ -810,9 +810,20 @@ public partial class MainWindow
         var paused = _player.Position;
         Pump(700);
         Check(paused.TotalMilliseconds > 100 && _player.Position == paused, "Paused output buffer drift");
-        _player.Seek(TimeSpan.FromSeconds(15));
+        // Reuse the same position across a long seek and pause. A stale clock must not
+        // immediately reconnect at the first stationary sample after either operation.
+        var seekSample = TimeSpan.FromSeconds(15);
+        long sampleTick = Environment.TickCount64;
+        _player.ObserveStreamStall(seekSample, sampleTick);
+        _player.Seek(seekSample);
+        Check(!_player.ObserveStreamStall(seekSample, sampleTick + 16000), "Seek counted as stalled playback");
         Pump(250);
-        Check(_player.Position == TimeSpan.FromSeconds(15), "Seek while paused");
+        Check(_player.Position == seekSample && _settings.LastPositionSeconds == 15, "Paused seek lost its checkpoint");
+        SeekCurrentTrack(TimeSpan.Zero);
+        Check(_settings.LastPositionSeconds == 0 && !_player.IsPlaying, "Explicit rewind while paused ignored");
+        SeekCurrentTrack(seekSample);
+        Check(_settings.LastPositionSeconds == 15 && !_player.IsPlaying, "Paused seek started playback");
+        Console.WriteLine("PASS paused seek and explicit rewind checkpoint without resuming");
         _player.TogglePlayPause();
         Pump(900);
         Check(_player.IsPlaying && _player.Position.TotalSeconds is > 15.2 and < 17, "Resume after paused seek");
@@ -841,11 +852,31 @@ public partial class MainWindow
         while (IsPreparingTrack && wait.ElapsedMilliseconds < 6000) Pump(20);
         Check(!IsPreparingTrack && _pendingResumeTrack == null && _player.IsCurrentTrackLoaded &&
             !_player.IsPlaying && Math.Abs(_player.Position.TotalSeconds - 37.6) < .1, "Late audio after pause while loading");
+        // Seed an old stationary sample, then check at device start, before any timer tick.
+        var startSample = TimeSpan.FromSeconds(37.6);
+        long firstTick = Environment.TickCount64 + 16000;
+        _player.ObserveStreamStall(startSample, firstTick - 16000);
+        bool? earlyReconnect = null;
+        void SampleOnResume(bool playing)
+        {
+            if (playing) earlyReconnect = _player.ObserveStreamStall(startSample, firstTick);
+        }
+        _player.PlayStateChanged += SampleOnResume;
         Click(PlayPauseBtn);
         Pump(650);
+        _player.PlayStateChanged -= SampleOnResume;
+        Check(earlyReconnect == false, "Paused or opening time counted as a stall");
         Check(_player.IsPlaying && _playTrackCts == firstOpen && _player.Position.TotalSeconds is > 37.8 and < 40,
             "First play after paused open reloaded the file or lost position");
         Console.WriteLine("PASS cold resume, failure retry, pause before first tick, continue on the same decoder");
+        Check(!_player.ObserveStreamStall(startSample, firstTick) &&
+              !_player.ObserveStreamStall(startSample + TimeSpan.FromMilliseconds(18), firstTick + 7999) &&
+               _player.ObserveStreamStall(startSample, firstTick + 8000) &&
+              !_player.ObserveStreamStall(startSample, firstTick + 18000), "Stall deadline or duplicate reconnect");
+        var advanced = startSample + TimeSpan.FromSeconds(1);
+        Check(!_player.ObserveStreamStall(advanced, firstTick + 18010) &&
+               _player.ObserveStreamStall(advanced, firstTick + 26010), "Progress did not rearm stall detection");
+        Console.WriteLine("PASS slow first sample, 8s real stall, single reconnect and recovery");
 
         // Hold the URL resolution phase open deterministically, without network access.
         _player.StopImmediatelyForSwitch();

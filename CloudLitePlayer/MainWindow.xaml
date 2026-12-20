@@ -4456,7 +4456,7 @@
                                     <TextBlock Text="主页和歌词页的播放键保持同步。缓冲时点了暂停，歌曲准备好后会等你再次点击播放。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="拖动进度和重试" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="缓冲时拖动进度条，会从最后选定的位置播放。加载失败后可从原进度重试。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="缓冲时可以拖动进度条。慢速加载不会再触发多余的重连，加载失败后可从原进度重试。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
