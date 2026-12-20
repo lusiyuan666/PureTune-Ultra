@@ -12,7 +12,7 @@ public partial class MainWindow
     private bool _choosingLyrics;
     private bool _importingFont;
     private Task<PlayerFont[]>? _fontChoices;
-    private FontFamily? _lyricFont;
+    private FontFamily? _selectedLyricFont;
 
     // Keep Display metrics for compact labels. Large Chinese titles need fractional
     // glyph placement even when the window itself is aligned to device pixels.
@@ -25,20 +25,16 @@ public partial class MainWindow
 
         var lyric = PlayerFonts.Resolve(_settings.LyricsFont, out var lyricName);
         bool follow = _settings.LyricsFont == PlayerFonts.Follow;
-        _lyricFont = follow ? FontFamily : lyric ?? (_lowDpiText ? PlayerFonts.BuiltIn : null);
+        _selectedLyricFont = follow ? FontFamily : lyric;
         LyricsFontLabel.Text = follow ? "跟随界面" : lyricName.Length > 0 ? lyricName
             : _lowDpiText ? "自动 · 思源黑体" : "自动 · 跟随界面";
-        LyricsItemsControl.FontFamily = _lyricFont ?? FontFamily;
+        LyricsItemsControl.FontFamily = _selectedLyricFont ?? (_lowDpiText ? PlayerFonts.BuiltIn : FontFamily);
         FontSample.FontFamily = LyricsItemsControl.FontFamily;
         if (_desktopLyricsWindow != null) ApplyDesktopFont(_desktopLyricsWindow);
         QueueLyricAlignment();
     }
 
-    internal void ApplyDesktopFont(DesktopLyricsWindow window)
-    {
-        window.Resources["DesktopLyricFace"] = _lyricFont ?? new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
-        window.Resources["DesktopTranslationFace"] = _lyricFont ?? new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI");
-    }
+    internal void ApplyDesktopFont(DesktopLyricsWindow window) => window.SetLyricFont(_selectedLyricFont);
 
     private async void ChooseFont_Click(object sender, RoutedEventArgs e)
     {

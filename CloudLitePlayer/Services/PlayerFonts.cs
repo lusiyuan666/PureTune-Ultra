@@ -13,6 +13,8 @@ internal sealed record PlayerFont(string Id, string Name, string Origin)
 
 internal static class PlayerFonts
 {
+    internal static bool IsLowDpi(System.Windows.DpiScale dpi) => dpi.DpiScaleY < 1.5;
+
     internal const string SourceHan = "builtin:source-han";
     internal const string Follow = "ui";
     private const string SystemPrefix = "system:";

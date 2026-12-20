@@ -11,7 +11,7 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display"
-        TextOptions.TextRenderingMode="ClearType"
+        TextOptions.TextRenderingMode="Grayscale"
         ResizeMode="NoResize">
     <Grid Margin="12">
         <Border CornerRadius="20" Background="#F6101018" CacheMode="BitmapCache" IsHitTestVisible="False">
@@ -53,14 +53,14 @@
                             <Rectangle Canvas.Left="14.6" Canvas.Top="7.0" Width="2.1" Height="4.0"  RadiusX="1.05" RadiusY="1.05" Fill="#D8FFFFFF"/>
                         </Canvas>
                     </Border>
-                    <TextBlock x:Name="ProductName" FontSize="16" FontWeight="Bold" Foreground="#FFFFFFFF" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ProductName" Style="{StaticResource HeadingStyle}" FontSize="16" FontWeight="Bold" Foreground="#FFFFFFFF" VerticalAlignment="Center"/>
                 </StackPanel>
                 <Button Content="✕" HorizontalAlignment="Right" Width="28" Height="28"
                         Style="{StaticResource IconButtonStyle}" Foreground="#99FFFFFF" Click="Close_Click"/>
             </Grid>
 
             <StackPanel Grid.Row="1" VerticalAlignment="Center">
-                    <TextBlock Text="请使用完整安装包" FontSize="21" FontWeight="Bold" Foreground="White"/>
+                    <TextBlock Text="请使用完整安装包" Style="{StaticResource HeadingStyle}" FontSize="21" FontWeight="Bold" Foreground="White"/>
                     <TextBlock Text="这是播放器本体。安装或修复时，请下载文件名以 Setup-x64.exe 结尾的安装包，在原目录保留数据更新。"
                                FontSize="13.5" LineHeight="21" Foreground="#CCFFFFFF" Margin="0,8,0,4" TextWrapping="Wrap"/>
                     <TextBlock x:Name="StatusText" TextWrapping="Wrap" Foreground="#CCFFFFFF" FontSize="12"/>
@@ -82,7 +82,7 @@
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Button.Template>
-                <TextBlock x:Name="ActionBtnText" Text="前往 GitHub 下载完整安装包  ↗" FontSize="14.5" FontWeight="SemiBold" Foreground="White"/>
+                <TextBlock x:Name="ActionBtnText" Style="{StaticResource HeadingStyle}" Text="前往 GitHub 下载完整安装包  ↗" FontSize="14.5" FontWeight="SemiBold" Foreground="White"/>
             </Button>
         </Grid>
         </Border>

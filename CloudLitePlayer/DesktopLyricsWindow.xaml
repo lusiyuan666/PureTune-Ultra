@@ -228,7 +228,8 @@
             </Border>
 
             <!-- 核心歌词显示区（响应用户透明度；支持「歌词页多行滚动模式」与「传统单行模式」一键切换） -->
-            <Grid x:Name="LyricsContentContainer" Grid.Row="1" Background="Transparent">
+            <Grid x:Name="LyricsContentContainer" Grid.Row="1" Background="Transparent"
+                  TextOptions.TextHintingMode="Animated">
 
                 <!-- 模式 A：歌词页同款多行滚动模式（Apple Music 风格 + 渐隐遮罩 + 平滑阻尼居中滚动） -->
                 <Grid x:Name="ImmersiveLyricsContainer" Margin="18,2,18,12" Visibility="Visible">

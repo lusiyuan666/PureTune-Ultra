@@ -226,7 +226,7 @@ public partial class MainWindow : Window
     private bool _lowDpiText;
     internal void ApplyTextDpi(DpiScale dpi)
     {
-        bool lowDpi = dpi.DpiScaleY < 1.5;
+        bool lowDpi = PlayerFonts.IsLowDpi(dpi);
         if (_lowDpiText == lowDpi) return;
         _lowDpiText = lowDpi;
         if (_isSettingsOpen)
@@ -234,7 +234,6 @@ public partial class MainWindow : Window
             PreparePreferenceCards(_skinDraft == null ? SettingsScroll : SkinScroll);
             SyncPreferenceCache();
         }
-        Resources["HeadingStyle"] = Resources[lowDpi ? "SmoothHeading" : "NativeHeading"];
         ApplyPlayerFonts();
         TextOptions.SetTextFormattingMode(this, lowDpi ? TextFormattingMode.Display : TextFormattingMode.Ideal);
         TextOptions.SetTextRenderingMode(this, lowDpi ? TextRenderingMode.Grayscale : TextRenderingMode.ClearType);

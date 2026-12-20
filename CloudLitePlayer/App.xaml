@@ -72,6 +72,14 @@
                 <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
             </Style>
 
+            <!-- The lyrics page scales large titles to the viewport. Keep their
+                 antialiasing stable even when the monitor switches to 150% DPI. -->
+            <Style x:Key="HeadingStyle" TargetType="TextBlock">
+                <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
+                <Setter Property="TextOptions.TextHintingMode" Value="Animated"/>
+                <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
+            </Style>
+
             <!-- Flat Icon / Action Button -->
             <Style x:Key="IconButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="Transparent"/>

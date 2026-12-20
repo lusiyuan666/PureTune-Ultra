@@ -32,14 +32,81 @@ internal static class LargeTypeChecks
                 foreach (var run in Runs(d)) yield return run;
     }
 
+    // Measure both axes in an unscaled, neutral-colour crop. A blank image or
+    // a blurred-out label can have few hard transitions, so also check coverage.
+    static (int hard, int white, int partial) Edges(BitmapSource page, Int32Rect area)
+    {
+        int stride = area.Width * 4;
+        var pixels = new byte[stride * area.Height];
+        page.CopyPixels(area, pixels, stride, 0);
+        int hard = 0, white = 0, partial = 0;
+        for (int y = 1; y < area.Height; y++)
+        for (int x = 1; x < area.Width; x++)
+        {
+            int i = y * stride + x * 4 + 1;
+            int value = pixels[i];
+            if (value > 240) white++;
+            if (value is > 10 and < 245) partial++;
+            if (Math.Abs(value - pixels[i - 4]) > 236) hard++;
+            if (Math.Abs(value - pixels[i - stride]) > 236) hard++;
+        }
+        return (hard, white, partial);
+    }
+
+    static void CheckDesktop(MainWindow w, double scale)
+    {
+        var desktop = new DesktopLyricsWindow();
+        // Start on a dense display while the player stays on a low-DPI display.
+        VisualTreeHelper.SetRootDpi(desktop, new DpiScale(2, 2));
+        w.ApplyDesktopFont(desktop);
+        Must(!desktop.MainLyricText.FontFamily.Source.Contains("Source Han Sans"), "desktop follows wrong monitor");
+        VisualTreeHelper.SetRootDpi(desktop, new DpiScale(scale, scale));
+        Must(desktop.MainLyricText.FontFamily == PlayerFonts.BuiltIn &&
+             desktop.TransLyricText.FontFamily == PlayerFonts.BuiltIn, "desktop did not switch to low-DPI font");
+        desktop.ImmersiveLyricsContainer.Visibility = Visibility.Collapsed;
+        desktop.ClassicLyricsContainer.Visibility = Visibility.Visible;
+        desktop.MainLyricText.Text = "光落在窗边";
+        var root = (Grid)desktop.Content;
+        root.Background = Brushes.Black;
+        // Offscreen rendering starts below the window. Include its visual hint as on screen.
+        TextOptions.SetTextHintingMode(root, TextOptions.GetTextHintingMode(desktop));
+        VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
+        const int width = 400, height = 160;
+        (int hard, int white, int partial) Measure()
+        {
+            Layout(root, width, height);
+            int px = (int)(width * scale), py = (int)(height * scale);
+            var page = new RenderTargetBitmap(px, py, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            page.Render(root);
+            return Edges(page, new Int32Rect(0, 0, px, py));
+        }
+
+        var current = Measure();
+        TextOptions.SetTextHintingMode(desktop.LyricsContentContainer, TextHintingMode.Fixed);
+        var reference = Measure();
+        VisualTreeHelper.SetRootDpi(desktop, new DpiScale(1.5, 1.5));
+        Must(!desktop.TransLyricText.FontFamily.Source.Contains("Source Han Sans"), "desktop did not restore native font");
+        desktop.Close();
+        Console.WriteLine($"Desktop lyric {scale * 100}% hard edges {reference.hard} -> {current.hard}, intermediate {reference.partial} -> {current.partial}");
+        Must(current.white > 200 && current.partial > 200, "desktop lyric missing or indistinct");
+        Must(current.hard < reference.hard && current.partial > reference.partial, "desktop lyric edge regression");
+    }
+
     internal static void Render(MainWindow w, double scale, string dir)
     {
         var heading = w.ArtistHeroNameText;
         var lyrics = w.LyricsItemsControl;
         var low = scale < 1.5;
-        Must(TextOptions.GetTextFormattingMode(heading) == TextFormattingMode.Ideal &&
-            TextOptions.GetTextHintingMode(heading) == (low ? TextHintingMode.Animated : TextHintingMode.Auto), "artist metrics");
-        Must(TextOptions.GetTextFormattingMode(w.BigTitleText) == TextFormattingMode.Ideal, "now playing metrics");
+        if (low) CheckDesktop(w, scale);
+        Must(TextOptions.GetTextHintingMode(w.MiniCredits) == TextHintingMode.Animated, "compact playback credits");
+        foreach (TextBlock title in new[] { heading, w.BigTitleText, w.DiscoverGreetingText, w.ViewTitleText,
+                     w.LocalHeroInitial, w.PanelTitle, (TextBlock)w.SkinLit.Parent, w.FontSample, w.LoginTitleText })
+        {
+            Must(TextOptions.GetTextFormattingMode(title) == TextFormattingMode.Ideal &&
+                 TextOptions.GetTextHintingMode(title) == TextHintingMode.Animated &&
+                 TextOptions.GetTextRenderingMode(title) == TextRenderingMode.Grayscale,
+                 $"heading profile at {scale * 100}%: {title.Name} {title.Text}");
+        }
         var board = new Canvas { Width = 660, Height = 224, Background = Brushes.White };
         var depth = new LyricDepthPresenter { Child = new TextBlock { Text = string.Empty } };
         board.Children.Add(depth);
@@ -70,7 +137,7 @@ internal static class LargeTypeChecks
             TextOptions.SetTextHintingMode(lyric, TextOptions.GetTextHintingMode(lyrics));
             rows.Add(lyric);
             Place(artist, 44, top+42);
-            Place(new TextBlock { Text = row == 0 ? "v1.2.17" : "v1.2.18", Foreground = Brushes.DimGray, FontSize = 13 }, 44, top+14);
+            Place(new TextBlock { Text = row == 0 ? "对照" : "当前", Foreground = Brushes.DimGray, FontSize = 13 }, 44, top+14);
             Place(dark, 202, top);
             Place(lyric, 230, top+23);
         }
@@ -89,22 +156,14 @@ internal static class LargeTypeChecks
         var png = new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(img));
         using (var file = File.Create(Path.Combine(dir,$"titles-{scale*100}.png"))) png.Save(file);
+        var artistArea = new Int32Rect((int)(30 * scale), (int)(36 * scale), (int)(103 * scale), (int)(60 * scale));
+        var reference = Edges(img, artistArea);
+        artistArea.Y += (int)(112 * scale);
+        var current = Edges(img, artistArea);
+        Console.WriteLine($"Artist hard transitions at {scale * 100}%: {reference.hard} -> {current.hard}");
+        Must(current.partial > 100 && current.hard <= reference.hard, "artist edge regression");
         if (scale == 1)
         {
-            var pixels = new byte[660*224*4];
-            img.CopyPixels(pixels,660*4,0);
-            int Hard(int top)
-            {
-                int n=0;
-                for (int y=top+36;y<top+96;y++) for (int x=30;x<133;x++)
-                {
-                    int i = (y*660+x)*4;
-                    if (Math.Abs(pixels[i]-pixels[i+4])>236) n++;
-                }
-                return n;
-            }
-            Console.WriteLine($"Artist hard transitions at 96 dpi: {Hard(0)} -> {Hard(112)}");
-            Must(Hard(112)<=Hard(0), "artist edge regression");
             var clock = Stopwatch.StartNew();
             for (int i=0;i<3000;i++) rows[1].ShowPosition(i%240*6.25);
             Console.WriteLine($"3,000 word-clock updates {clock.Elapsed.TotalMilliseconds:F2}ms (no screen presentation)");
@@ -224,6 +283,10 @@ internal static class LargeTypeChecks
         Must(desktop.MainLyricText.FontFamily.Source.Contains("Source Han Sans"), "desktop lyric selection");
         w.SetPlayerFont(true, PlayerFonts.Follow);
         Must(w.LyricsItemsControl.FontFamily==w.FontFamily,"follow interface");
+        w.ApplyDesktopFont(desktop);
+        VisualTreeHelper.SetRootDpi(desktop, new DpiScale(1, 1));
+        Must(desktop.MainLyricText.FontFamily == w.FontFamily, "DPI switch replaced follow-interface choice");
+        desktop.Close();
         w.SettingsOverlay.Visibility=Visibility.Visible;
         w.ChooseLyricsFont.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         for (int i=0;i<100 && w.FontChoiceList.Items.Count==0;i++) await Task.Delay(30);

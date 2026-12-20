@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using CloudLitePlayer.Models;
+using CloudLitePlayer.Services;
 
 namespace CloudLitePlayer;
 
@@ -163,11 +164,39 @@ public partial class DesktopLyricsWindow : Window
     public event Action? HideRequested;
     public event Action<DesktopLyricsConfig>? ConfigChanged;
 
+    private FontFamily? _fontOverride;
+
+    internal void SetLyricFont(FontFamily? selected)
+    {
+        _fontOverride = selected;
+        RefreshLyricFont(VisualTreeHelper.GetDpi(this));
+    }
+
+    // The floating lyrics can be on a different monitor from the main window.
+    // Removing the overrides restores the separate text faces declared in XAML.
+    private void RefreshLyricFont(DpiScale dpi)
+    {
+        var face = _fontOverride ?? (PlayerFonts.IsLowDpi(dpi) ? PlayerFonts.BuiltIn : null);
+        var resources = LyricsContentContainer.Resources;
+        if (face == null)
+        {
+            resources.Remove("DesktopLyricFace");
+            resources.Remove("DesktopTranslationFace");
+        }
+        else
+        {
+            resources["DesktopLyricFace"] = face;
+            resources["DesktopTranslationFace"] = face;
+        }
+    }
+
     public DesktopLyricsWindow()
     {
         InitializeComponent();
+        DpiChanged += (_, args) => RefreshLyricFont(args.NewDpi);
         SourceInitialized += (_, _) =>
         {
+            RefreshLyricFont(VisualTreeHelper.GetDpi(this));
             ApplyWin32ExStyles();
             EnsureTopmostNoActivate();
         };

@@ -34,7 +34,7 @@
                     <Image x:Name="ProductMark" Width="46" Height="46" Margin="0,0,14,0"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <StackPanel>
-                        <TextBlock x:Name="Headline" FontSize="22" FontWeight="Bold" Foreground="#211F26"/>
+                        <TextBlock x:Name="Headline" Style="{StaticResource HeadingStyle}" FontSize="22" FontWeight="Bold" Foreground="#211F26"/>
                         <TextBlock x:Name="Summary" Margin="0,5,0,0" FontSize="12" Foreground="#635E6D" TextWrapping="Wrap"/>
                     </StackPanel>
                 </DockPanel>
