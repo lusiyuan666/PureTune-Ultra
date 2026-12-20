@@ -1,11 +1,11 @@
 {
-  "version": "1.2.49",
+  "version": "1.2.50",
   "channel": "stable",
-  "publishedAt": "2026-12-20T04:21:45.8248688+00:00",
-  "notes": "修复启动后从上次进度续播时，反复点击播放键会一再取消并重开音源的问题。第一次点击立即显示缓冲状态，等待时可以暂停或继续。\n\n主页和歌词页共用播放状态。缓冲时选择暂停，音频准备好后仍会保持暂停。拖动进度条以最后选择的位置为准，加载失败后可以从原进度重试。\n\n修复慢速加载大文件时，音频刚打开就被误判为断流的问题。暂停时拖动进度条，定位成功后立即保存新位置。\n\nWindows x64 正式版。保留原安装目录、曲库、设置和播放队列。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.49/PureTune-1.2.49-Setup-x64.exe",
-  "sha256": "2f7a285f2e40cba60dd492d5bf88418d32f99ef8749d535c1aa635b600b2330c",
-  "size": 63558037,
+  "publishedAt": "2026-12-20T17:48:14.1906541+00:00",
+  "notes": "• 改善 1080p 常用缩放下的大字锯齿，统一主页、歌手页、播放栏和设置等位置的标题显示。\n• 经典和多行桌面歌词采用平滑文字渲染，减少汉字斜线和曲线边缘的阶梯感。\n• 桌面歌词使用自动字体时，根据所在屏幕的缩放比例选择字体，保留手动指定的字体。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.50/PureTune-1.2.50-Setup-x64.exe",
+  "sha256": "8d9f30bc69e9c54e1ee34592d1b7bae5c135331e71d4ae5a0c54cd40dc7c79c9",
+  "size": 63545101,
   "minVersion": "1.2.13",
   "force": false
 }
