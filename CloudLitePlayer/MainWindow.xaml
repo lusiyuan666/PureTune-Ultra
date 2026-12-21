@@ -4427,7 +4427,7 @@
                                     <Border Background="{DynamicResource ThemeAccentBrush}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Source={x:Static services:AppSettings.CurrentAppVersion}, StringFormat='v{0}'}" FontSize="11" FontWeight="Bold" Foreground="White"/>
                                     </Border>
-                                    <TextBlock Text="PureTune Ultra 更新说明" Style="{DynamicResource HeadingStyle}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="PureTune Ultra 测试版更新说明" Style="{DynamicResource HeadingStyle}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Source={x:Static services:BuildInfo.Product}, StringFormat='{}{0} · 版本与更新'}" FontSize="11.5"
                                            Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,4,0,0"/>
@@ -4443,14 +4443,14 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="找回词曲署名" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="部分网易云歌曲会把署名单独存放。歌词页现在能显示作词、作曲、编曲和片尾制作名单。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="QQ 免费听歌 · Beta" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="右键 QQ 歌曲，或打开当前 QQ 歌曲的音质菜单，选择「免费听歌」核对原曲。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="跟唱时间保持准确" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="同一署名只显示一次。逐字高亮、翻译和音译仍跟随唱词，开头就有人声时优先定位到第一句。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="手机领取，电脑复查" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="在官方 App 用同一账号自行领取时长。可立即复查，也可选切回时或 60 秒后复查一次。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="歌词匹配更可靠" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="只收到署名时会继续查找普通歌词。手动匹配后再次打开，也能保留这些署名。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="只播放已核对的原曲" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="标准音质文件与曲目时长相符时，可点「播放 QQ 原曲」。不代看广告，免费时长能否跨端使用以实际授权为准。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -5899,6 +5899,10 @@
                 </Grid>
                 <StackPanel Margin="10,12,10,10">
                     <Grid x:Name="SongMenuTrack" Margin="6,3,6,12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
                         <Border Width="38" Height="38" HorizontalAlignment="Left" Background="{DynamicResource ThemeHoverBrush}">
                             <Border.Clip>
                                 <RectangleGeometry Rect="0,0,38,38" RadiusX="9" RadiusY="9"/>
@@ -5911,6 +5915,10 @@
                             <TextBlock Text="{Binding Artists}" FontSize="11.5" Margin="0,2,0,0"
                                        Foreground="{DynamicResource GlassDetailText}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
+                        <Button x:Name="QqAccessAction" Grid.Row="1" Visibility="Collapsed"
+                                Height="32" Margin="0,10,0,0" Style="{StaticResource SongMenuButton}"
+                                Background="{DynamicResource ThemeAccentSoftBrush}" Content="QQ 免费听歌"
+                                ToolTip="检查原曲能否播放，或在官方领取时长后复查" Click="QqAccess_Click"/>
                     </Grid>
                                 <Border x:Name="QueueMenuActions" Background="{DynamicResource GlassActionTrack}" CornerRadius="16" Margin="2,0,2,7" Padding="3">
                                     <UniformGrid Rows="1" Height="29">
@@ -6213,7 +6221,15 @@
                         <ScrollViewer x:Name="QualityScroll" MaxHeight="500"
                                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel>
-                            <TextBlock x:Name="QualityPopupHeaderText" Text="网易云音乐 · 选择音质" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}" Margin="10,7,10,5" TextWrapping="Wrap"/>
+                            <DockPanel>
+                                <Button x:Name="QqQualityAccess" DockPanel.Dock="Right" Content="免费听歌"
+                                        Style="{StaticResource QualityRow}" FontSize="11.5" Padding="8,4"
+                                        VerticalAlignment="Center" Margin="0,3,8,3" Visibility="Collapsed"
+                                        Foreground="{DynamicResource QualityInk}" Background="{DynamicResource ThemeHoverBrush}"
+                                        AutomationProperties.Name="QQ 免费听歌" AutomationProperties.HelpText="检查这首歌的 QQ 标准音质"
+                                        Click="QqAccess_Click"/>
+                                <TextBlock x:Name="QualityPopupHeaderText" Text="网易云音乐 · 选择音质" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}" Margin="10,7,10,5" TextWrapping="Wrap"/>
+                            </DockPanel>
                                 <TextBlock x:Name="QualityPlaybackStatus" TextWrapping="Wrap" Visibility="Collapsed"
                                            Foreground="{DynamicResource QualitySecondary}" FontSize="11" LineHeight="16" Margin="10,0,10,7"/>
 

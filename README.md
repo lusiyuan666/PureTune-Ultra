@@ -1,14 +1,16 @@
 # PureTune Ultra
 
-> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.51**
+> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.52 Beta**
 >
 > 原作 [i-han9 / PureTune](https://github.com/i-han9/PureTune)　·　Ultra 维护 [@lusiyuan666](https://github.com/lusiyuan666)
 
 PureTune Ultra 支持 **QQ 音乐、网易云音乐和本地音乐**。在歌词页按 `F11` 进入全屏，打开待播清单时，封面会缩到左上方，右侧歌词继续跟唱。
 
-[**下载 Windows x64 安装包**](https://github.com/lusiyuan666/PureTune-Ultra/releases/latest) · [相对原版的改动](#相比原版) · [问题修复](#问题修复) · [从源码构建](#从源码构建) · [完整更新日志](CHANGELOG.md)
+[**下载 1.2.52 Beta**](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v1.2.52) · [下载正式版](https://github.com/lusiyuan666/PureTune-Ultra/releases/latest) · [相对原版的改动](#相比原版) · [问题修复](#问题修复) · [从源码构建](#从源码构建) · [完整更新日志](CHANGELOG.md)
 
 ---
+
+**v1.2.52**　**Beta**　QQ 歌曲右键菜单和音质菜单现可核对标准音质原曲。用相同账号在手机 QQ 音乐领取时长后，可立即复查、切回时复查或 60 秒后复查一次。扫码仅打开官方歌曲页。软件不会代看广告、代领时长或切换音源。尚未确认非会员时长能跨端使用。
 
 **v1.2.51**　修复部分网易云歌词缺少词曲作者和制作名单的问题。逐字歌词保留原来的高亮时间，署名重复时只显示一次。
 

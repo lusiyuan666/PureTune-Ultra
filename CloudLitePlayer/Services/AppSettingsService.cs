@@ -252,6 +252,8 @@ public static class AppSettingsService
                     settings.ActiveSource = MusicSource.Netease;
                 return settings;
             }
+            // Only a fresh install follows the build channel. Keep the saved choice on upgrade.
+            return new AppSettings { UpdateChannel = BuildInfo.ReleaseChannel };
         }
         catch { }
         return new AppSettings();

@@ -1462,6 +1462,7 @@ public partial class MainWindow : Window
         if (_activeSource == MusicSource.QQ)
         {
             ForgetAccount(MusicSource.QQ);
+            CloseQqListenWindow();
             _qq.ClearCookie();
             _playbackRevisions.Advance(MusicSource.QQ);
             InvalidatePlaybackArtifacts(MusicSource.QQ);
@@ -3938,6 +3939,7 @@ public partial class MainWindow : Window
 
         if (_qq.SaveCookieString(raw))
         {
+            CloseQqListenWindow();
             QQCookieStatusText.Text = "QQ 音乐：Cookie 已保存";
             QQCookieBox.Text = string.Empty;
             ShowToast("QQ 音乐 Cookie 已保存，可以切到 QQ 源搜索了");
@@ -5199,7 +5201,8 @@ public partial class MainWindow : Window
         return cts;
     }
 
-    private async Task PlayTrackAsync(TrackItem track, double startPositionSeconds = 0, bool isBackgroundResume = false)
+    private async Task PlayTrackAsync(TrackItem track, double startPositionSeconds = 0, bool isBackgroundResume = false,
+        QqListenProbe? verified = null)
     {
         CancelAutomaticAdvance();
         if (!isBackgroundResume) _backgroundResumeVersion++;
@@ -5217,7 +5220,7 @@ public partial class MainWindow : Window
         else
             SubmitListening(_listening.Finish());
 
-        _player.InvalidatePreload(track);
+        _player.InvalidatePreload(verified == null ? track : null);
         var cts = BeginTrackWork(track);
         _startingTrackCts = cts;
         var ct = cts.Token;
@@ -5237,7 +5240,11 @@ public partial class MainWindow : Window
             _player.PreparePlayback(track, ct);
             RefreshTransportButtons();
             TimeSpan? startPos = startPositionSeconds > 0.5 ? TimeSpan.FromSeconds(startPositionSeconds) : null;
-            if (!track.IsLocal && _player.NetworkStreamingUnsupported)
+            if (verified != null)
+            {
+                if (!await PlayVerifiedQqAsync(verified, track, ct)) return;
+            }
+            else if (!track.IsLocal && _player.NetworkStreamingUnsupported)
             {
                 if (!await PlayFromBufferAsync(track, cts, ct, startPos)) return;
             }
@@ -5313,7 +5320,8 @@ public partial class MainWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (!ct.IsCancellationRequested && ReferenceEquals(_playTrackCts, cts)) ShowToast($"播放出错：{ex.Message}");
+            if (!ct.IsCancellationRequested && ReferenceEquals(_playTrackCts, cts))
+                ShowToast(verified != null ? "QQ 原曲播放失败，请重新检查后再试" : $"播放出错：{ex.Message}");
         }
         finally
         {
@@ -7446,6 +7454,8 @@ public partial class MainWindow : Window
             premiumFile == true && _qq.HasFileTier(record!.ExternalId, AudioQuality.Master) == false);
         // The menu represents the preference. The two player badges represent the decoded track.
         OptMarkMaster.Content = QualitySymbol(AudioQuality.Master, source);
+        QqQualityAccess.Visibility = isQQ && same && QqListenProbe.Supports(record!)
+            ? Visibility.Visible : Visibility.Collapsed;
         RecordingLock.Visibility = same && record is { CloudSongId: 0, IsLocal: false } ? Visibility.Visible : Visibility.Collapsed;
         RecordingLock.IsChecked = same && _settings.SourceLocks.Contains(DevicePlaylistStore.Key(record!));
         QualityPlaybackStatus.Text = same ? QualityStatus(source) + $"\n曲目来源 · {(record!.CloudSongId > 0 ? "网易云盘" : PlatformName(source))}　首选 · {activeQ.PreferenceName(source)}"
@@ -7951,6 +7961,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { DiagnosticLogger.Error("Tray", "Cannot show tray icon", ex); }
         if (_trayIcon?.IsVisible != true)
             return false;
+        CloseQqListenWindow();
         _isHiddenToTray = true;
         Hide();
         UpdateLowPowerBackgroundState();
@@ -9959,6 +9970,7 @@ public partial class MainWindow : Window
         if (_qq.HasCookie)
         {
             ForgetAccount(MusicSource.QQ);
+            CloseQqListenWindow();
             _qq.ClearCookie();
             _playbackRevisions.Advance(MusicSource.QQ);
             InvalidatePlaybackArtifacts(MusicSource.QQ);
@@ -10272,6 +10284,7 @@ public partial class MainWindow : Window
         }
 
         if (_updateLifetime.IsCancellationRequested) return;
+        CloseQqListenWindow();
         _folderWatch?.Dispose();
         _watchDelay?.Cancel();
         _viewWarmup?.Stop();

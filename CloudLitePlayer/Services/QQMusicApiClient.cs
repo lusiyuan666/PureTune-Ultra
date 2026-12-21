@@ -12,7 +12,7 @@ namespace CloudLitePlayer.Services;
 /// 说明：QQ 音乐现在要求带登录态（Cookie 里的 uin / qqmusic_key），匿名搜索只会返回空列表，
 /// 免费曲可以拿到 128k 直链，VIP/付费曲服务端会返回 result=104003（purl 为空），此时给出明确提示。
 /// </summary>
-public sealed class QQMusicApiClient : IDisposable
+public sealed partial class QQMusicApiClient : IDisposable
 {
     private const string MusicuUrl = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 
@@ -47,6 +47,8 @@ public sealed class QQMusicApiClient : IDisposable
 
     /// <summary>本会话是否已从服务端拉取过一次最新账号资料（昵称/头像/VIP/EncUin）。</summary>
     public bool ProfileSyncedThisSession => _profileSyncedThisSession;
+    // Completing a sync attempt does not mean the service actually returned a membership profile.
+    internal bool HasHomeProfile { get; private set; }
 
     /// <summary>是否已登录：只看音乐站票据，qrsig 之类的过程 Cookie 不算。</summary>
     public bool HasCookie =>
@@ -73,6 +75,7 @@ public sealed class QQMusicApiClient : IDisposable
     private void SessionChanged()
     {
         Interlocked.Increment(ref _loginGeneration);
+        HasHomeProfile = false;
         NeedsLogin = false;
         _verifiedAt = 0;
     }
@@ -179,7 +182,9 @@ public sealed class QQMusicApiClient : IDisposable
     /// <summary>拉一次 QQ 音乐账号的昵称、头像、VIP 身份与加密 UIN（同时兼容微信与 QQ 登录）。</summary>
     public async Task<bool> LoadProfileAsync(CancellationToken ct = default)
     {
-        if (!HasCookie)
+        var generation = LoginGeneration;
+        bool Current() => generation == LoginGeneration && !ct.IsCancellationRequested && HasCookie;
+        if (!Current())
             return false;
 
         // 1) 首选 UnifiedHomepageSrv.GetHomepageHeader：微信/QQ 登录都能返回真实昵称、头像、EncryptedUin 与 VIP 图标
@@ -188,6 +193,7 @@ public sealed class QQMusicApiClient : IDisposable
             using var hpDoc = await PostPublicAsync("music.UnifiedHomepage.UnifiedHomepageSrv", "GetHomepageHeader",
                 new Dictionary<string, object?>(), ct);
 
+            if (!Current()) return false;
             if (GetInt(hpDoc.RootElement, "req_1", "code") == 0 &&
                 TryPath(hpDoc.RootElement, out var info, "req_1", "data", "Info"))
             {
@@ -208,6 +214,8 @@ public sealed class QQMusicApiClient : IDisposable
                 }
 
                 ParseVipFromHomepageInfo(info);
+                HasHomeProfile = info.ValueKind == JsonValueKind.Object &&
+                    info.TryGetProperty("BaseInfo", out var profile) && profile.ValueKind == JsonValueKind.Object;
             }
         }
         catch
@@ -215,6 +223,7 @@ public sealed class QQMusicApiClient : IDisposable
         }
 
         // 2) 兜底一：UserInfo.userInfoServer.GetLoginUserInfo（微信/QQ 均支持，补齐昵称与头像）
+        if (!Current()) return false;
         if (string.IsNullOrEmpty(_nickname) || string.IsNullOrEmpty(_avatarUrl))
         {
             try
@@ -222,6 +231,7 @@ public sealed class QQMusicApiClient : IDisposable
                 using var baseDoc = await PostPublicAsync("music.UserInfo.userInfoServer", "GetLoginUserInfo",
                     new Dictionary<string, object?>(), ct);
 
+                if (!Current()) return false;
                 if (GetInt(baseDoc.RootElement, "req_1", "code") == 0 &&
                     TryPath(baseDoc.RootElement, out var uinfo, "req_1", "data", "info"))
                 {
@@ -239,6 +249,7 @@ public sealed class QQMusicApiClient : IDisposable
         }
 
         // 3) 兜底二：HomepageShareSvr.GetMusicBusinessCard（需 EncryptedUin）
+        if (!Current()) return false;
         if (string.IsNullOrEmpty(_nickname) || string.IsNullOrEmpty(_avatarUrl))
         {
             try
@@ -246,6 +257,7 @@ public sealed class QQMusicApiClient : IDisposable
                 using var doc = await PostPublicAsync("music.homepage.HomepageShareSvr", "GetMusicBusinessCard",
                     new Dictionary<string, object?> { ["EncUin"] = EncUin }, ct);
 
+                if (!Current()) return false;
                 FindProfileFields(doc.RootElement);
             }
             catch
@@ -254,6 +266,7 @@ public sealed class QQMusicApiClient : IDisposable
         }
 
         // 4) 仅 QQ 号登录（5~12 位数字）才允许退回 q1.qlogo.cn，微信 19 位 wxuin 不能拼 QQ 头像接口
+        if (!Current()) return false;
         if (string.IsNullOrEmpty(_avatarUrl) && _loginType == 2 && _uin.Length is >= 5 and <= 12)
             _avatarUrl = $"https://q1.qlogo.cn/g?b=qq&nk={_uin}&s=140";
 
@@ -1362,6 +1375,7 @@ public sealed class QQMusicApiClient : IDisposable
         return new(null, null, lastResult switch
         {
             NetworkUnavailable => "连接 QQ 音乐超时或失败，请检查网络或代理后重试",
+            104003 when HasCookie && !IsVip => "QQ 未授权完整播放（104003），可右键歌曲选择「QQ 免费听歌」复查",
             104003 => "QQ 音乐未提供这首歌的完整音源（104003），请检查曲目权限",
             -1314 => "QQ 音乐提示版权受限，无法播放",
             _ => "QQ 音乐没有返回可播放地址（可能需要会员或该曲已下架）"
@@ -1551,7 +1565,7 @@ public sealed class QQMusicApiClient : IDisposable
     }
 
     private const int NetworkUnavailable = int.MinValue;
-    private async Task<(string? Url, int Result)> RequestVkeyAsync(string songMid, string? fileName, bool useWebFallback, CancellationToken ct)
+    private async Task<(string? Url, int Result)> RequestVkeyAsync(string songMid, string? fileName, bool useWebFallback, CancellationToken ct, bool strict = false)
     {
         try
         {
@@ -1602,14 +1616,24 @@ public sealed class QQMusicApiClient : IDisposable
                     !req.TryGetProperty("data", out var data))
                     return (null, root.TryGetProperty("code", out var rc) ? rc.GetInt32() : 0);
 
+                // Accept only an explicit success for this exact song during the access check.
+                static bool Success(JsonElement value) => value.TryGetProperty("code", out var code) &&
+                    code.TryGetInt32(out var n) && n == 0;
+                if (strict && (!Success(root) || !Success(req)))
+                    return (null, 0);
                 int result = 0;
                 if (data.TryGetProperty("midurlinfo", out var infos) && infos.ValueKind == JsonValueKind.Array)
                 {
+                    if (strict && infos.GetArrayLength() != 1) return (null, 0);
                     foreach (var info in infos.EnumerateArray())
                     {
+                        if (strict && (!info.TryGetProperty("result", out var status) || !status.TryGetInt32(out _) ||
+                            GetString(info, "songmid") != songMid))
+                            return (null, 0);
                         if (info.TryGetProperty("result", out var r) && r.TryGetInt32(out var rv))
                             result = rv;
 
+                        if (strict && result != 0) return (null, result);
                         var purl = GetString(info, "purl");
                         if (string.IsNullOrEmpty(purl))
                             continue;
