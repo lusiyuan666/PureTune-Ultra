@@ -1,11 +1,11 @@
 {
-  "version": "1.2.51",
+  "version": "1.2.53",
   "channel": "stable",
-  "publishedAt": "2026-12-21T07:14:00.1130595+00:00",
-  "notes": "• 修复部分网易云歌曲在歌词页缺少作词、作曲、编曲和片尾制作名单的问题。\n• 合并逐字歌词与普通歌词中的署名，重复署名只显示一次，保留原有逐字高亮、翻译和音译时间。\n• 处理署名时间为负数、与开唱重叠或只有署名的情况，避免遮住第一句或提前停止查找歌词。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.51/PureTune-1.2.51-Setup-x64.exe",
-  "sha256": "ae3c289e585108dd23f6358ae4d63a71d80a1b668cf8f6bcd7ecde495d2943fc",
-  "size": 63542366,
+  "publishedAt": "2026-12-21T16:26:41.4907555+00:00",
+  "notes": "• 切歌后能立即点进度条。等到目标位置就绪再出声，连续点击以最后一次为准，等待期间支持暂停和切歌。\n• QQ 音乐的臻品母带、臻品音质和臻品全景声分开选择。母带不可用时优先尝试臻品音质，按实际播放档位显示图标。\n• QQ 音乐和网易云分别判断账号权益，可独立设置提醒范围。修正部分网易云歌曲的标准音质播放问题。\n• 新增单曲下载和一键缓存列表、待播清单。在「设置 → 下载与缓存」查看或离线播放，容量最高可设 100 GB。只保存具有独立下载权限的歌曲，在线限时权益不延长。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.53/PureTune-1.2.53-Setup-x64.exe",
+  "sha256": "82ff1302e4ecd7c0efca4741b89cc2b3c64823a557e7a4230d132158a35e75bc",
+  "size": 63596159,
   "minVersion": "1.2.13",
   "force": false
 }
