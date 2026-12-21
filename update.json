@@ -1,11 +1,11 @@
 {
-  "version": "1.2.50",
+  "version": "1.2.51",
   "channel": "stable",
-  "publishedAt": "2026-12-20T17:48:14.1906541+00:00",
-  "notes": "• 改善 1080p 常用缩放下的大字锯齿，统一主页、歌手页、播放栏和设置等位置的标题显示。\n• 经典和多行桌面歌词采用平滑文字渲染，减少汉字斜线和曲线边缘的阶梯感。\n• 桌面歌词使用自动字体时，根据所在屏幕的缩放比例选择字体，保留手动指定的字体。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.50/PureTune-1.2.50-Setup-x64.exe",
-  "sha256": "8d9f30bc69e9c54e1ee34592d1b7bae5c135331e71d4ae5a0c54cd40dc7c79c9",
-  "size": 63545101,
+  "publishedAt": "2026-12-21T07:14:00.1130595+00:00",
+  "notes": "• 修复部分网易云歌曲在歌词页缺少作词、作曲、编曲和片尾制作名单的问题。\n• 合并逐字歌词与普通歌词中的署名，重复署名只显示一次，保留原有逐字高亮、翻译和音译时间。\n• 处理署名时间为负数、与开唱重叠或只有署名的情况，避免遮住第一句或提前停止查找歌词。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.51/PureTune-1.2.51-Setup-x64.exe",
+  "sha256": "ae3c289e585108dd23f6358ae4d63a71d80a1b668cf8f6bcd7ecde495d2943fc",
+  "size": 63542366,
   "minVersion": "1.2.13",
   "force": false
 }
