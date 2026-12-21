@@ -130,6 +130,9 @@ public partial class MainWindow
     private void RunPlaybackChecks(string dir)
     {
         Loaded -= MainWindow_Loaded;
+        // This off-screen HWND can be activated by unrelated desktop focus changes.
+        // Drive both cover detection and activation explicitly for the simulated game.
+        Activated -= Window_Activated;
         _fullscreenWatchTimer.Stop();
         ShowActivated = false;
         ShowInTaskbar = false;
@@ -394,7 +397,8 @@ public partial class MainWindow
         Console.WriteLine("PASS sustained background reclaim after cooldown");
         Check(_settings.LastPositionSeconds > saved && _settings.LastTrack?.Id == track.Id, "Lost checkpoint");
         Check(ImmersiveLyricsLayer.IsVisible && !CanFollowLyrics, "Surface discarded");
-        Cover(0);
+        Window_Activated(this, EventArgs.Empty);
+        Check(!_coverAnimationsSuspended, "Activation did not clear the simulated cover");
         CheckRestoreFrame("covered playback");
         Check(!_backgroundTrim.IsEnabled && !_hiddenAmbientTime.HasValue, "Background state survived foreground restore");
         Check(Math.Abs(Blob1Translate.X - heldX) < 2, $"Ambient position jumped on resume ({heldX} to {Blob1Translate.X})");

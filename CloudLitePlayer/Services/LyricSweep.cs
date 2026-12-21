@@ -14,6 +14,11 @@ internal static class LyricSweep
         for (int i = 0; i < original.Count; i++)
         {
             var line = original[i];
+            if (line.IsCredit)
+            {
+                result.Add(line);
+                continue;
+            }
             int start = (int)line.Time.TotalMilliseconds;
             long end = i + 1 < original.Count ? (long)original[i + 1].Time.TotalMilliseconds : songLength;
             var indices = StringInfo.ParseCombiningCharacters(line.Text);

@@ -2118,6 +2118,19 @@ public partial class MainWindow
 
         // A prebound view and short lyrics must take the same time to enter.
         var regularCues = _lyrics;
+        _lyrics = LrcParser.Parse("""
+            {"t":-400,"c":[{"tx":"作词: 甲"}]}
+            {"t":0,"c":[{"tx":"作曲: 乙"}]}
+            [0,800](0,800,0)开始
+            [800,600](800,600,0)继续
+            {"t":2000,"c":[{"tx":"混音: 丙"}]}
+            """);
+        AssertLook(_lyrics.Count == 5 && FindActiveLyric(_lyricOffset) == 2 &&
+            FindActiveLyric(_lyricOffset + TimeSpan.FromMilliseconds(799)) == 2 &&
+            FindActiveLyric(_lyricOffset + TimeSpan.FromMilliseconds(800)) == 3 &&
+            FindActiveLyric(_lyricOffset + TimeSpan.FromSeconds(2)) == 4,
+            "credits must not displace the first sung line or interrupt native word timing");
+        Console.WriteLine("PASS simultaneous credits, immediate vocals and end credits");
         _lyrics = Enumerable.Range(0, 160).Select(i => new LyricLine
         {
             Time = TimeSpan.FromMilliseconds(i * 200), Text = $"短句 {i}"

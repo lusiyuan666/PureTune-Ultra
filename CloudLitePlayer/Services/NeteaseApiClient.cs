@@ -2038,6 +2038,7 @@ public class NeteaseApiClient : IDisposable
     {
         // Newer responses may carry both an ordinary LRC and a word-timed YRC.
         // Keep legal line-only releases usable even if YRC is missing or malformed.
+        var credits = new LrcParser.NeteaseCredits();
         foreach (bool timed in new[] { true, false })
         {
             try
@@ -2061,20 +2062,30 @@ public class NeteaseApiClient : IDisposable
                 }
                 var trans = Stream("tlyric");
                 var roma = Stream("romalrc");
+                var lrc = Stream("lrc");
+                // YRC sometimes collapses every credit to 0 or a negative time.
+                // LRC has their individual timestamps. Only the vocals use YRC timing.
+                credits.Read(lrc);
                 if (Stream("yrc") is { } yrc)
                 {
-                    var words = LrcParser.Parse(yrc, Stream("ytlrc") ?? trans, Stream("yromalrc") ?? roma);
-                    if (words.Any(l => l.Words.Count > 0)) return words;
+                    credits.Read(yrc);
+                    var words = LrcParser.ParseBody(yrc, Stream("ytlrc") ?? trans, Stream("yromalrc") ?? roma);
+                    if (words.Any(l => l.Words.Count > 0))
+                    {
+                        credits.ReadLrcCredits(lrc);
+                        return credits.Merge(words);
+                    }
                 }
-                var lines = LrcParser.Parse(Stream("lrc"), trans, roma);
-                if (lines.Count > 0) return lines;
+                var lines = LrcParser.ParseBody(lrc, trans, roma);
+                if (lines.Count > 0) return credits.Merge(lines);
             }
             catch (Exception error) when (CanIgnoreEndpointError(error, ct))
             {
                 DiagnosticLogger.Warn("Lyrics", $"NetEase {(timed ? "YRC" : "LRC")} unavailable ({error.GetType().Name})");
             }
         }
-        return [];
+        // Credits alone must not suppress the legacy lyric request.
+        return credits.Merge([]);
     }
 
     #endregion

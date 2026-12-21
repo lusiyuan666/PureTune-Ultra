@@ -1,6 +1,6 @@
 # PureTune Ultra
 
-> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.50**
+> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.51**
 >
 > 原作 [i-han9 / PureTune](https://github.com/i-han9/PureTune)　·　Ultra 维护 [@lusiyuan666](https://github.com/lusiyuan666)
 
@@ -9,6 +9,8 @@ PureTune Ultra 支持 **QQ 音乐、网易云音乐和本地音乐**。在歌词
 [**下载 Windows x64 安装包**](https://github.com/lusiyuan666/PureTune-Ultra/releases/latest) · [相对原版的改动](#相比原版) · [问题修复](#问题修复) · [从源码构建](#从源码构建) · [完整更新日志](CHANGELOG.md)
 
 ---
+
+**v1.2.51**　修复部分网易云歌词缺少词曲作者和制作名单的问题。逐字歌词保留原来的高亮时间，署名重复时只显示一次。
 
 **v1.2.50**　改善 1080p 等屏幕上大字边缘的锯齿，覆盖主页、歌手页、播放栏和桌面歌词等位置。使用自动字体时，桌面歌词会根据所在显示器的缩放比例选用字体，手动选择的字体保持不变。
 

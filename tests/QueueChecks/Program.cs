@@ -245,6 +245,7 @@ internal static class QueueChecks
         CheckWheelMotion();
         LocalMusicChecks.Run().GetAwaiter().GetResult();
         CheckLyricTiming();
+        LyricCreditChecks.Run().GetAwaiter().GetResult();
         CheckCollectAsync(MusicSource.QQ).GetAwaiter().GetResult();
         CheckCollectAsync(MusicSource.Netease).GetAwaiter().GetResult();
         Console.WriteLine("PASS offline QQ and Netease add-to-playlist checks");

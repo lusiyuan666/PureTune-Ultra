@@ -6,7 +6,7 @@ namespace CloudLitePlayer.Services;
 
 public static partial class LrcParser
 {
-    [GeneratedRegex(@"\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]")]
+    [GeneratedRegex(@"\[([0-9]{1,2}):([0-9]{2})(?:[\.:]([0-9]{1,3}))?\]")]
     private static partial Regex TimestampRegex();
 
     [GeneratedRegex(@"(?m)^\[(\d+),\d+\]([^\r\n]*)")]
@@ -16,6 +16,15 @@ public static partial class LrcParser
     private static partial Regex QrcWordTime();
 
     public static List<LyricLine> Parse(string? lrc, string? tlyric = null, string? romanization = null)
+    {
+        var body = ParseBody(lrc, tlyric, romanization);
+        if (lrc?.Contains('{') != true) return body;
+        var credits = new NeteaseCredits();
+        credits.Read(lrc);
+        return credits.Merge(body);
+    }
+
+    internal static List<LyricLine> ParseBody(string? lrc, string? tlyric = null, string? romanization = null)
     {
         var result = ParseTimedLines(lrc);
         if (result.Count == 0)
@@ -84,8 +93,7 @@ public static partial class LrcParser
             if (string.IsNullOrWhiteSpace(value) || value is "/" or "//") continue;
             lines.Add(new LyricLine { Time = TimeSpan.FromMilliseconds(ms), Text = value, Words = words });
         }
-        lines.Sort((a, b) => a.Time.CompareTo(b.Time));
-        return lines;
+        return lines.OrderBy(line => line.Time).ToList();
     }
 
     private static string MatchedLine(List<(TimeSpan Time, string Text)> lines, TimeSpan time, ref int cursor)
@@ -121,6 +129,7 @@ public static partial class LrcParser
         var lines = raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
         foreach (var line in lines)
         {
+            if (TrimRecord(line).StartsWith("{")) continue;
             var matches = TimestampRegex().Matches(line);
             if (matches.Count == 0)
                 continue;
@@ -152,7 +161,6 @@ public static partial class LrcParser
             }
         }
 
-        list.Sort((a, b) => a.Item1.CompareTo(b.Item1));
-        return list;
+        return list.OrderBy(entry => entry.Item1).ToList();
     }
 }

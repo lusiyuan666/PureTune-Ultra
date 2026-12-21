@@ -6058,7 +6058,7 @@ public partial class MainWindow : Window
         if (mode == 2)
             lines = lines.Select(l => new LyricLine
             {
-                Time = l.Time, Text = l.Text, Translation = l.Translation, Romanization = l.Romanization,
+                Time = l.Time, Text = l.Text, IsCredit = l.IsCredit, Translation = l.Translation, Romanization = l.Romanization,
                 ShowTranslation = l.ShowTranslation, ShowRomanization = l.ShowRomanization
             }).ToList();
         _lyrics = LyricSweep.Create(lines, durationMs, mode == 0);

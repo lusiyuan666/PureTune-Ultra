@@ -413,6 +413,7 @@ public class LyricLine : INotifyPropertyChanged
     public TimeSpan Time { get; set; }
     public string Text { get; set; } = string.Empty;
     public IReadOnlyList<LyricWord> Words { get; init; } = [];
+    internal bool IsCredit { get; init; }
     public string Translation { get; set; } = string.Empty;
     public bool HasTranslation => !string.IsNullOrWhiteSpace(Translation);
 

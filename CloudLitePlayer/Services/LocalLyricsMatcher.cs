@@ -18,7 +18,7 @@ internal sealed record LocalLyrics(List<LyricLine> Lines, string Source, bool Ma
 // track ID, playback URL, cover, audio quality or the user's per-track timing adjustment.
 internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient netease, string cacheDirectory)
 {
-    private sealed record Row(TimeSpan Time, string Text, string Translation, string Romanization, LyricWord[] Words);
+    private sealed record Row(TimeSpan Time, string Text, string Translation, string Romanization, LyricWord[] Words, bool IsCredit = false);
     private sealed record Cache(long Size, long Modified, string Source, bool Manual, Row[] Lines);
 
     private static (string Title, string Artist) Metadata(TrackItem t)
@@ -107,7 +107,7 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
             var lines = online.Source == MusicSource.QQ
                 ? await qq.GetLyricsAsync(online.ExternalId, online.Id < 0 ? -online.Id : 0, timeout.Token).ConfigureAwait(false)
                 : await netease.GetLyricsAsync(online.Id, timeout.Token).ConfigureAwait(false);
-            if (lines.Count == 0 || !lines.Any(l => !string.IsNullOrWhiteSpace(l.Text) && l.Time > TimeSpan.Zero)) return LocalLyrics.Empty;
+            if (lines.Count == 0 || !lines.Any(l => !l.IsCredit && !string.IsNullOrWhiteSpace(l.Text) && l.Time > TimeSpan.Zero)) return LocalLyrics.Empty;
             string platform = online.Source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐";
             return new(lines, $"{platform} · {online.Name} / {online.Artists} · {online.Album}", manual);
         }
@@ -180,7 +180,7 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
                 if (r?.Text == null || r.Words == null || r.Time < TimeSpan.Zero ||
                     r.Words.Any(w => w.Offset < 0 || w.Length < 0 || w.Offset > r.Text.Length - w.Length)) return null;
                 lines.Add(new LyricLine { Time = r.Time, Text = r.Text, Translation = r.Translation ?? "",
-                    Romanization = r.Romanization ?? "", Words = r.Words });
+                    Romanization = r.Romanization ?? "", Words = r.Words, IsCredit = r.IsCredit });
             }
             return new(lines, entry.Source, entry.Manual);
         }
@@ -197,7 +197,7 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
             ct.ThrowIfCancellationRequested();
             var audio = t.IsLocal ? new FileInfo(t.LocalFilePath) : null;
             var data = new Cache(audio?.Length ?? 0, audio?.LastWriteTimeUtc.Ticks ?? 0, value.Source, value.Manual,
-                value.Lines.Select(l => new Row(l.Time, l.Text, l.Translation, l.Romanization, l.Words.ToArray())).ToArray());
+                value.Lines.Select(l => new Row(l.Time, l.Text, l.Translation, l.Romanization, l.Words.ToArray(), l.IsCredit)).ToArray());
             Directory.CreateDirectory(cacheDirectory);
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 JsonSerializer.Serialize(stream, data);
