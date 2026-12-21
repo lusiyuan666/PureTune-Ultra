@@ -1,0 +1,11 @@
+{
+  "version": "1.2.52",
+  "channel": "beta",
+  "publishedAt": "2026-12-21T07:51:05.1522603+00:00",
+  "notes": "• 新增 QQ 免费听歌（Beta）。右键 QQ 歌曲或打开当前 QQ 歌曲的音质菜单即可进入。\n• 在手机 QQ 音乐用同一账号自行领取时长后，可立即复查，或选择切回窗口、60 秒后复查一次。仅在标准音质原曲时长匹配时提供播放按钮。\n• 不代看广告或领取时长。活动资格和跨端支持由 QQ 音乐决定，尚未验证真实非会员领取后的跨端效果。\n• 包含 1.2.51 的网易云歌词署名修复。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v1.2.52/PureTune-1.2.52-Setup-x64.exe",
+  "sha256": "7a2d96061b0bb4bc062adb4fad540d6201ad41cb80ef36502bc3e1b0ccf2feb6",
+  "size": 63540505,
+  "minVersion": "1.2.13",
+  "force": false
+}
