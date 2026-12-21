@@ -54,7 +54,7 @@ public partial class MainWindow
             ReferenceEquals(_qualityLookupTrack, track)) return;
         _qualityLookupCts?.Cancel();
         _qualityLookupTrack = track;
-        if (source != MusicSource.Netease || CanOfferHiRes(source) ||
+        if (source != MusicSource.Netease || track?.OfflineOnly == true || CanOfferHiRes(source) ||
             track is not { Source: MusicSource.Netease, CloudSongId: 0, Id: > 0, ReportedTiers: 0 }) return;
 
         using var check = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -87,6 +87,7 @@ public partial class MainWindow
         var song = _player.CurrentTrack;
         if (song == null || song.Source != source) return "";
         if (song.IsLocal) return "本地音乐 · 原文件音质";
+        if (song.OfflineOnly) return "离线缓存 · 标准音质";
         if (CurrentPlaybackQuality(song) is not { } quality)
             return "实际音质待音源确认";
         var status = $"实际播放 · {PlatformName(_playingSource)} · {quality.ToDisplayName(_playingSource)}";
@@ -111,19 +112,21 @@ public partial class MainWindow
         bool local = song?.IsLocal == true;
         var quality = GetPreferredQuality(source);
         string actual = QualityStatus(source);
-        string tip = local ? "本地音乐 · 按原文件音质播放" :
-            $"{PlatformName(source)} · 已选 {quality.PreferenceName(source)}" +
+        bool cached = song?.OfflineOnly == true;
+        string tip = cached ? "离线缓存 · 标准音质，切换音质请从原歌单播放" :
+            local ? "本地音乐 · 按原文件音质播放" :
+            $"{PlatformName(source)} · 已选 {quality.ToDisplayName(source)}" +
             (actual.Length == 0 ? "" : "\n" + actual) + "\n点击切换音质";
         var playing = CurrentPlaybackQuality(song);
         // Only a confirmed master gets the provider's artwork. A preference stays neutral.
         // Selection and stream attachment can each notify us before the decoder
         // confirms the new tier. Hold only the artwork, never the playback metadata.
-        _qualityMarkDeferred = _hasConfirmedQualityMark && song != null && !local && playing == null &&
+        _qualityMarkDeferred = _hasConfirmedQualityMark && song != null && !local && !cached && playing == null &&
             _startingTrackCts is { IsCancellationRequested: false };
         if (!_qualityMarkDeferred)
         {
-            _hasConfirmedQualityMark = local || playing != null;
-            string symbol = local ? "原音" : playing is { } tier
+            _hasConfirmedQualityMark = local || cached || playing != null;
+            string symbol = cached ? "标准" : local ? "原音" : playing is { } tier
                 ? QualitySymbol(tier, _playingSource)
                 : quality == AudioQuality.HiRes && !CanOfferHiRes(source) ? "音质" : QualitySymbol(quality, source);
             MiniQualityMark.Tag = BigQualityMark.Tag = !_hasConfirmedQualityMark && quality == AudioQuality.Master ? "Pending" : null;
@@ -145,10 +148,10 @@ public partial class MainWindow
     {
         e.Handled = true;
         if (sender is not Button target) return;
-        if (_player.CurrentTrack?.IsLocal == true)
+        if (_player.CurrentTrack is { } selected && (selected.IsLocal || selected.OfflineOnly))
         {
             ClosePlayerFlyouts();
-            ShowToast("本地音乐按原文件音质播放");
+            ShowToast(selected.OfflineOnly ? "离线缓存按标准音质播放，切换音质请从原歌单播放" : "本地音乐按原文件音质播放");
             return;
         }
         ToggleQualityMenu(target, _player.CurrentTrack?.Source ?? _activeSource);

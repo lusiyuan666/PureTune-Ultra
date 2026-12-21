@@ -6,7 +6,7 @@ using CloudLitePlayer.Models;
 
 namespace CloudLitePlayer.Services;
 
-public class NeteaseApiClient : IDisposable
+public partial class NeteaseApiClient : IDisposable
 {
     private const string BaseUrl = "https://music.163.com";
     private const string EapiBaseUrl = "https://interfacepc.music.163.com";
@@ -57,6 +57,10 @@ public class NeteaseApiClient : IDisposable
     public long SessionRevision => Interlocked.Read(ref _sessionRevision);
     /// <summary>Queued after a revision changes; callbacks may arrive out of order. Read SessionRevision before using cached state.</summary>
     public event Action<long>? SessionChanged;
+    internal bool HasAccountSession
+    {
+        get { lock (_sessionLock) return CookieValue(_cookies, "MUSIC_U").Length > 0; }
+    }
 
     public NeteaseApiClient() : this(new ReadFallback(CreateHandler()), DefaultSessionPath()) { }
 
@@ -496,7 +500,9 @@ public class NeteaseApiClient : IDisposable
             UserId = id, Nickname = name.Length > 0 ? name : "网易云用户",
             AvatarUrl = hasProfile && profile.TryGetProperty("avatarUrl", out var avatar) && avatar.ValueKind == JsonValueKind.String
                 ? EnsureHttps(avatar.GetString() ?? "") : "",
-            VipType = hasProfile ? ReadInt(profile, "vipType") : 0
+            VipType = hasProfile ? ReadInt(profile, "vipType") : 0,
+            MembershipKnown = hasProfile && profile.TryGetProperty("vipType", out var vip) &&
+                vip.ValueKind == JsonValueKind.Number && vip.TryGetInt32(out var tier) && tier >= 0
         };
     }
 
@@ -1846,7 +1852,13 @@ public class NeteaseApiClient : IDisposable
         return result;
     }
 
-    private async Task<(string? Url, string? Level, long Size)> FetchSongUrlCoreAsync(long songId, AudioQuality quality, CancellationToken ct = default)
+    // A manual/opt-in check must never reuse a previous URL or alter the playback cache.
+    internal Task<(string? Url, string? Level, long Size)> InspectStandardAsync(
+        long songId, Action<JsonElement> observe, CancellationToken ct) =>
+        FetchSongUrlCoreAsync(songId, AudioQuality.Standard, ct, observe);
+
+    private async Task<(string? Url, string? Level, long Size)> FetchSongUrlCoreAsync(long songId, AudioQuality quality,
+        CancellationToken ct = default, Action<JsonElement>? observe = null)
     {
         var level = quality.ToApiLevel();
         var requestedBitrate = quality switch
@@ -1868,6 +1880,7 @@ public class NeteaseApiClient : IDisposable
                 using var document = useEapi
                     ? await PostEApiAsync("/api/song/enhance/player/url/v1", payload, ct)
                     : await PostWeApiAsync("/weapi/song/enhance/player/url/v1", payload, ct);
+                observe?.Invoke(document.RootElement);
                 var result = ExtractSongUrl(document.RootElement, songId, requestedBitrate, out var locked);
                 // A preview means this song is locked; changing tiers cannot unlock it.
                 if (locked) return (null, null, 0);
@@ -1885,6 +1898,7 @@ public class NeteaseApiClient : IDisposable
                 {
                     ids = $"[{songId}]", br = bitrate
                 }, ct);
+                observe?.Invoke(document.RootElement);
                 var result = ExtractSongUrl(document.RootElement, songId, requestedBitrate, out var locked);
                 if (locked) return (null, null, 0);
                 if (!string.IsNullOrEmpty(result.Url)) return result;
@@ -1968,9 +1982,14 @@ public class NeteaseApiClient : IDisposable
                     continue;
                 }
                 var bitrate = ReadInt(item, "br");
-                if (maximumBitrate < 999000 && bitrate > maximumBitrate) continue;
                 var url = item.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
                 var level = item.TryGetProperty("level", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() : null;
+                // 网易云标准 MP3 的实测平均码率可能是 128001 或 128002 bps。
+                // 只对明确标为 standard 的 MP3 按最接近的 kbps 比较，试听限制已在上方处理。
+                if (maximumBitrate < 999000 && bitrate > maximumBitrate &&
+                    !(maximumBitrate == 128000 && bitrate < 128500 && level == "standard" &&
+                      item.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String &&
+                      type.GetString() == "mp3")) continue;
                 var size = item.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetInt64() : 0;
                 // Bitrate alone is not a reliable quality label (e.g. variable-rate FLAC).
                 if (NeteaseAudioUrlPolicy.TryGetTrustedUri(url, out var uri))

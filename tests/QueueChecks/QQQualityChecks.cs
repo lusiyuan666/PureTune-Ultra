@@ -162,6 +162,7 @@ internal static class QQQualityChecks
         }
 
         await Resolve(AudioQuality.Master, AudioQuality.QqPremium, stereo);
+        await Resolve(AudioQuality.QqPremium, AudioQuality.QqPremium, stereo);
         MapBrief(api);
         Check(api.HasFileTier("song", AudioQuality.Master) == false &&
             api.HasFileTier("song", AudioQuality.QqPremium) == true &&
@@ -177,6 +178,7 @@ internal static class QQQualityChecks
         }
         replies.Sizes = [0, 0, 100];
         await Resolve(AudioQuality.Master, AudioQuality.Lossless, sq);
+        await Resolve(AudioQuality.QqPremium, AudioQuality.Lossless, sq);
         replies.Sizes = [0, 20, 0];
         await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, sq);
         replies.OmitFlac = true;
@@ -185,6 +187,7 @@ internal static class QQQualityChecks
         replies.OmitFlac = false;
         replies.Body = Replies.Flac(44100, 16);
         replies.Sizes = [10, 20, 30];
+        await Resolve(AudioQuality.QqPremium, AudioQuality.QqPremium, stereo);
         replies.Denied = true;
         await Resolve(AudioQuality.Master, AudioQuality.QqPremium, master, stereo);
         replies.Denied = false;
@@ -193,12 +196,15 @@ internal static class QQQualityChecks
         await Resolve(AudioQuality.Master, AudioQuality.Master, master);
         replies.Sizes = [0, 20, 30];
         replies.DeniedFile = stereo;
+        await Resolve(AudioQuality.QqPremium, AudioQuality.Lossless, stereo, sq);
         await Resolve(AudioQuality.Master, AudioQuality.Lossless, stereo, sq);
         replies.DeniedFile = surround;
         await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, surround, sq);
         replies.DeniedFile = null;
         replies.AlternateFile = stereo;
         await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, surround, sq);
+        replies.AlternateFile = master;
+        await Resolve(AudioQuality.QqPremium, AudioQuality.Lossless, stereo, sq);
         replies.AlternateFile = surround;
         replies.Body = Replies.Flac(44100, 16, 6);
         await Resolve(AudioQuality.Master, AudioQuality.Lossless, stereo, sq);
@@ -211,7 +217,7 @@ internal static class QQQualityChecks
             await Resolve(AudioQuality.Master, AudioQuality.Lossless, master, stereo, sq);
             await Resolve(AudioQuality.Spatial, AudioQuality.Lossless, surround, sq);
         }
-        foreach (var preference in new[] { AudioQuality.Master, AudioQuality.Spatial })
+        foreach (var preference in new[] { AudioQuality.Master, AudioQuality.QqPremium, AudioQuality.Spatial })
         {
             var noPrivilege = new Replies { Sizes = [50, 50, 50] };
             using var limited = Client(noPrivilege, super: false);
@@ -230,9 +236,9 @@ internal static class QQQualityChecks
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
             Check(service.Names.Count == 1 && service.Probes == 1, "cancel during verification without fallback");
         }
-        var outputOnly = JsonSerializer.Deserialize<AppSettings>("""{"Quality":9,"QQQuality":9}""")!;
-        Check(outputOnly.Quality == AudioQuality.ExHigh && outputOnly.QQQuality == AudioQuality.Master,
-            "output-only enum must not appear as a stored preference");
+        var independent = JsonSerializer.Deserialize<AppSettings>("""{"Quality":9,"QQQuality":9}""")!;
+        Check(independent.Quality == AudioQuality.ExHigh && independent.QQQuality == AudioQuality.QqPremium,
+            "QQ stereo selection persists without affecting NetEase");
         Console.WriteLine("PASS QQ master, enhanced stereo, spatial channel validation, access, fallbacks and cancellation (simulated)");
     }
 

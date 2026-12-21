@@ -31,7 +31,7 @@ public partial class MainWindow
         try
         {
             var (index, value) = await FindPlayableAsync(candidates,
-                (track, ct) => ResolvePlayUrlAsync(track, CapturePlaybackKey(track), ct), Current, request.Token);
+                (track, ct) => ResolveWithOfflineAsync(track, CapturePlaybackKey(track), ct), Current, request.Token);
             if (!Current()) return;
             if (index < 0 || value == null)
             {
@@ -41,7 +41,7 @@ public partial class MainWindow
             if (!IsPlaybackCurrent(value.Key)) return;
             _automaticAdvance = null;
             for (int i = 0; i < index; i++) _player.ConsumeSkippedNext(candidates[i]);
-            if (!candidates[index].IsLocal) _prefetchedUrl = new(value, DateTime.UtcNow);
+            if (!candidates[index].IsLocal && value.Key.OfflineGeneration == null) _prefetchedUrl = new(value, DateTime.UtcNow);
             if (index > 0) ShowToast($"已跳过 {index} 首暂时无法播放的歌曲");
             await PlayTrackAsync(candidates[index]);
         }

@@ -21,7 +21,7 @@ public partial class MainWindow
     private void HeroActionRow_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!e.WidthChanged) return;
-        bool compact = e.NewSize.Width < 510;
+        bool compact = e.NewSize.Width < 548;
         Grid.SetRow(FilterSpace, compact ? 1 : 0);
         Grid.SetColumn(FilterSpace, compact ? 0 : 1);
         Grid.SetColumnSpan(FilterSpace, compact ? 2 : 1);
@@ -89,8 +89,8 @@ public partial class MainWindow
             DailyPreviewTracksPanel.Visibility = Visibility.Collapsed;
             DailyBatchTracks.Visibility = Visibility.Visible;
         }
-        if (host == QueueListBox) MainClearButton.Visibility = QueueAddButton.Visibility = Visibility.Hidden;
-        if (host == CoverQueueList) CoverClearButton.Visibility = Visibility.Hidden;
+        if (host == QueueListBox) MainClearButton.Visibility = QueueAddButton.Visibility = CacheQueueButton.Visibility = Visibility.Hidden;
+        if (host == CoverQueueList) CoverClearButton.Visibility = CacheCoverButton.Visibility = Visibility.Hidden;
         if (kind == "Tracks")
         {
             NumberHeading.Visibility = Visibility.Hidden;
@@ -289,8 +289,8 @@ public partial class MainWindow
         BatchLists.ItemsSource = null;
         BatchBar.Visibility = BatchFloat.Visibility = Visibility.Collapsed;
         BatchHeader.Visibility = Visibility.Hidden;
-        if (host == QueueListBox) MainClearButton.Visibility = QueueAddButton.Visibility = Visibility.Visible;
-        if (host == CoverQueueList) CoverClearButton.Visibility = Visibility.Visible;
+        if (host == QueueListBox) MainClearButton.Visibility = QueueAddButton.Visibility = CacheQueueButton.Visibility = Visibility.Visible;
+        if (host == CoverQueueList) CoverClearButton.Visibility = CacheCoverButton.Visibility = Visibility.Visible;
         BatchTools.IsEnabled = BatchAll.IsEnabled = BatchHeader.IsEnabled = true;
         NumberHeading.Visibility = NormalPlayerControls.Visibility = Visibility.Visible;
         if (host == QueueListBox) TopPlayerBarHost.Visibility = Visibility.Visible;

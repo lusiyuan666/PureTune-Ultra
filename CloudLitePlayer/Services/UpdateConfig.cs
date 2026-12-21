@@ -13,13 +13,16 @@ public static class BuildInfo
         .ToDictionary(m => m.Key, m => m.Value);
     internal static string Get(string key) => Metadata[key]!;
     public static string Version => App.GetName().Version!.ToString(3);
+    internal static string ReleaseChannel => Metadata.GetValueOrDefault("ReleaseChannel") == UpdateConfig.Beta
+        ? UpdateConfig.Beta : UpdateConfig.Stable;
+    internal static string DisplayVersion => "v" + Version + (ReleaseChannel == UpdateConfig.Beta ? " Beta" : "");
     public static string Product => App.GetCustomAttribute<AssemblyProductAttribute>()!.Product;
     public static bool Ultra => Get("Edition") == "ultra";
     public static string Badge => Ultra ? Get("UltraBadge") : "";
     public static string UltraLabel => Ultra ? Get("UltraLabel") : "";
     public static string SidebarLabel => string.Join("\u2009", UltraLabel.ToCharArray());
     public static bool Header => Get("UltraBadgePlacement") == "Header";
-    public static string Build => $"v{Version}  ·  {Get("BuildUTC")}  ·  {Get("BuildCommit")}";
+    public static string Build => $"{DisplayVersion}  ·  {Get("BuildUTC")}  ·  {Get("BuildCommit")}";
     public static string Developer => !Ultra ? "" : string.Join("\n",
         App.GetCustomAttribute<AssemblyCompanyAttribute>()!.Company +
             (Metadata.GetValueOrDefault("UltraEmail") is { Length: > 0 } email ? "  ·  " + email : ""),

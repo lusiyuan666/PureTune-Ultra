@@ -75,12 +75,25 @@ public partial class MainWindow
         PlaylistRemove.ToolTip = localImport ? "仅移除本机的跨平台记录" : "从云端歌单移除";
         _editTarget = null;
         _movingSong = false;
-        SongMenuTrack.DataContext = track;
+        SetSongMenuTrack(track, collectOnly);
         PlaylistActions.Visibility = _editSource == null ? Visibility.Collapsed : Visibility.Visible;
         AddToPlaylistEmptyText.Text = collectOnly ? "暂无可用歌单，请先在侧边栏新建歌单" : "暂无其他可用的自建歌单";
         ShowSongDestinations();
         // Keep the frosted surface over the window, including right/bottom edge clicks.
         PlaceSongMenu(anchor, placement);
+    }
+
+    private void SetSongMenuTrack(TrackItem track, bool collectOnly)
+    {
+        SongMenuTrack.DataContext = track;
+        QqAccessAction.Content = track.Source == MusicSource.QQ ? "QQ 免费听" : "网易云免费听";
+        QqAccessAction.ToolTip = FreeListenHelp(track.Source);
+        QqAccessAction.Visibility = !collectOnly && CanOfferFreeListen(track)
+            ? Visibility.Visible : Visibility.Collapsed;
+        bool save = !collectOnly && PublicSongFile.Supported(track);
+        SaveSongAction.Visibility = CacheSongAction.Visibility = save ? Visibility.Visible : Visibility.Collapsed;
+        SongFileActions.Visibility = save || QqAccessAction.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void PlaceSongMenu(FrameworkElement anchor, PlacementMode placement)

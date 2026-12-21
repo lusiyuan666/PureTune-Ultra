@@ -346,11 +346,19 @@ public partial class MainWindow
                 glyph.FillContains(new Point(1, 1.5)) == (expected == "HQ"), "broken letter or Q tail on " + expected);
     }
 
-    private void CheckQualityOptions()
+    private void CheckQualityOptions(MusicSource platform)
     {
         CheckQualityIcon(OptMarkExHigh, "HQ");
         CheckQualityIcon(OptMarkLossless, "SQ");
-        bool qq = QualTitleMaster.Text == "臻品母带 / 臻品音质";
+        bool qq = platform == MusicSource.QQ;
+        AssertLook(QualOptPremium.Visibility == (qq ? Visibility.Visible : Visibility.Collapsed),
+            "stereo row must only be available on QQ");
+        if (qq)
+        {
+            AssertLook(QualTitleMaster.Text == "臻品母带" && QualTitlePremium.Text == "臻品音质",
+                "separate QQ choices");
+            CheckQualityIcon(OptMarkPremium, "臻品");
+        }
         CheckQualityIcon(OptMarkStandard, "标准");
         CheckQualityIcon(OptMarkSpatial, qq ? "全景" : "臻音");
         if (!qq)
@@ -911,9 +919,9 @@ public partial class MainWindow
                    RecordingLock.Template.FindName("Caption",RecordingLock) is TextBlock text &&
                    text.ActualWidth > 100 && RecordingLock.ActualWidth > 200, "quality capsule and label");
         AssertLook(QualOptMaster.ToolTip == null && QualityHelp.IsVisible &&
-                   new[]{CheckMaster,CheckSpatial,CheckHiRes,CheckLossless,CheckExHigh,CheckStandard}.Count(e=>e.IsVisible)==1,
+                   new[]{CheckMaster,CheckPremium,CheckSpatial,CheckHiRes,CheckLossless,CheckExHigh,CheckStandard}.Count(e=>e.IsVisible)==1,
                    "quality hint and selected tier");
-        CheckQualityOptions();
+        CheckQualityOptions(MusicSource.QQ);
         CaptureQuality("quality.png");
         string lockKey = DevicePlaylistStore.Key(song);
         bool oldLock = _settings.SourceLocks.Contains(lockKey);
@@ -930,7 +938,7 @@ public partial class MainWindow
         UpdateQualityPopupForSource(MusicSource.Netease);
         pump(65);
         AssertLook(!RecordingLock.IsVisible, "wrong platform offered the current track lock");
-        CheckQualityOptions();
+        CheckQualityOptions(MusicSource.Netease);
         CaptureQuality("quality-netease.png");
         UpdateQualityPopupForSource(MusicSource.QQ);
         Console.WriteLine("PASS quality switch on/off, selected tier and platform isolation");
@@ -952,7 +960,7 @@ public partial class MainWindow
             pump(325);
             AssertLook(QualityTint.Background is SolidColorBrush fill && (fill.Color.R>128)==light && fill.Color.A<255 &&
                        QualTitleMaster.Foreground is SolidColorBrush ink && (ink.Color.R<128)==light, "quality contrast");
-            CheckQualityOptions();
+            CheckQualityOptions(MusicSource.QQ);
             CaptureQuality(light ? "quality-light.png" : "quality-dark.png");
             CloseQualityMenu();
             pump(210);
@@ -1037,7 +1045,7 @@ public partial class MainWindow
         CheckQualityIcon(MiniQualityMark, "Hi-Res");
         CheckQualityIcon(BigQualityMark, "Hi-Res");
         UpdateQualityPopupForSource(MusicSource.QQ);
-        AssertLook(QualBadgeTextMaster.Text == "当前播放" && QualTitleMaster.Text == "臻品母带 / 臻品音质" &&
+        AssertLook(QualBadgeTextMaster.Text == "当前播放" && QualTitleMaster.Text == "臻品母带" &&
             QualOptHiRes.Visibility == Visibility.Collapsed, "gold badge must correspond to QQ master");
         UpdateQualityPopupForSource(MusicSource.Netease);
         AssertLook(QualOptHiRes.Visibility == Visibility.Collapsed && Equals(OptMarkMaster.Content, "母带") &&
@@ -1045,16 +1053,24 @@ public partial class MainWindow
         UpdateQualityPopupForSource(MusicSource.QQ);
         AssertLook(MiniQualityMark.Tag==null && BigQualityMark.Tag==null &&
             !MiniQualityBadge.ToolTip.ToString()!.Contains("404"), "stale fallback on successful recheck");
+        _qualityFallback=(AudioQuality.Master, "本曲未提供臻品母带");
         _actualTrackQuality=AudioQuality.QqPremium;
         UpdateQualityBadgeTexts();
         UpdateQualityPopupForSource(MusicSource.QQ);
         CheckQualityIcon(MiniQualityMark, "臻品");
         CheckQualityIcon(BigQualityMark, "臻品");
         CheckQualityIcon(OptMarkMaster, "Hi-Res");
-        AssertLook(QualBadgeTextMaster.Text=="当前播放" && QualSubMaster.Text.Contains("臻品音质") &&
-            CheckMaster.Visibility == Visibility.Visible && CheckSpatial.Visibility == Visibility.Collapsed &&
-            !QualityPlaybackStatus.Text.Contains("404") && !QualityPlaybackStatus.Text.Contains("暂不可用"),
-            "enhanced stereo belongs to master preference and has its own badge");
+        CheckQualityIcon(OptMarkPremium, "臻品");
+        AssertLook(QualBadgeTextMaster.Text!="当前播放" && QualBadgeTextPremium.Text=="当前播放" &&
+            CheckMaster.Visibility == Visibility.Visible && CheckPremium.Visibility == Visibility.Collapsed &&
+            !QualityPlaybackStatus.Text.Contains("404") && QualityPlaybackStatus.Text.Contains("本曲未提供臻品母带"),
+            "actual stereo stream must not light up master");
+        _settings.QQQuality=AudioQuality.QqPremium;
+        UpdateQualityBadgeTexts();
+        UpdateQualityPopupForSource(MusicSource.QQ);
+        AssertLook(CheckMaster.Visibility == Visibility.Collapsed && CheckPremium.Visibility == Visibility.Visible &&
+            !QualityPlaybackStatus.Text.Contains("本曲未提供臻品母带") && !QualityPlaybackStatus.Text.Contains("暂不可用"),
+            "selecting stereo must clear the earlier master reason");
         _settings.QQQuality=AudioQuality.Spatial;
         _actualTrackQuality=AudioQuality.Spatial;
         UpdateQualityBadgeTexts();
@@ -1068,7 +1084,7 @@ public partial class MainWindow
             "spatial preference stays separate and describes the output");
         _actualTrackQuality=null;
         _qualityFallback=default;
-        foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.Lossless,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master})
+        foreach(var q in new[]{AudioQuality.Standard,AudioQuality.ExHigh,AudioQuality.Lossless,AudioQuality.HiRes,AudioQuality.Spatial,AudioQuality.Master,AudioQuality.QqPremium})
         {
             _settings.QQQuality=q;
             UpdateQualityBadgeTexts();
@@ -1600,7 +1616,7 @@ public partial class MainWindow
             AssertLook(_qualityLight == light && QualityReflection.Visual == ImmersiveLyricsLayer &&
                        QualityTint.Background is SolidColorBrush tint && (tint.Color.R>128)==light,
                        $"independent lyrics quality palette expected={light} menu={_qualityLight} color={QualityTint.Background} active={_qualityAnchor != null}");
-            CheckQualityOptions();
+            CheckQualityOptions(MusicSource.Netease);
             shot(light ? "lyrics-quality-light" : "lyrics-quality-dark");
             CloseQualityMenu();
             pump(220);

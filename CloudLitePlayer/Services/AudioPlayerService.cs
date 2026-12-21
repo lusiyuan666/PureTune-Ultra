@@ -42,6 +42,7 @@ public class AudioPlayerService : IDisposable
     private bool _reconnectSignaledForCurrentStall;
     private (MusicSource Source, long Id, long Cloud, long Owner, TimeSpan Position)? _resumePoint;
     private long _resumeRevision;
+    private long _forwardedSeekRevision = -1;
 
     public TrackItem? CurrentTrack => (_currentIndex >= 0 && _currentIndex < _queue.Count) ? _queue[_currentIndex] : null;
     public IReadOnlyList<TrackItem> Queue => _queue;
@@ -142,7 +143,8 @@ public class AudioPlayerService : IDisposable
     {
         get
         {
-            var d = _engine.Duration;
+            // A preloaded switch can leave the previous decoder attached until open succeeds.
+            var d = IsCurrentTrackLoaded ? _engine.Duration : TimeSpan.Zero;
             return d > TimeSpan.Zero ? d : TimeSpan.FromMilliseconds(CurrentTrack?.DurationMs ?? 0);
         }
     }
@@ -565,6 +567,18 @@ public class AudioPlayerService : IDisposable
     // 取地址、打开解码器和同一次请求的缓冲回退共用播放意图。暂停不应重开音源。
     internal void PreparePlayback(TrackItem track, CancellationToken owner, bool play = true)
     {
+        // Use the newly requested song for progress input during provider resolution,
+        // including automatic advance and queue-row clicks.
+        if (!SameSong(CurrentTrack, track))
+        {
+            int index = _queue.FindIndex(t => SameSong(t, track));
+            if (index >= 0)
+            {
+                AcceptSelection(track);
+                _currentIndex = index;
+                DiscardResumePositionForOtherTrack(track);
+            }
+        }
         _logicalRequestToken = owner;
         _logicalRequestTrack = track;
         _playWhenReady = play;
@@ -620,9 +634,15 @@ public class AudioPlayerService : IDisposable
         if (_engine.HasLoadedTrack(track))
         {
             // An in-flight open captures its own position. Replay the newest user seek on the attached stream.
-            var newerTarget = resumeRevision != _resumeRevision ? GetResumePosition(track) : null;
+            bool appliedDuringOpen = ok && _forwardedSeekRevision == _resumeRevision;
+            var newerTarget = resumeRevision != _resumeRevision && !appliedDuringOpen ? GetResumePosition(track) : null;
             ClearResumePosition();
             if (newerTarget is { } target) Seek(target);
+            else if (appliedDuringOpen)
+            {
+                PositionUpdated?.Invoke(Position, Duration);
+                SeekCompleted?.Invoke(true);
+            }
         }
         IsPlaying = _engine.HasLoadedTrack(track) && _engine.IsPlaying;
         if (IsPlaying) StartPlaybackTimer(); else _timer.Stop();
@@ -965,6 +985,8 @@ public class AudioPlayerService : IDisposable
 
         if (_pendingGeneration != 0 || !_engine.HasLoadedTrack(CurrentTrack) || GetResumePosition(CurrentTrack).HasValue)
             RememberResumePosition(CurrentTrack, position);
+        if (_pendingGeneration != 0 && _engine.UpdateOpeningSeek(CurrentTrack, _pendingGeneration, position))
+            _forwardedSeekRevision = _resumeRevision;
         ListeningInterrupted?.Invoke();
         _lastPosAdvanceTickMs = null;
         _pendingSeekTarget = position;

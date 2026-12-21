@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
+    <StartupObject>QqLabWindowChecks</StartupObject>
+    <OutputType>Exe</OutputType>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
+    <Compile Include="$(MSBuildThisFileDirectory)QqLabWindowChecks.cs"/>
+    <Compile Include="$(MSBuildThisFileDirectory)FreeListenUiChecks.cs"/>
+    <Compile Include="$(MSBuildThisFileDirectory)EarlySeekChecks.cs"/>
+    <Compile Include="$(MSBuildThisFileDirectory)..\QueueChecks\NeteaseListeningChecks.cs"/>
+    <Compile Include="$(MSBuildThisFileDirectory)..\QueueChecks\QqListenChecks.cs"/>
+  </ItemGroup>
+</Project>
