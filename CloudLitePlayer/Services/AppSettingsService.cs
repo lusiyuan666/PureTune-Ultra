@@ -5,6 +5,8 @@ using CloudLitePlayer.Models;
 
 namespace CloudLitePlayer.Services;
 
+public enum FreeListenScope { Off, Platform, Global }
+
 public class AppSettings
 {
     public static string CurrentAppVersion => BuildInfo.Version;
@@ -13,6 +15,11 @@ public class AppSettings
     public bool LocalOrderAcknowledged { get; set; }
     public bool ReportQqListening { get; set; } = true;
     public bool ReportNeteaseListening { get; set; } = true;
+    public FreeListenScope QqFreeListenScope { get; set; } = FreeListenScope.Platform;
+    public FreeListenScope NeteaseFreeListenScope { get; set; } = FreeListenScope.Platform;
+    public bool ShowFreeListenCountdown { get; set; } = true;
+    public bool QqAutoOfflineCache { get; set; } = true;
+    public bool NeteaseAutoOfflineCache { get; set; } = true;
     public HashSet<string> SourceLocks { get; set; } = [];
     public Dictionary<string, DateTime> RecentSync { get; set; } = [];
     public bool SmartSourceFallback { get; set; } = true;
@@ -34,6 +41,8 @@ public class AppSettings
     internal PowerProfile Profile => PerformancePolicy.Parse(PerformanceMode, AutoBackgroundSaver, DeepSaver);
     public string WatchedMusicFolder { get; set; } = "";
     public string BufferDirectory { get; set; } = "";
+    public string MusicDownloadDirectory { get; set; } = "";
+    public int SongCacheLimitMb { get; set; } = 2048;
     public bool StartInBackground { get; set; }
     public MusicSource ActiveSource { get; set; } = MusicSource.Netease;
     // RosePaper (默认绯红浅白), Porcelain, DynamicLight, Carbon, PureBlack, Dynamic
@@ -110,7 +119,7 @@ public class AppSettings
         if (seconds > 0 || playing || !showingProgress || LastTrack == null ||
             LastTrack.CloudOwnerId != current.CloudOwnerId || LastTrack.CloudSongId != current.CloudSongId || LastTrack.Id != current.Id || LastTrack.Source != current.Source)
             LastPositionSeconds = Math.Max(0, seconds);
-        LastTrack = SavedTrackSnapshot.FromTrack(current);
+        LastTrack = SavedTrackSnapshot.FromPlayback(current);
     }
 
     public int LastPlayMode { get; set; } = 0;
@@ -149,6 +158,18 @@ public class AppSettings
 /// <summary>用于持久化“上次播放曲目”的精简快照（JSON 体积 < 400B）。</summary>
 public class SavedTrackSnapshot
 {
+    // Only queue/resume snapshots persist the choice of playing from the offline list.
+    // A song copied to a playlist must remain a normal platform reference.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OfflineOnly { get; set; }
+
+    internal static SavedTrackSnapshot FromPlayback(TrackItem song)
+    {
+        var snapshot = FromTrack(song);
+        snapshot.OfflineOnly = song.OfflineOnly;
+        return snapshot;
+    }
+
     public bool IsImported { get; set; }
     public long Id { get; set; }
     public long CloudSongId { get; set; }
@@ -190,8 +211,13 @@ public class SavedTrackSnapshot
         Fee = t.Fee
     };
 
-    public TrackItem ToTrackItem() => new()
+    public TrackItem ToTrackItem() => ToTrackItem(false);
+
+    internal TrackItem ToPlaybackTrack() => ToTrackItem(OfflineOnly);
+
+    private TrackItem ToTrackItem(bool offlineOnly) => new()
     {
+        OfflineOnly = offlineOnly,
         Id = Id, CloudSongId = CloudSongId, CloudOwnerId = CloudOwnerId,
         Source = Source,
         IsImported = IsImported,
@@ -231,6 +257,9 @@ public static class AppSettingsService
                 var json = File.ReadAllText(SettingsPath);
                 using var doc = JsonDocument.Parse(json);
                 var settings = doc.RootElement.Deserialize<AppSettings>() ?? new AppSettings();
+                if (!Enum.IsDefined(settings.QqFreeListenScope)) settings.QqFreeListenScope = FreeListenScope.Off;
+                if (!Enum.IsDefined(settings.NeteaseFreeListenScope)) settings.NeteaseFreeListenScope = FreeListenScope.Off;
+                settings.SongCacheLimitMb = SongFileStore.Limit(settings.SongCacheLimitMb);
                 PerformancePolicy.Select(settings, settings.Profile);
                 settings.GamePrograms = PerformancePolicy.CleanNames(settings.GamePrograms);
                 settings.SongLyricOffsetSteps ??= [];
@@ -316,7 +345,7 @@ public static class AppSettingsService
                 JsonSerializer.Serialize(stream, new
                 {
                     SourceName = sourceName ?? string.Empty,
-                    Tracks = queue.Select(SavedTrackSnapshot.FromTrack)
+                    Tracks = queue.Select(SavedTrackSnapshot.FromPlayback)
                 });
             File.Move(temp, LastQueuePath, overwrite: true);
         }
@@ -337,7 +366,7 @@ public static class AppSettingsService
             var payload = JsonSerializer.Deserialize<SavedQueueSnapshot>(json);
             if (payload?.Tracks == null || payload.Tracks.Count == 0)
                 return (string.Empty, []);
-            return (payload.SourceName ?? string.Empty, payload.Tracks.Select(t => t.ToTrackItem()).ToList());
+            return (payload.SourceName ?? string.Empty, payload.Tracks.Select(t => t.ToPlaybackTrack()).ToList());
         }
         catch
         {

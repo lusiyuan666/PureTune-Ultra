@@ -9,7 +9,7 @@ namespace CloudLitePlayer.Views;
 
 public partial class QqListenWindow : Window
 {
-    private readonly QqListenProbe _probe;
+    private readonly ListenProbe _probe;
     private readonly TrackItem _track;
     private readonly ReturnCheck _return = new();
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
@@ -22,6 +22,7 @@ public partial class QqListenWindow : Window
     private bool _playRequested;
     private readonly TaskCompletionSource<bool> _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    internal ListenProbe Probe => _probe;
     internal bool IsFor(TrackItem track) => !_closed && _probe.ForTrack(track);
     internal Task<bool> ShowCheckAsync()
     {
@@ -29,10 +30,12 @@ public partial class QqListenWindow : Window
         return _finished.Task;
     }
 
-    internal QqListenWindow(QqListenProbe probe, TrackItem track)
+    internal QqListenWindow(ListenProbe probe, TrackItem track)
     {
         InitializeComponent();
         _probe = probe;
+        ListenTitle.Text = $"{probe.Brand} 免费听歌";
+        Title = ListenTitle.Text;
         _track = track;
         _timer.Tick += RecheckTick;
         MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 36);
@@ -50,10 +53,10 @@ public partial class QqListenWindow : Window
         bool valid = _probe.IsCurrent && !_probe.LoginExpired;
         string profile = !valid ? "请重新检查登录" : !_probe.SignedIn ? "游客" :
             _probe.Member ? "会员账号" : !_probe.ProfileKnown ? "会员状态待确认" : "未检测到会员";
-        Profile.Text = $"QQ 音乐   /   标准音质   /   {profile}";
+        Profile.Text = $"{_probe.Platform}   /   标准音质   /   {profile}";
         bool canPlay = valid && !_checking && _last?.Access == QqAccess.DurationMatches;
         bool canSchedule = valid && _probe.SignedIn && _before.HasValue && !_checking &&
-            _last?.Access is QqAccess.Denied or QqAccess.Short;
+            _last?.Access is QqAccess.Denied or QqAccess.Short or QqAccess.Preview;
         if (!canSchedule) _return.Clear();
         Arm.Visibility = Later.Visibility = canSchedule ? Visibility.Visible : Visibility.Collapsed;
         Arm.Content = _return.Armed && !_return.Timed ? "取消切回复查" : "切回时复查";
@@ -68,10 +71,10 @@ public partial class QqListenWindow : Window
         Again.IsEnabled = !_checking && valid;
         Again.Content = _checking ? "检查中…" : !_before.HasValue ? "重新检查" : "立即复查";
         Play.Visibility = canPlay ? Visibility.Visible : Visibility.Collapsed;
-        Play.Content = canPlay && !_probe.HasFreshPlayback ? "重新检查并播放" : "播放 QQ 原曲";
+        Play.Content = canPlay && !_probe.HasFreshPlayback ? "重新检查并播放" : $"播放 {_probe.Brand} 原曲";
         Footnote.Text = _return.Timed ? "倒计时结束只复查这首歌一次，关闭窗口即可取消。" :
             _return.Armed ? "10 分钟内离开再切回时复查一次，关闭窗口即可取消。" :
-            "仅检查 QQ 原曲，不切换音源。能否完整播放以实际收听为准。";
+            $"仅检查 {_probe.Brand} 原曲，不切换音源。能否完整播放以实际收听为准。";
         _timer.IsEnabled = !_closed && (_return.Armed || (canPlay && _probe.HasFreshPlayback));
     }
 
@@ -89,7 +92,7 @@ public partial class QqListenWindow : Window
         var label = initial ? FirstLabel : NextLabel;
         string action = initial ? "首次" : "复查";
         label.Text = action;
-        status.Text = "正在检查 QQ 原曲…";
+        status.Text = $"正在检查 {_probe.Brand} 原曲…";
         Conclusion.Text = "正在核对播放地址和音频时长，关闭窗口即可取消。";
         RefreshControls();
         try

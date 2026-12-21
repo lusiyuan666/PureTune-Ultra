@@ -10,13 +10,13 @@
     <AssemblyName>PureTune</AssemblyName>
     <RootNamespace>CloudLitePlayer</RootNamespace>
     <!-- Product and build identity used by the Windows launcher, player and Setup. -->
-    <Version>1.2.52</Version>
+    <Version>1.2.53</Version>
     <Edition>ultra</Edition>
     <UltraLabel>ULTRA</UltraLabel>
     <UltraAuthor>lusiyuan666</UltraAuthor>
     <UpdateRepository>lusiyuan666/PureTune-Ultra</UpdateRepository>
     <UpdateBranch>PureTune-Ultra</UpdateBranch>
-    <ReleaseChannel>beta</ReleaseChannel>
+    <ReleaseChannel>stable</ReleaseChannel>
     <UltraBadge>Ultra Edition · by $(UltraAuthor)</UltraBadge>
     <UltraBadgePlacement>Header</UltraBadgePlacement>
     <LicenseName>MIT</LicenseName>

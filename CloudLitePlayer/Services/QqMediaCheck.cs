@@ -71,7 +71,15 @@ internal static class QqMediaCheck
                 await ReadAsync(client, uri, next, head.Length, ct).ConfigureAwait(false) is { } more)
                 measured = M4aDuration(more.Data, head.Length - next, false, out _);
         }
-        else measured = Mp3Duration(head.Data, head.Length, size128);
+        else
+        {
+            measured = Mp3Duration(head.Data, head.Length, size128);
+            // The catalogue may describe the full MP3 while the server returned a preview.
+            // An unmatched size can only prove a short clip, never full playback.
+            if (measured == 0 && expectedMs >= 45000 && head.Length != size128 &&
+                Mp3Duration(head.Data, head.Length, head.Length) is >= 28000 and <= 32000 and var preview)
+                return new(QqAccess.Short, preview);
+        }
         // A header declaring a long movie can survive truncation to a short preview.
         // Less than 16 kbit/s is implausible for either of the two supported files.
         if (measured > 0 && head.Length < measured * 2) return new(QqAccess.Unverified);

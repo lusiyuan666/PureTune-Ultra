@@ -231,6 +231,28 @@ public sealed class BassGaplessEngine : IDisposable
 
     private int _currentHandle;
     private long _seekRevision;
+    private bool _waitingForSeek;
+    private OpeningSeek? _openingSeek;
+
+    // Each open has its own target. A later click can supersede an earlier, still
+    // unbuffered position without reopening the URL or letting the intro reach the mixer.
+    private sealed class OpeningSeek(TrackItem track, long generation, TimeSpan? start)
+    {
+        internal TrackItem Track { get; } = track;
+        internal long Generation { get; } = generation;
+        internal long Ticks = Math.Max(0, start?.Ticks ?? 0);
+    }
+
+    internal bool UpdateOpeningSeek(TrackItem track, long generation, TimeSpan position)
+    {
+        lock (_lock)
+        {
+            if (_disposed || _openingSeek is not { } open || open.Generation != generation ||
+                !SameTrack(open.Track, track)) return false;
+            Interlocked.Exchange(ref open.Ticks, Math.Max(0, position.Ticks));
+            return true;
+        }
+    }
     private TrackItem? _currentTrack;
     private double _currentDurationSec;
     // BASS reports the audible position after subtracting device latency.
@@ -621,16 +643,32 @@ public sealed class BassGaplessEngine : IDisposable
     {
         // Register play/pause intent synchronously. Waiting for an endpoint change,
         // opening the mixer and attaching a preloaded track must not stall the UI.
+        var open = new OpeningSeek(track, playbackGeneration, startPosition);
         lock (_lock)
         {
             if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) return Task.FromResult(false);
             ++_seekRevision;
+            _openingSeek = open;
             _playWhenReady = startPlaying;
         }
-        return Task.Run(() => OpenTrackAsync(track, url, isLocalFile, startPosition, ct, isValid, playbackGeneration));
+        return Task.Run(async () =>
+        {
+            try { return await OpenTrackAsync(track, url, isLocalFile, open, ct, isValid, playbackGeneration).ConfigureAwait(false); }
+            finally
+            {
+                lock (_lock)
+                {
+                    if (_openingSeek == open)
+                    {
+                        _openingSeek = null;
+                        EndSeekHoldLocked();
+                    }
+                }
+            }
+        });
     }
 
-    private async Task<bool> OpenTrackAsync(TrackItem track, string url, bool isLocalFile, TimeSpan? startPosition,
+    private async Task<bool> OpenTrackAsync(TrackItem track, string url, bool isLocalFile, OpeningSeek open,
         CancellationToken ct, Func<bool>? isValid, long playbackGeneration)
     {
         lock (_outputGate)
@@ -645,7 +683,7 @@ public sealed class BassGaplessEngine : IDisposable
 
         int newHandle = 0;
         double newDur = 0;
-        if (startPosition == null)
+        if (Interlocked.Read(ref open.Ticks) == 0)
         {
             int staleNext;
             lock (_lock)
@@ -695,69 +733,91 @@ public sealed class BassGaplessEngine : IDisposable
         }
 
         }
-        if (startPosition is { } pos && pos > TimeSpan.Zero)
-        {
-            long bytePos = Bass.ChannelSeconds2Bytes(newHandle, pos.TotalSeconds);
-            bool positioned = bytePos >= 0 && Bass.ChannelSetPosition(newHandle, bytePos, PositionFlags.Bytes);
-            if (!positioned && !isLocalFile && bytePos >= 0)
-            {
-                // Keep the decoder out of the mixer while the target part of a large stream arrives.
-                positioned = await WaitForSeekAsync(() =>
-                {
-                    if (_disposed || isValid?.Invoke() == false) return (false, -1L);
-                    if (Bass.ChannelSetPosition(newHandle, bytePos, PositionFlags.Bytes)) return (true, 0L);
-                    return (false, DownloadedBytes(newHandle));
-                }, ct).ConfigureAwait(false);
-            }
-
-            if (!positioned)
-            {
-                Bass.StreamFree(newHandle);
-                if (!ct.IsCancellationRequested && !_disposed && isValid?.Invoke() != false)
-                    ReportPlaybackFailure(track, url, "音频恢复位置定位失败", playbackGeneration);
-                return false;
-            }
-        }
-
         int prevCur = 0;
         int dupNext = 0;
         int sourceRate = Bass.ChannelGetInfo(newHandle).Frequency;
-        lock (_outputGate)
+        long applied = 0;
+        while (true)
         {
-            if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false || (_playWhenReady && !EnsureInitialized(sourceRate)))
+            long requested = Interlocked.Read(ref open.Ticks);
+            if (requested != applied)
             {
-                Bass.StreamFree(newHandle);
-                if (!_disposed && !ct.IsCancellationRequested && isValid?.Invoke() != false) ReportPlaybackFailure(track, url, "音频输出初始化失败", playbackGeneration);
-                return false;
-            }
-            lock (_lock)
-            {
-                if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) { Bass.StreamFree(newHandle); ReleaseIdleEndpoint(); return false; }
-                prevCur = _currentHandle;
-                // Attach paused so that a failed format change cannot silently
-                // detach the previous song, or mix the two songs together.
-                if (!BassMix.MixerAddChannel(_mixer, newHandle,
-                    DecoderMixFlags | BassFlags.MixerChanPause))
+                double seconds = TimeSpan.FromTicks(requested).TotalSeconds;
+                if (newDur > 0) seconds = Math.Min(seconds, Math.Max(0, newDur - 0.05));
+                long bytePos = Bass.ChannelSeconds2Bytes(newHandle, seconds);
+                bool positioned = bytePos >= 0 && Bass.ChannelSetPosition(newHandle, bytePos, PositionFlags.Bytes);
+                if (!positioned && !isLocalFile && bytePos >= 0)
                 {
-                    var reason = Bass.LastError;
+                    positioned = await WaitForSeekAsync(() =>
+                    {
+                        if (_disposed || isValid?.Invoke() == false ||
+                            requested != Interlocked.Read(ref open.Ticks)) return (false, -1L);
+                        if (Bass.ChannelSetPosition(newHandle, bytePos, PositionFlags.Bytes)) return (true, 0L);
+                        return (false, DownloadedBytes(newHandle));
+                    }, ct).ConfigureAwait(false);
+                }
+                if (!positioned)
+                {
+                    if (!ct.IsCancellationRequested && !_disposed && isValid?.Invoke() != false &&
+                        requested != Interlocked.Read(ref open.Ticks))
+                    {
+                        applied = -1; // Even a superseding request for 0 must be honoured.
+                        continue;
+                    }
                     Bass.StreamFree(newHandle);
-                    ReleaseIdleEndpoint();
-                ReportPlaybackFailure(track, url, $"无法连接音频混音器（{reason}）", playbackGeneration);
+                    if (!ct.IsCancellationRequested && !_disposed && isValid?.Invoke() != false)
+                        ReportPlaybackFailure(track, url, "音频恢复位置定位失败", playbackGeneration);
                     return false;
                 }
-                if (_nextHandle != 0 && SameTrack(_nextTrack, track))
-                {
-                    dupNext = _nextHandle;
-                    _nextHandle = 0;
-                    _nextTrack = null;
-                    _nextDurationSec = 0;
-                    _nextUrl = null;
-                    _nextIsValid = null;
-                    _nextIsLocalFile = false;
-                }
-                _sourceRate = sourceRate;
-                AttachAsCurrentLocked(newHandle, track, newDur, isLocalFile, _playWhenReady, playbackGeneration);
+                applied = requested;
             }
+            lock (_outputGate)
+            {
+                if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false || (_playWhenReady && !EnsureInitialized(sourceRate)))
+                {
+                    Bass.StreamFree(newHandle);
+                    if (!_disposed && !ct.IsCancellationRequested && isValid?.Invoke() != false) ReportPlaybackFailure(track, url, "音频输出初始化失败", playbackGeneration);
+                    return false;
+                }
+                lock (_lock)
+                {
+                    if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) { Bass.StreamFree(newHandle); ReleaseIdleEndpoint(); return false; }
+                    if (_openingSeek != open)
+                    {
+                        Bass.StreamFree(newHandle);
+                        return false;
+                    }
+                    // The last click may have arrived while opening the audio device.
+                    // Check under the same lock as UpdateOpeningSeek before enabling output.
+                    if (requested != Interlocked.Read(ref open.Ticks)) continue;
+                    prevCur = _currentHandle;
+                    // Attach paused so that a failed format change cannot silently
+                    // detach the previous song, or mix the two songs together.
+                    if (!BassMix.MixerAddChannel(_mixer, newHandle,
+                        DecoderMixFlags | BassFlags.MixerChanPause))
+                    {
+                        var reason = Bass.LastError;
+                        Bass.StreamFree(newHandle);
+                        ReleaseIdleEndpoint();
+                    ReportPlaybackFailure(track, url, $"无法连接音频混音器（{reason}）", playbackGeneration);
+                        return false;
+                    }
+                    if (_nextHandle != 0 && SameTrack(_nextTrack, track))
+                    {
+                        dupNext = _nextHandle;
+                        _nextHandle = 0;
+                        _nextTrack = null;
+                        _nextDurationSec = 0;
+                        _nextUrl = null;
+                        _nextIsValid = null;
+                        _nextIsLocalFile = false;
+                    }
+                    _openingSeek = null;
+                    _sourceRate = sourceRate;
+                    AttachAsCurrentLocked(newHandle, track, newDur, isLocalFile, _playWhenReady, playbackGeneration);
+                }
+            }
+            break;
         }
         if (prevCur != 0) FreeChannelDetached(prevCur);
         if (dupNext != 0) Bass.StreamFree(dupNext);
@@ -772,6 +832,7 @@ public sealed class BassGaplessEngine : IDisposable
             BassMix.MixerRemoveChannel(_currentHandle);
 
         ++_seekRevision;
+        _waitingForSeek = false;
         _currentHandle = handle;
         _pausedPosition = null;
         _currentTrack = track;
@@ -811,6 +872,7 @@ public sealed class BassGaplessEngine : IDisposable
             // 在原生 EOF 创建事件时保存身份，后续线程池/Dispatcher 都不得重新捕获。
             playbackGeneration = _currentGeneration;
             ++_seekRevision;
+            _waitingForSeek = false;
             transition = ++_transition;
 
             // 关键：区分“真正播完”与“弱网断流导致提前 EOF”。位置查询失败时不据此判定断流。
@@ -980,7 +1042,7 @@ public sealed class BassGaplessEngine : IDisposable
                 {
                     if (_playWhenReady && _currentHandle == handle)
                     {
-                        BassMix.ChannelFlags(handle, 0, BassFlags.MixerChanPause);
+                        if (!_waitingForSeek) BassMix.ChannelFlags(handle, 0, BassFlags.MixerChanPause);
                         _pausedPosition = null;
                         _isPlaying = true;
                         return true;
@@ -1002,6 +1064,8 @@ public sealed class BassGaplessEngine : IDisposable
             _isPlaying = false;
             oldCur = _currentHandle;
             ++_seekRevision;
+            _openingSeek = null;
+            _waitingForSeek = false;
             _currentHandle = 0;
             _sourceRate = 0;
             _currentTrack = null;
@@ -1108,10 +1172,30 @@ public sealed class BassGaplessEngine : IDisposable
             double target = Math.Max(0, position.TotalSeconds);
             if (_currentDurationSec > 0) target = Math.Min(target, _currentDurationSec);
             long bytes = Bass.ChannelSeconds2Bytes(handle, target);
-            if (bytes < 0) return Task.FromResult(false);
-            if (SeekLocked(handle, bytes, target)) return Task.FromResult(true);
+            if (bytes < 0 || SeekLocked(handle, bytes, target))
+            {
+                EndSeekHoldLocked();
+                return Task.FromResult(bytes >= 0);
+            }
             if (_currentIsLocalFile) return Task.FromResult(false);
-            return WaitForSeekAsync(() =>
+
+            // A network decoder keeps downloading while its mixer input is held.
+            // Preserve the user's pause/resume intent separately from this temporary hold.
+            if (!_waitingForSeek)
+            {
+                BassMix.ChannelFlags(handle, BassFlags.MixerChanPause, BassFlags.MixerChanPause);
+                _waitingForSeek = true;
+                _output.FlushSharedBuffer();
+            }
+            return FinishNetworkSeekAsync(handle, revision, bytes, target);
+        }
+    }
+
+    private async Task<bool> FinishNetworkSeekAsync(int handle, long revision, long bytes, double target)
+    {
+        try
+        {
+            return await WaitForSeekAsync(() =>
             {
                 lock (_lock)
                 {
@@ -1119,8 +1203,21 @@ public sealed class BassGaplessEngine : IDisposable
                     if (SeekLocked(handle, bytes, target)) return (true, 0L);
                     return (false, DownloadedBytes(handle));
                 }
-            }, CancellationToken.None);
+            }, CancellationToken.None).ConfigureAwait(false);
         }
+        finally
+        {
+            lock (_lock)
+                if (!_disposed && handle == _currentHandle && revision == _seekRevision) EndSeekHoldLocked();
+        }
+    }
+
+    private void EndSeekHoldLocked()
+    {
+        if (!_waitingForSeek) return;
+        _waitingForSeek = false;
+        if (_currentHandle != 0 && _playWhenReady && _isPlaying)
+            BassMix.ChannelFlags(_currentHandle, 0, BassFlags.MixerChanPause);
     }
 
     private bool SeekLocked(int handle, long bytes, double seconds)

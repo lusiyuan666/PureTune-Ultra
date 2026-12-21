@@ -14,18 +14,25 @@ public partial class MainWindow
         e.Handled = true;
         bool quality = ReferenceEquals(sender, QqQualityAccess);
         var track = quality ? _player.CurrentTrack : SongMenuTrack.DataContext as TrackItem;
-        if (track == null || !QqListenProbe.Supports(track) || _isReallyExiting) return;
+        if (track == null || !CanOfferFreeListen(track) || _isReallyExiting) return;
         try
         {
             if (quality) CloseQualityMenu();
             else AddToPlaylistPopup.IsOpen = false;
+            if (!System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift))
+            {
+                CloseQqListenWindow();
+                StartFreeListenCheck(track, manual: true);
+                return;
+            }
+            CancelFreeListenCheck(track.Source);
             if (_qqListenWindow is { } previous)
             {
                 if (previous.IsFor(track)) { previous.Activate(); return; }
                 CloseQqListenWindow();
             }
 
-            var probe = new QqListenProbe(_qq, track);
+            var probe = CreateListenProbe(track);
             var check = new QqListenWindow(probe, track) { Owner = this };
             _qqListenWindow = check;
             try
@@ -48,7 +55,7 @@ public partial class MainWindow
             await PlayTrackAsync(track, verified: probe);
         }
         catch (OperationCanceledException) { }
-        catch (Exception) { ShowToast("暂时无法检查 QQ 原曲，请稍后重试"); }
+        catch (Exception) { ShowToast("暂时无法检查原曲，请稍后重试"); }
     }
 
     private void CloseQqListenWindow()
@@ -58,11 +65,11 @@ public partial class MainWindow
         if (window?.IsVisible == true) window.Close();
     }
 
-    private async Task<bool> PlayVerifiedQqAsync(QqListenProbe probe, TrackItem track, CancellationToken ct)
+    private async Task<bool> PlayVerifiedOriginalAsync(ListenProbe probe, TrackItem track, CancellationToken ct)
     {
         if (probe.TakePlayback(track) is not { } url)
         {
-            ShowToast("请重新验证这首 QQ 原曲");
+            ShowToast($"请重新验证这首 {probe.Brand} 原曲");
             return false;
         }
         var key = CapturePlaybackKey(track) with { Quality = AudioQuality.Standard };
@@ -72,7 +79,7 @@ public partial class MainWindow
         ct.ThrowIfCancellationRequested();
         if (!started || !Valid())
         {
-            ShowToast("未能播放已验证的 QQ 原曲，未切换到其他音源");
+            ShowToast($"未能播放已验证的 {probe.Brand} 原曲，未切换到其他音源");
             return false;
         }
         // Do not report a new listen for a lab check or put the key in the URL cache.

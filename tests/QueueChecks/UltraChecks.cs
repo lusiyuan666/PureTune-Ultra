@@ -33,9 +33,11 @@ internal static class UltraChecks
             LocalCacheService.LibraryScope(MusicSource.Netease, "") == null &&
             LocalCacheService.LibraryScope(MusicSource.Local, "117090220") == null, "playlist caches must be scoped");
         var levels = Enum.GetValues<AudioQuality>().Where(x => x != AudioQuality.QqPremium).ToArray();
-        Check((int)AudioQuality.QqPremium == 9 && AudioQuality.QqPremium.ForQqPreference() == AudioQuality.Master &&
-            AudioQuality.Master.IncludesStream(MusicSource.QQ, AudioQuality.QqPremium) &&
-            !AudioQuality.Master.IncludesStream(MusicSource.Netease, AudioQuality.QqPremium), "QQ output-only tier");
+        Check((int)AudioQuality.QqPremium == 9 && AudioQuality.QqPremium.ForQqPreference() == AudioQuality.QqPremium &&
+            !AudioQuality.Master.IncludesStream(MusicSource.QQ, AudioQuality.QqPremium) &&
+            AudioQuality.QqPremium.IncludesStream(MusicSource.QQ, AudioQuality.QqPremium) &&
+            !AudioQuality.QqPremium.IncludesStream(MusicSource.Netease, AudioQuality.QqPremium) &&
+            !AudioQuality.Master.IncludesStream(MusicSource.Netease, AudioQuality.QqPremium), "QQ stereo choice is separate from Master and NetEase");
         Check((int)AudioQuality.Spatial == 5 && (int)AudioQuality.Master == 6 && levels.Length == 9, "legacy IDs");
         Check(levels.All(q => AudioQualityExtensions.FromApiLevel(q.ToApiLevel()) == q) &&
             AudioQuality.Sky.ToApiLevel()=="sky" && AudioQuality.Dolby.ToApiLevel()=="dolby" &&

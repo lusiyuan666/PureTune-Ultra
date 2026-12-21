@@ -49,6 +49,7 @@ public sealed partial class QQMusicApiClient : IDisposable
     public bool ProfileSyncedThisSession => _profileSyncedThisSession;
     // Completing a sync attempt does not mean the service actually returned a membership profile.
     internal bool HasHomeProfile { get; private set; }
+    internal bool MembershipKnown { get; private set; }
 
     /// <summary>是否已登录：只看音乐站票据，qrsig 之类的过程 Cookie 不算。</summary>
     public bool HasCookie =>
@@ -75,7 +76,7 @@ public sealed partial class QQMusicApiClient : IDisposable
     private void SessionChanged()
     {
         Interlocked.Increment(ref _loginGeneration);
-        HasHomeProfile = false;
+        HasHomeProfile = MembershipKnown = false;
         NeedsLogin = false;
         _verifiedAt = 0;
     }
@@ -194,6 +195,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                 new Dictionary<string, object?>(), ct);
 
             if (!Current()) return false;
+            MembershipKnown = false;
             if (GetInt(hpDoc.RootElement, "req_1", "code") == 0 &&
                 TryPath(hpDoc.RootElement, out var info, "req_1", "data", "Info"))
             {
@@ -216,10 +218,14 @@ public sealed partial class QQMusicApiClient : IDisposable
                 ParseVipFromHomepageInfo(info);
                 HasHomeProfile = info.ValueKind == JsonValueKind.Object &&
                     info.TryGetProperty("BaseInfo", out var profile) && profile.ValueKind == JsonValueKind.Object;
+                MembershipKnown = HasHomeProfile &&
+                    ((TryPath(info, out var icons, "NewIconInfo", "iconlist") && icons.ValueKind == JsonValueKind.Array) ||
+                     (TryPath(info, out var legacy, "Icons") && legacy.ValueKind == JsonValueKind.Array));
             }
         }
         catch
         {
+            if (Current()) MembershipKnown = false;
         }
 
         // 2) 兜底一：UserInfo.userInfoServer.GetLoginUserInfo（微信/QQ 均支持，补齐昵称与头像）
@@ -1279,6 +1285,8 @@ public sealed partial class QQMusicApiClient : IDisposable
         {
             case AudioQuality.Master:
                 AddIf(canMaster, $"AI00{mm}.flac");
+                goto case AudioQuality.QqPremium;
+            case AudioQuality.QqPremium:
                 AddIf(canPremium, $"Q000{mm}.flac");
                 goto case AudioQuality.Lossless;
             case AudioQuality.Spatial:
@@ -1301,10 +1309,11 @@ public sealed partial class QQMusicApiClient : IDisposable
 
         string? note = quality switch
         {
-            AudioQuality.Master or AudioQuality.Spatial when !HasCookie || NeedsLogin => "请先登录 QQ 音乐",
-            AudioQuality.Master or AudioQuality.Spatial when !superVip => "当前未确认超级会员权益",
+            AudioQuality.Master or AudioQuality.QqPremium or AudioQuality.Spatial when !HasCookie || NeedsLogin => "请先登录 QQ 音乐",
+            AudioQuality.Master or AudioQuality.QqPremium or AudioQuality.Spatial when !superVip => "当前未确认超级会员权益",
             AudioQuality.Master when !canMaster && !canPremium => "本曲未提供臻品母带或臻品音质",
             AudioQuality.Master when !canMaster => "本曲未提供臻品母带",
+            AudioQuality.QqPremium when !canPremium => "本曲未提供臻品音质",
             AudioQuality.Spatial when !canSurround => "本曲未提供臻品全景声",
             _ => null
         };
@@ -1332,7 +1341,11 @@ public sealed partial class QQMusicApiClient : IDisposable
             }
             if (actual is AudioQuality.Master or AudioQuality.HiRes or AudioQuality.QqPremium or AudioQuality.Spatial)
             {
-                if (actual == AudioQuality.Spatial && quality != AudioQuality.Spatial) return null;
+                // Generic replies must not silently select a different premium mix.
+                if (actual == AudioQuality.Spatial && quality != AudioQuality.Spatial ||
+                    actual == AudioQuality.Master && quality != AudioQuality.Master ||
+                    actual == AudioQuality.QqPremium && quality is not (AudioQuality.Master or AudioQuality.QqPremium))
+                    return null;
                 if (await CheckFlacStreamAsync(url, actual, ct) is { } reason)
                 {
                     if (target) note = reason;
@@ -1375,7 +1388,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         return new(null, null, lastResult switch
         {
             NetworkUnavailable => "连接 QQ 音乐超时或失败，请检查网络或代理后重试",
-            104003 when HasCookie && !IsVip => "QQ 未授权完整播放（104003），可右键歌曲选择「QQ 免费听歌」复查",
+            104003 when HasCookie && !IsVip => "QQ 未授权完整播放（104003），请检查歌曲权限和账号状态",
             104003 => "QQ 音乐未提供这首歌的完整音源（104003），请检查曲目权限",
             -1314 => "QQ 音乐提示版权受限，无法播放",
             _ => "QQ 音乐没有返回可播放地址（可能需要会员或该曲已下架）"
@@ -1457,6 +1470,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                 bool incomplete = requested switch
                 {
                     AudioQuality.Master => cached.SizeMaster < 0 || (cached.SizeMaster == 0 && cached.SizePremium < 0),
+                    AudioQuality.QqPremium => cached.SizePremium < 0,
                     AudioQuality.Spatial => cached.SizeSurround < 0,
                     _ => false
                 };
@@ -1565,7 +1579,8 @@ public sealed partial class QQMusicApiClient : IDisposable
     }
 
     private const int NetworkUnavailable = int.MinValue;
-    private async Task<(string? Url, int Result)> RequestVkeyAsync(string songMid, string? fileName, bool useWebFallback, CancellationToken ct, bool strict = false)
+    private async Task<(string? Url, int Result)> RequestVkeyAsync(string songMid, string? fileName, bool useWebFallback, CancellationToken ct, bool strict = false,
+        Action<JsonElement>? observeValidated = null)
     {
         try
         {
@@ -1634,6 +1649,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                             result = rv;
 
                         if (strict && result != 0) return (null, result);
+                    if (strict) observeValidated?.Invoke(info);
                         var purl = GetString(info, "purl");
                         if (string.IsNullOrEmpty(purl))
                             continue;

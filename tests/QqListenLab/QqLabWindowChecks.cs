@@ -59,7 +59,7 @@ internal static class QqLabWindowChecks
     }
     private static void Invoke(QqListenWindow w, string name) =>
         typeof(QqListenWindow).GetMethod(name,BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(w,[w,EventArgs.Empty]);
-    private static QqListenWindow View(QqListenProbe probe,TrackItem track, bool small = false)
+    private static QqListenWindow View(ListenProbe probe,TrackItem track, bool small = false)
     {
         var w = new QqListenWindow(probe,track) {ShowActivated=false, ShowInTaskbar=false,
             WindowStartupLocation=WindowStartupLocation.Manual, Left=-16800, Top=-15800 };
@@ -70,7 +70,7 @@ internal static class QqLabWindowChecks
     {
         try
         {
-            Expect(args.Length==5 && args[0]=="--data-dir" && args[2]=="/NOLAUNCH" &&
+            Expect((args.Length==5 || args.Length==6 && args[5]=="--playback") && args[0]=="--data-dir" && args[2]=="/NOLAUNCH" &&
                 args[3]=="--renders" && !Directory.Exists(args[4]),"fresh renders directory required");
             dir=Path.GetFullPath(args[4]);
             Expect(AppPaths.DataDirectory==Path.GetFullPath(args[1]) && AppPaths.DataDirectory!=dir &&
@@ -78,10 +78,10 @@ internal static class QqLabWindowChecks
             Directory.CreateDirectory(dir);
             var app=new LabApp{ShutdownMode=ShutdownMode.OnExplicitShutdown}; app.InitializeComponent();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            Expect(BuildInfo.ReleaseChannel==UpdateConfig.Beta && BuildInfo.DisplayVersion.EndsWith(" Beta"),
-                "beta build identity");
+            Expect(BuildInfo.ReleaseChannel==UpdateConfig.Stable && !BuildInfo.DisplayVersion.EndsWith(" Beta"),
+                "stable build identity");
             var settings=AppSettingsService.Load();
-            Expect(settings.UpdateChannel==UpdateConfig.Beta,"new beta install");
+            Expect(settings.UpdateChannel==UpdateConfig.Stable,"new stable install");
             Directory.CreateDirectory(AppPaths.DataDirectory);
             var path=Path.Combine(AppPaths.DataDirectory,"settings.json");
             foreach(var channel in new[] {UpdateConfig.Beta,UpdateConfig.Stable})
@@ -92,10 +92,19 @@ internal static class QqLabWindowChecks
             }
             Expect(settings.AutoCheckUpdates && settings.SmartSourceFallback &&
                 settings.ActiveSource==MusicSource.Netease,"standard app defaults");
-            var m = new MainWindow();
+            using var accounts=QqListenChecks.Client(new QqListenChecks.Api());
+            using var cloud=new NeteaseApiClient(new NeteaseListeningChecks.Reply());
+            var m = new MainWindow(accounts,cloud);
             Expect(m.AutoUpdateBox.Visibility==Visibility.Visible && m.UpdateChannelPicker.Visibility==Visibility.Visible,
                 "updates available");
-            Expect(m.ValidateLabMenu(),"QQ row visibility, local & NetEase hidden");
+            Expect(m.ValidateLabMenu(),"QQ and NetEase rows visible, local and collect-only hidden");
+            m.VerifyFreeListeningUi(dir, Pump);
+            if (args.Length == 6)
+            {
+                var playback = m.VerifyEarlySeeksAsync();
+                while (!playback.IsCompleted) Pump(10);
+                playback.GetAwaiter().GetResult();
+            }
             m.ApplyLabColors(true);
             var track=QqListenChecks.Song();
             track.Name="城市的另一面（演示曲目）";
@@ -200,6 +209,10 @@ namespace CloudLitePlayer
     {
         internal bool ValidateLabMenu()
         {
+            _settings.QqFreeListenScope=FreeListenScope.Global;
+            _settings.NeteaseFreeListenScope=FreeListenScope.Platform;
+            _api.CurrentUser.UserId=9001;
+            _api.CurrentUser.MembershipKnown=true;
             var track=QqListenChecks.Song();
             bool Valid(MusicSource source, bool collectOnly, Visibility expected)
             {
@@ -207,8 +220,9 @@ namespace CloudLitePlayer
                 SetSongMenuTrack(track,collectOnly);
                 SongMenuTrack.Measure(new Size(252,double.PositiveInfinity));
                 SongMenuTrack.Arrange(new Rect(0,0,252,SongMenuTrack.DesiredSize.Height));
+                Console.WriteLine($"menu {source} collectOnly={collectOnly} {QqAccessAction.Visibility} {QqAccessAction.ActualWidth:F0}x{QqAccessAction.ActualHeight:F3} Save={SaveSongAction.ActualWidth:F2} cache={CacheSongAction.ActualWidth:F2} files={SongFileActions.Visibility}");
                 return QqAccessAction.Visibility == expected &&
-                    (expected==Visibility.Collapsed || (QqAccessAction.ActualHeight >=31 && QqAccessAction.ActualWidth > 180));
+                    (expected==Visibility.Collapsed || (QqAccessAction.ActualHeight >=31 && QqAccessAction.ActualWidth >= 76 && SaveSongAction.ActualWidth >= 76 && CacheSongAction.ActualWidth >= 76));
             }
             _player.SetQueueAndSelect([track],track);
             UpdateQualityPopupForSource(MusicSource.QQ);
@@ -216,7 +230,8 @@ namespace CloudLitePlayer
             UpdateQualityPopupForSource(MusicSource.Netease);
             if(QqQualityAccess.Visibility!=Visibility.Collapsed)return false;
             return Valid(MusicSource.QQ,false,Visibility.Visible) && Valid(MusicSource.QQ,true,Visibility.Collapsed)
-                && Valid(MusicSource.Netease,false,Visibility.Collapsed) && Valid(MusicSource.Local,false,Visibility.Collapsed)
+                && Valid(MusicSource.Netease,false,Visibility.Visible) && Valid(MusicSource.Netease,true,Visibility.Collapsed)
+                && Valid(MusicSource.Local,false,Visibility.Collapsed)
                 && Valid(MusicSource.QQ,false,Visibility.Visible);
         }
         internal void ApplyLabColors(bool light) => ApplyShellTextContrast(light, Color.FromRgb(250,45,72));

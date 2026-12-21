@@ -86,7 +86,13 @@ public partial class MainWindow
     private void SetSongMenuTrack(TrackItem track, bool collectOnly)
     {
         SongMenuTrack.DataContext = track;
-        QqAccessAction.Visibility = !collectOnly && QqListenProbe.Supports(track)
+        QqAccessAction.Content = track.Source == MusicSource.QQ ? "QQ 免费听" : "网易云免费听";
+        QqAccessAction.ToolTip = FreeListenHelp(track.Source);
+        QqAccessAction.Visibility = !collectOnly && CanOfferFreeListen(track)
+            ? Visibility.Visible : Visibility.Collapsed;
+        bool save = !collectOnly && PublicSongFile.Supported(track);
+        SaveSongAction.Visibility = CacheSongAction.Visibility = save ? Visibility.Visible : Visibility.Collapsed;
+        SongFileActions.Visibility = save || QqAccessAction.Visibility == Visibility.Visible
             ? Visibility.Visible : Visibility.Collapsed;
     }
 

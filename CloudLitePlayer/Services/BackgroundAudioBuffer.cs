@@ -27,7 +27,7 @@ internal static class BackgroundAudioBuffer
         return null;
     }
 
-    private static async Task<HttpResponseMessage> OpenQqAsync(Uri uri, CancellationToken ct)
+    internal static async Task<HttpResponseMessage> OpenQqAsync(Uri uri, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Referrer = new Uri("https://y.qq.com/");

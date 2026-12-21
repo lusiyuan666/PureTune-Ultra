@@ -8,6 +8,7 @@ internal readonly record struct PlaybackCacheKey(
     long NeteaseSessionRevision = -1, int NeteaseFallbackRevision = -1, int QqFallbackRevision = -1, long CloudSongId = 0, long CloudOwnerId = 0)
 {
     internal ListenTarget? Listener { get; init; }
+    internal int? OfflineGeneration { get; init; }
     public MusicSource AudioSource => QqFallbackRevision >= 0 ? MusicSource.QQ :
         NeteaseFallbackRevision >= 0 ? MusicSource.Netease : Source;
     public bool IsTrack(TrackItem track) => Source == track.Source && Id == track.Id && CloudSongId == track.CloudSongId && CloudOwnerId == track.CloudOwnerId;

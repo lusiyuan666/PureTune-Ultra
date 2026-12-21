@@ -16,8 +16,7 @@ public enum AudioQuality
     // Append only. Old settings persist numeric quality IDs.
     Sky,
     Dolby,
-    // QQ returns this stereo stream as the second choice of the Master
-    // preference. It is never a separate preference or a NetEase API level.
+    // QQ's independent stereo preference. Never send it as a NetEase API level.
     QqPremium
 }
 
@@ -26,17 +25,13 @@ public static class AudioQualityExtensions
     // QQ merged its old preference into Master. Netease's separate HR level keeps its ID.
     internal static AudioQuality ForQqPreference(this AudioQuality q) => q switch
     {
-        AudioQuality.HiRes or AudioQuality.QqPremium => AudioQuality.Master,
+        AudioQuality.HiRes => AudioQuality.Master,
         AudioQuality.Higher or AudioQuality.Sky or AudioQuality.Dolby => AudioQuality.ExHigh,
         _ => Enum.IsDefined(q) ? q : AudioQuality.ExHigh
     };
 
     internal static bool IncludesStream(this AudioQuality preference, MusicSource source, AudioQuality? actual) =>
-        preference == actual ||
-        source == MusicSource.QQ && preference == AudioQuality.Master && actual == AudioQuality.QqPremium;
-
-    internal static string PreferenceName(this AudioQuality q, MusicSource source) =>
-        source == MusicSource.QQ && q == AudioQuality.Master ? "臻品母带 / 臻品音质" : q.ToDisplayName(source);
+        preference == actual && (source == MusicSource.QQ || preference != AudioQuality.QqPremium);
 
     public static string ToApiLevel(this AudioQuality q) => q switch
     {
@@ -146,6 +141,7 @@ public class ArtistRef
 
 public class TrackItem : INotifyPropertyChanged
 {
+    internal bool OfflineOnly { get; init; }
     public long CloudSongId { get; set; }
     public long CloudOwnerId { get; set; }
     public long Id { get; set; }
@@ -402,6 +398,8 @@ public class UserProfile
     public string Nickname { get; set; } = string.Empty;
     public string AvatarUrl { get; set; } = string.Empty;
     public int VipType { get; set; }
+    // Only a fresh, explicit membership response can authorize automatic listening reminders.
+    internal bool MembershipKnown { get; set; }
     public bool IsLoggedIn => UserId > 0;
 }
 
