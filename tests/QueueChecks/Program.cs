@@ -241,6 +241,7 @@ internal static class QueueChecks
         QqListenChecks.Run().GetAwaiter().GetResult();
         NeteaseListeningChecks.Run().GetAwaiter().GetResult();
         SongFileChecks.Run().GetAwaiter().GetResult();
+        FreeSnapshotChecks.Run().GetAwaiter().GetResult();
         UltraChecks.Run().GetAwaiter().GetResult();
         CrossChecks.Run().GetAwaiter().GetResult();
         ListeningChecks.Run().GetAwaiter().GetResult();

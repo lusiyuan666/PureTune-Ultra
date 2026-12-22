@@ -1857,6 +1857,12 @@ public partial class NeteaseApiClient : IDisposable
         long songId, Action<JsonElement> observe, CancellationToken ct) =>
         FetchSongUrlCoreAsync(songId, AudioQuality.Standard, ct, observe);
 
+    // Fresh, uncached inspection for any quality. Snapshot capture first asks for
+    // standard and may move up a tier when a free track has no 128 kbps encode.
+    internal Task<(string? Url, string? Level, long Size)> InspectAsync(
+        long songId, AudioQuality quality, Action<JsonElement> observe, CancellationToken ct) =>
+        FetchSongUrlCoreAsync(songId, quality, ct, observe);
+
     private async Task<(string? Url, string? Level, long Size)> FetchSongUrlCoreAsync(long songId, AudioQuality quality,
         CancellationToken ct = default, Action<JsonElement>? observe = null)
     {

@@ -15,11 +15,11 @@ public class AppSettings
     public bool LocalOrderAcknowledged { get; set; }
     public bool ReportQqListening { get; set; } = true;
     public bool ReportNeteaseListening { get; set; } = true;
-    public FreeListenScope QqFreeListenScope { get; set; } = FreeListenScope.Platform;
     public FreeListenScope NeteaseFreeListenScope { get; set; } = FreeListenScope.Platform;
     public bool ShowFreeListenCountdown { get; set; } = true;
-    public bool QqAutoOfflineCache { get; set; } = true;
     public bool NeteaseAutoOfflineCache { get; set; } = true;
+    public bool FreeSnapshotAuto { get; set; } = true;
+    public int FreeSnapshotLimitMb { get; set; } = FreeSnapshotStore.DefaultLimitMb;
     public HashSet<string> SourceLocks { get; set; } = [];
     public Dictionary<string, DateTime> RecentSync { get; set; } = [];
     public bool SmartSourceFallback { get; set; } = true;
@@ -257,9 +257,10 @@ public static class AppSettingsService
                 var json = File.ReadAllText(SettingsPath);
                 using var doc = JsonDocument.Parse(json);
                 var settings = doc.RootElement.Deserialize<AppSettings>() ?? new AppSettings();
-                if (!Enum.IsDefined(settings.QqFreeListenScope)) settings.QqFreeListenScope = FreeListenScope.Off;
                 if (!Enum.IsDefined(settings.NeteaseFreeListenScope)) settings.NeteaseFreeListenScope = FreeListenScope.Off;
                 settings.SongCacheLimitMb = SongFileStore.Limit(settings.SongCacheLimitMb);
+                if (settings.FreeSnapshotLimitMb is < 256 or > FreeSnapshotStore.MaximumLimitMb)
+                    settings.FreeSnapshotLimitMb = FreeSnapshotStore.DefaultLimitMb;
                 PerformancePolicy.Select(settings, settings.Profile);
                 settings.GamePrograms = PerformancePolicy.CleanNames(settings.GamePrograms);
                 settings.SongLyricOffsetSteps ??= [];

@@ -114,8 +114,8 @@ internal static class NeteaseListeningChecks
         long ticks = 3000;
         var probe = new NeteaseListenProbe(api, song, Read, () => ticks);
         var state = new FreeListenReminder();
-        Require(new AppSettings() is { NeteaseFreeListenScope: FreeListenScope.Platform,
-            QqFreeListenScope: FreeListenScope.Platform }, "by default only the selected platform can show reminders");
+        Require(new AppSettings().NeteaseFreeListenScope == FreeListenScope.Platform,
+            "by default only the selected platform can show reminders");
         Require(probe.SongPage == "https://music.163.com/song?id=71" && probe.SignedIn &&
             !probe.Member && FreeListenReminder.Eligible(probe), "eligible account, no personal data in QR");
         Require(await Allowed(Audio(128002)), "populate player cache");

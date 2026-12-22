@@ -41,7 +41,7 @@ public partial class MainWindow
             if (!IsPlaybackCurrent(value.Key)) return;
             _automaticAdvance = null;
             for (int i = 0; i < index; i++) _player.ConsumeSkippedNext(candidates[i]);
-            if (!candidates[index].IsLocal && value.Key.OfflineGeneration == null) _prefetchedUrl = new(value, DateTime.UtcNow);
+            if (!candidates[index].IsLocal && !IsOfflinePlayback(value.Key)) _prefetchedUrl = new(value, DateTime.UtcNow);
             if (index > 0) ShowToast($"已跳过 {index} 首暂时无法播放的歌曲");
             await PlayTrackAsync(candidates[index]);
         }

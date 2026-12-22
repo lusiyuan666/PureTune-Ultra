@@ -74,12 +74,12 @@ internal abstract class ListenProbe
         _vipSong = song.Fee == 1;
     }
 
-    internal static bool CanCheck(TrackItem song) => QqListenProbe.Supports(song) || NeteaseListenProbe.Supports(song);
+    internal static bool CanCheck(TrackItem song) => NeteaseListenProbe.Supports(song);
     internal TrackItem Track => _song;
     internal long Now => _clock();
     internal abstract MusicSource Source { get; }
-    internal string Brand => Source == MusicSource.QQ ? "QQ" : "网易云";
-    internal string Platform => Source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐";
+    internal string Brand => "网易云";
+    internal string Platform => "网易云音乐";
     internal abstract long Revision { get; }
     internal abstract bool SignedIn { get; }
     internal abstract bool Member { get; }

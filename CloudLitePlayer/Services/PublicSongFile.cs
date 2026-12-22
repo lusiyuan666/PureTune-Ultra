@@ -12,7 +12,7 @@ internal sealed record PublicSongFile(Uri Address, string Extension, long Bytes,
     internal static bool Supported(TrackItem song) =>
         !song.IsLocal && song.CloudSongId == 0 && song.Id > 0 && song.DurationMs is >= 1000 and <= 86400000 &&
         (song.Source == MusicSource.Netease ||
-            song.Source == MusicSource.QQ && QqListenProbe.Supports(song));
+            song.Source == MusicSource.QQ && QqMediaCheck.Supports(song));
 
     internal static bool Matches(long expected, long actual) =>
         expected is >= 1000 and <= 86400000 && actual is >= 1000 and <= 86400000 &&
@@ -79,7 +79,7 @@ internal sealed record PublicSongFile(Uri Address, string Extension, long Bytes,
             !item.TryGetProperty("action", out var action) || Number(action, "msgdown") != 0 ||
             Number(action, "msgid") != 0 || Number(action, "msgpay") != 0 ||
             !item.TryGetProperty("file", out var info) || Text(info, "media_mid") is not string mid ||
-            !QqListenProbe.ValidId(mid) || !string.IsNullOrEmpty(song.MediaMid) && mid != song.MediaMid)
+            !QqMediaCheck.ValidId(mid) || !string.IsNullOrEmpty(song.MediaMid) && mid != song.MediaMid)
             return false;
         file = mid;
         mp3 = Number(info, "size_128mp3") ?? 0;
@@ -123,18 +123,76 @@ public sealed partial class QQMusicApiClient
             ? (mid, mp3, aac) : null;
     }
 
-    internal async Task<PublicSongFile?> GetPublicSongFileAsync(TrackItem song, CancellationToken ct)
+    internal async Task<PublicSongFile?> GetPublicSongFileAsync(TrackItem song, CancellationToken ct, HttpClient? media = null)
     {
-        long generation = LoginGeneration;
+        long generation = LoginGeneration, id = song.Id, duration = song.DurationMs;
+        string mid = song.ExternalId;
+        bool Current() => generation == LoginGeneration && song.Source == MusicSource.QQ &&
+            song.Id == id && song.ExternalId == mid && song.DurationMs == duration &&
+            song.Fee == 0 && !song.IsLocal && song.CloudSongId == 0;
         if (await GetPublicSongPermissionAsync(song, ct).ConfigureAwait(false) is not { } permission ||
-            generation != LoginGeneration || song.DurationMs < 45000) return null;
-        var (sample, uri) = await CheckQqStandardAsync(song.ExternalId, permission.Mid, song.DurationMs,
-            () => generation == LoginGeneration, null, ct).ConfigureAwait(false);
-        if (generation != LoginGeneration || sample.Access != QqAccess.DurationMatches || uri == null ||
+            !Current() || duration < 45000) return null;
+        var (sample, uri) = await CheckPublicStandardAsync(mid, permission.Mid, duration,
+            Current, media, ct).ConfigureAwait(false);
+        if (!Current() || sample.Access != QqAccess.DurationMatches || uri == null ||
             !QqMediaCheck.TryAddress(uri.AbsoluteUri, permission.Mid, out var checkedUri)) return null;
         bool mp3 = checkedUri.AbsolutePath.EndsWith(".mp3", StringComparison.Ordinal);
         long size = mp3 ? permission.Mp3 : permission.Aac;
         return size is > 1024 and <= PublicSongFile.MaxBytes
             ? new(checkedUri, mp3 ? ".mp3" : ".m4a", size, sample.DurationMs) : null;
+    }
+
+    // Only used after GetPublicSongPermissionAsync verifies a non-paid, non-timed file.
+    private async Task<(ListenSample Sample, Uri? Url)> CheckPublicStandardAsync(
+        string mid, string hint, long duration, Func<bool> current, HttpClient? cdn, CancellationToken ct)
+    {
+        if (duration is < 45_000 or > 86_400_000) return (new(QqAccess.Unverified), null);
+        var meta = await ResolveSongFileMetaAsync(mid, hint, ct).ConfigureAwait(false);
+        var fileId = !string.IsNullOrEmpty(meta?.MediaMid) ? meta.MediaMid : hint.Length > 0 ? hint : mid;
+        if (!QqMediaCheck.ValidId(fileId) || (hint.Length > 0 && hint != fileId))
+            return (new(QqAccess.Unverified), null);
+        bool denied = false, failed = false, ambiguous = false;
+        var m4a = $"C400{fileId}.m4a";
+        var mp3 = $"M500{fileId}.mp3";
+        var candidates = new List<(string?, bool)>();
+        var triedFiles = new HashSet<string>(StringComparer.Ordinal);
+        if (HasCookie)
+        {
+            if (meta?.Size128 > 1) candidates.Add((mp3, false));
+            candidates.Add((m4a, false));
+        }
+        candidates.Add((null, true));
+        candidates.Add((m4a, true));
+        if (meta?.Size128 > 1) candidates.Add((mp3, true));
+
+        foreach (var (file, web) in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!current()) return (new(QqAccess.Changed), null);
+            var (url, code) = await RequestVkeyAsync(mid, file, web, ct, strict: true).ConfigureAwait(false);
+            if (!current()) return (new(QqAccess.Changed), null);
+            if (code == -1314) return (new(QqAccess.RightsRestricted), null);
+            if (code == NetworkUnavailable) { failed = true; continue; }
+            if (code == 104003) { denied = true; continue; }
+            if (code != 0 || string.IsNullOrEmpty(url)) continue;
+            if (!QqMediaCheck.TryAddress(url, fileId, out var uri))
+            {
+                ambiguous = true;
+                continue;
+            }
+            if (!triedFiles.Add(uri.AbsolutePath)) continue;
+            var sample = await QqMediaCheck.MeasureAsync(uri, duration, meta?.Size128 ?? 0, cdn, ct)
+                .ConfigureAwait(false);
+            if (sample.Access == QqAccess.Unverified && uri.AbsolutePath.EndsWith(".mp3", StringComparison.Ordinal))
+            {
+                ambiguous = true;
+                continue;
+            }
+            return sample.Access == QqAccess.DurationMatches
+                ? (sample, uri) : (sample, null);
+        }
+        if (denied && HasCookie && current()) await CheckPlaybackLoginAsync(ct).ConfigureAwait(false);
+        return (new(failed ? QqAccess.Network : ambiguous ? QqAccess.Unverified :
+            denied ? QqAccess.Denied : QqAccess.Unknown), null);
     }
 }

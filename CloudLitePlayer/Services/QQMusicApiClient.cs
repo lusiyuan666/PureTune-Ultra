@@ -1579,8 +1579,7 @@ public sealed partial class QQMusicApiClient : IDisposable
     }
 
     private const int NetworkUnavailable = int.MinValue;
-    private async Task<(string? Url, int Result)> RequestVkeyAsync(string songMid, string? fileName, bool useWebFallback, CancellationToken ct, bool strict = false,
-        Action<JsonElement>? observeValidated = null)
+    private async Task<(string? Url, int Result)> RequestVkeyAsync(string songMid, string? fileName, bool useWebFallback, CancellationToken ct, bool strict = false)
     {
         try
         {
@@ -1649,7 +1648,6 @@ public sealed partial class QQMusicApiClient : IDisposable
                             result = rv;
 
                         if (strict && result != 0) return (null, result);
-                    if (strict) observeValidated?.Invoke(info);
                         var purl = GetString(info, "purl");
                         if (string.IsNullOrEmpty(purl))
                             continue;

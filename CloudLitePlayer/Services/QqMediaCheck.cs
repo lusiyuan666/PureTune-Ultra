@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using CloudLitePlayer.Models;
 
 namespace CloudLitePlayer.Services;
 
@@ -15,10 +16,16 @@ internal static class QqMediaCheck
         AllowAutoRedirect = false, UseCookies = false
     });
 
+    internal static bool Supports(TrackItem song) =>
+        song.Source == MusicSource.QQ && ValidId(song.ExternalId) &&
+        (string.IsNullOrEmpty(song.MediaMid) || ValidId(song.MediaMid));
+    internal static bool ValidId(string? mid) =>
+        mid is { Length: > 0 and <= 64 } && mid.All(char.IsAsciiLetterOrDigit);
+
     internal static bool TryAddress(string url, string fileId, [NotNullWhen(true)] out Uri? media)
     {
         media = null;
-        if (!QqListenProbe.ValidId(fileId) || !Uri.TryCreate(url, UriKind.Absolute, out var u) ||
+        if (!ValidId(fileId) || !Uri.TryCreate(url, UriKind.Absolute, out var u) ||
             u.Scheme is not ("http" or "https") || !u.IsDefaultPort || u.UserInfo.Length != 0 ||
             u.Fragment.Length != 0 || u.HostNameType != UriHostNameType.Dns || url.Contains('\\')) return false;
         var host = u.IdnHost;

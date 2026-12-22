@@ -16,7 +16,7 @@ public partial class MainWindow
 
     private bool AutoCacheEnabled(MusicSource source) =>
         _settings.SongCacheLimitMb != 0 && FreeListenEnabled(source) &&
-        (source == MusicSource.QQ ? _settings.QqAutoOfflineCache : _settings.NeteaseAutoOfflineCache);
+        _settings.NeteaseAutoOfflineCache;
 
     private void InvalidateSongCache()
     {
@@ -39,15 +39,15 @@ public partial class MainWindow
             _autoCacheSkipped.Clear();
         }
         _lastCacheOwners = owners;
+        SyncFreeSnapshotAccounts();
         if (_autoCacheTrack is { } track && !AutoCacheEnabled(track.Source)) _autoCacheTransfer?.Cancel();
     }
 
     private void AutoCache_Click(object sender, RoutedEventArgs e)
     {
-        var source = ReferenceEquals(sender, QqAutoCache) ? MusicSource.QQ : MusicSource.Netease;
-        if (sender is not CheckBox toggle || !IsFreeAccount(source)) return;
-        if (source == MusicSource.QQ) _settings.QqAutoOfflineCache = toggle.IsChecked == true;
-        else _settings.NeteaseAutoOfflineCache = toggle.IsChecked == true;
+        const MusicSource source = MusicSource.Netease;
+        if (!ReferenceEquals(sender, NeteaseAutoCache) || !IsFreeAccount(source)) return;
+        _settings.NeteaseAutoOfflineCache = NeteaseAutoCache.IsChecked == true;
         AppSettingsService.SaveAsync(_settings);
         _autoCacheTransfer?.Cancel();
         if (AutoCacheEnabled(source) && _player.IsPlaying && _player.CurrentTrack is { } song)
@@ -105,6 +105,30 @@ public partial class MainWindow
     }
 
     private async Task CacheSongsAsync(IReadOnlyList<TrackItem> songs)
+    {
+        if (_isReallyExiting) return;
+        if (_songTransfer != null) { ShowToast("请先完成或取消当前保存任务"); return; }
+        if (songs.Count == 0) { ShowToast("当前列表为空"); return; }
+
+        // In a mixed queue only NetEase can use snapshots. QQ always needs public file permission.
+        var snapshotSongs = songs.Where(song => CanCaptureFreeSnapshot(song) && FreeListenEnabled(song.Source)).ToList();
+        var publicSongs = songs.Where(song => !song.IsLocal && song.Fee == 0 && PublicSongFile.Supported(song)).ToList();
+        if (snapshotSongs.Count > 0)
+        {
+            StartExplicitFreeSnapshots(snapshotSongs);
+            if (publicSongs.Count == 0) return;
+        }
+        if (publicSongs.Count == 0)
+        {
+            ShowToast(songs.Any(CanCaptureFreeSnapshot)
+                ? "请先开启网易云免费听歌并等待原曲核验，再缓存权益期快照"
+                : "当前列表没有可缓存到离线的歌曲");
+            return;
+        }
+        await CachePublicSongsAsync(publicSongs);
+    }
+
+    private async Task CachePublicSongsAsync(IReadOnlyList<TrackItem> songs)
     {
         if (_isReallyExiting) return;
         if (_songTransfer != null) { ShowToast("请先完成或取消当前保存任务"); return; }

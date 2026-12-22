@@ -1467,9 +1467,7 @@ public partial class MainWindow : Window
 
         if (_activeSource == MusicSource.QQ)
         {
-            ResetFreeListenSession(MusicSource.QQ);
             ForgetAccount(MusicSource.QQ);
-            CloseQqListenWindow();
             _qq.ClearCookie();
             _playbackRevisions.Advance(MusicSource.QQ);
             InvalidatePlaybackArtifacts(MusicSource.QQ);
@@ -3516,8 +3514,7 @@ public partial class MainWindow : Window
                     if (state.Status == QqQrStatus.Success)
                     {
                         QQCookieStatusText.Text = useWeChat ? "QQ 音乐（微信）：已登录" : "QQ 音乐：Cookie 已保存";
-                        ResetFreeListenSession(MusicSource.QQ);
-                    await _qq.LoadProfileAsync(ct);
+                        await _qq.LoadProfileAsync(ct);
                         ct.ThrowIfCancellationRequested();
                         _playbackRevisions.Advance(MusicSource.QQ);
                         InvalidatePlaybackArtifacts(MusicSource.QQ);
@@ -3949,8 +3946,6 @@ public partial class MainWindow : Window
 
         if (_qq.SaveCookieString(raw))
         {
-            ResetFreeListenSession(MusicSource.QQ);
-            CloseQqListenWindow();
             QQCookieStatusText.Text = "QQ 音乐：Cookie 已保存";
             QQCookieBox.Text = string.Empty;
             ShowToast("QQ 音乐 Cookie 已保存，可以切到 QQ 源搜索了");
@@ -4877,6 +4872,7 @@ public partial class MainWindow : Window
     // 也会在 BASS 锁/原生回调中执行：只读取原子修订号，不进入 Dispatcher 或 API 会话锁。
     private bool IsPlaybackCurrent(PlaybackCacheKey key) =>
         (key.OfflineGeneration == null || key.OfflineGeneration == Volatile.Read(ref _songCacheGeneration)) &&
+        (key.SnapshotGeneration == null || key.SnapshotGeneration == Volatile.Read(ref _freeSnapshotGeneration)) &&
         _playbackRevisions.IsCurrent(key,
         key.Source == MusicSource.Local ? -1 : _api.SessionRevision);
 
@@ -5020,6 +5016,11 @@ public partial class MainWindow : Window
         if (track.CloudSongId > 0 || _settings.SourceLocks.Contains(DevicePlaylistStore.Key(track)) || !_settings.SmartSourceFallback || track.IsLocal || original.Key.AudioSource != track.Source ||
             string.IsNullOrWhiteSpace(track.Name) || track.DurationMs <= 0) return original;
         var target = Other(track.Source);
+        if (target == MusicSource.QQ && (!_qq.HasCookie || _qq.NeedsLogin))
+            return original with
+            {
+                Error = $"{PlatformName(track.Source)}没有返回完整音源；QQ 音乐尚未登录，无法用智能音源补全。请先在左下角切换并登录 QQ 音乐。"
+            };
         var revision = _playbackRevisions.Get(target);
         var key = target == MusicSource.QQ ? original.Key with { QqFallbackRevision = revision } :
             original.Key with { NeteaseSessionRevision = _api.SessionRevision, NeteaseFallbackRevision = revision };
@@ -5296,13 +5297,13 @@ public partial class MainWindow : Window
                     {
                         token.ThrowIfCancellationRequested();
                         if (!IsPlaybackCurrent(value.Key)) return value;
-                        bool started = await _player.PlayUrlAsync(track, value.Url!, isLocalFile: track.IsLocal || value.Key.OfflineGeneration != null,
+                        bool started = await _player.PlayUrlAsync(track, value.Url!, isLocalFile: track.IsLocal || IsOfflinePlayback(value.Key),
                             isValid: () => IsPlaybackCurrent(value.Key), cancellationToken: token, startPosition: startPos);
                         token.ThrowIfCancellationRequested();
                         if (started || !IsPlaybackCurrent(value.Key)) return value;
-                        if (value.Key.OfflineGeneration != null)
+                        if (IsOfflinePlayback(value.Key))
                         {
-                            if (track.OfflineOnly) return value with { Url = null, Error = "缓存文件不可用，请重新缓存" };
+                            if (track.OfflineOnly) return value with { Url = null, Error = "缓存文件不可用，请重新打开离线列表或重新缓存" };
                             value = await ResolvePlayUrlAsync(track, CapturePlaybackKey(track), token, forceRefresh: true);
                             if (!IsPlaybackCurrent(value.Key) || string.IsNullOrEmpty(value.Url)) return value;
                             started = await _player.PlayUrlAsync(track, value.Url!, isLocalFile: false,
@@ -5396,7 +5397,7 @@ public partial class MainWindow : Window
                     !ReferenceEquals(currentTrack, _player.CurrentTrack) || !IsPlaybackCurrent(resolved.Key)) return;
                 if (!string.IsNullOrEmpty(resolved.Url))
                 {
-                    _prefetchedUrl = resolved.Key.OfflineGeneration == null ? new(resolved, DateTime.UtcNow) : null;
+                    _prefetchedUrl = IsOfflinePlayback(resolved.Key) ? null : new(resolved, DateTime.UtcNow);
                     PreloadRecording(candidate, resolved, candidate.IsLocal);
                     return;
                 }
@@ -5422,11 +5423,11 @@ public partial class MainWindow : Window
             if (string.IsNullOrEmpty(resolved.Url) || cts.IsCancellationRequested ||
                 revision != _prefetchRevision || !ReferenceEquals(currentTrack, _player.CurrentTrack) ||
                 !IsPlaybackCurrent(resolved.Key)) return;
-            _prefetchedUrl = resolved.Key.OfflineGeneration == null ? new(resolved, DateTime.UtcNow) : null;
+            _prefetchedUrl = IsOfflinePlayback(resolved.Key) ? null : new(resolved, DateTime.UtcNow);
             await Task.Delay(600, cts.Token);
             if (!cts.IsCancellationRequested && revision == _prefetchRevision &&
                 ReferenceEquals(currentTrack, _player.CurrentTrack) &&
-                (next.IsLocal || resolved.Key.OfflineGeneration != null || !_player.NetworkStreamingUnsupported) && IsPlaybackCurrent(resolved.Key))
+                (next.IsLocal || IsOfflinePlayback(resolved.Key) || !_player.NetworkStreamingUnsupported) && IsPlaybackCurrent(resolved.Key))
                 PreloadRecording(next, resolved, next.IsLocal);
         }
         catch { }
@@ -7502,7 +7503,7 @@ public partial class MainWindow : Window
         QualOptPremium.Visibility = isQQ ? Visibility.Visible : Visibility.Collapsed;
         OptMarkPremium.Content = isQQ ? QualitySymbol(AudioQuality.QqPremium, source) : null;
         OptMarkMaster.Content = QualitySymbol(AudioQuality.Master, source);
-        QqQualityAccess.ToolTip = FreeListenHelp(source);
+        QqQualityAccess.ToolTip = source == MusicSource.Netease ? FreeListenHelp : null;
         QqQualityAccess.Visibility = same && CanOfferFreeListen(record!)
             ? Visibility.Visible : Visibility.Collapsed;
         RecordingLock.Visibility = same && record is { CloudSongId: 0, IsLocal: false } ? Visibility.Visible : Visibility.Collapsed;
@@ -10032,9 +10033,7 @@ public partial class MainWindow : Window
         bool renew = _qq.NeedsLogin;
         if (_qq.HasCookie)
         {
-            ResetFreeListenSession(MusicSource.QQ);
             ForgetAccount(MusicSource.QQ);
-            CloseQqListenWindow();
             _qq.ClearCookie();
             _playbackRevisions.Advance(MusicSource.QQ);
             InvalidatePlaybackArtifacts(MusicSource.QQ);
@@ -10350,6 +10349,7 @@ public partial class MainWindow : Window
         if (_updateLifetime.IsCancellationRequested) return;
         _songTransfer?.Cancel();
         _autoCacheTransfer?.Cancel();
+        CancelAllFreeSnapshots();
         CancelFreeListenCheck();
         CloseQqListenWindow();
         _folderWatch?.Dispose();
@@ -10429,6 +10429,7 @@ public partial class MainWindow : Window
         _peakMeter.Dispose();
         _taskbarPreview.Dispose();
         _player.Dispose();
+        _freeSnapshots.CleanupTemporaryFiles();
         _ncmAudio.Dispose();
         _api.SessionChanged -= OnNeteaseSessionChanged;
         _api.Dispose();

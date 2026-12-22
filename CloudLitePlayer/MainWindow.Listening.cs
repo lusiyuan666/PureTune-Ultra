@@ -45,7 +45,7 @@ public partial class MainWindow
     {
         var key = resolved.Key;
         if (!IsPlaybackCurrent(key) || string.IsNullOrEmpty(resolved.Url)) return;
-        local |= key.OfflineGeneration != null;
+        local |= IsOfflinePlayback(key);
         var url = resolved.Url;
         _preloadedRecording = resolved;
         var prepare = !local && PlaybackVisualsSuspended && _settings.AutoBackgroundSaver &&

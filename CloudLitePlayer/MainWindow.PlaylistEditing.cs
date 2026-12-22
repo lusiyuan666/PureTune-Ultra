@@ -86,8 +86,8 @@ public partial class MainWindow
     private void SetSongMenuTrack(TrackItem track, bool collectOnly)
     {
         SongMenuTrack.DataContext = track;
-        QqAccessAction.Content = track.Source == MusicSource.QQ ? "QQ 免费听" : "网易云免费听";
-        QqAccessAction.ToolTip = FreeListenHelp(track.Source);
+        QqAccessAction.Content = "网易云免费听";
+        QqAccessAction.ToolTip = track.Source == MusicSource.Netease ? FreeListenHelp : null;
         QqAccessAction.Visibility = !collectOnly && CanOfferFreeListen(track)
             ? Visibility.Visible : Visibility.Collapsed;
         bool save = !collectOnly && PublicSongFile.Supported(track);

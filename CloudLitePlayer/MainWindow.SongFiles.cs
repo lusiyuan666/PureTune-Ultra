@@ -150,6 +150,27 @@ public partial class MainWindow
     private async Task SaveSongAsync(TrackItem track, bool cache)
     {
         if (_isReallyExiting) return;
+        if (cache && CanCaptureFreeSnapshot(track))
+        {
+            string snapshotOwner = SnapshotOwners().For(track.Source);
+            if (await _freeSnapshots.FindAsync(track, snapshotOwner, default) != null)
+            {
+                ShowToast("已在权益期快照中，可以离线播放");
+                return;
+            }
+            if (!FreeListenEnabled(track.Source))
+            {
+                ShowToast("请先开启网易云免费听歌并等待原曲核验");
+                return;
+            }
+            if (_freeSnapshotRuns.ContainsKey(track.Source))
+            {
+                ShowToast("权益期快照正在缓存，请稍候查看进度");
+                return;
+            }
+            StartExplicitFreeSnapshots([track]);
+            return;
+        }
         if (_songTransfer != null) { ShowToast("有一首歌正在保存，请稍后再试"); return; }
         int limit = SongFileStore.Limit(_settings.SongCacheLimitMb);
         if (cache && limit == 0) { ShowToast("请先在设置的「下载与缓存」中选择缓存上限"); return; }
@@ -287,6 +308,8 @@ public partial class MainWindow
     private async Task<PlaybackResolution> ResolveWithOfflineAsync(TrackItem song, PlaybackCacheKey key,
         CancellationToken ct)
     {
+        if (song.Source == MusicSource.Netease &&
+            await ReadFreeSnapshotSongAsync(song, key, ct) is { } snapshot) return snapshot;
         bool preferLocal = song.OfflineOnly || key.Quality == AudioQuality.Standard ||
             (_hasSongCache && !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable());
         if (preferLocal && await ReadOfflineSongAsync(song, key, ct) is { } offline) return offline;
@@ -298,10 +321,20 @@ public partial class MainWindow
     {
         int request = ++_catalogRequest;
         var owners = SongOwners();
+        var snapshotOwners = SnapshotOwners();
         try
         {
-            var list = await Task.Run(() => _songFiles.ListOffline(owners, _updateLifetime.Token));
-            if (_isReallyExiting || request != _catalogRequest || SongOwners() != owners || !_catalogVisible) return;
+            var list = await Task.Run(() =>
+            {
+                var token = _updateLifetime.Token;
+                var merged = _freeSnapshots.ListOffline(snapshotOwners, token);
+                var seen = merged.Select(t => (t.Source, t.Id, t.CloudSongId, t.CloudOwnerId)).ToHashSet();
+                foreach (var item in _songFiles.ListOffline(owners, token))
+                    if (seen.Add((item.Source, item.Id, item.CloudSongId, item.CloudOwnerId))) merged.Add(item);
+                return merged;
+            }, _updateLifetime.Token);
+            if (_isReallyExiting || request != _catalogRequest || SongOwners() != owners ||
+                SnapshotOwners() != snapshotOwners || !_catalogVisible) return;
             OfflineList.ItemsSource = list;
             OfflineList.Visibility = list.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             OfflineEmpty.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -332,7 +365,7 @@ public partial class MainWindow
     private async void PlayOffline_Click(object sender, RoutedEventArgs e)
     {
         if (OfflineList.ItemsSource is not List<TrackItem> { Count: > 0 } tracks ||
-            !_catalogVisible || _catalogOwners != SongOwners() || _settings.SongCacheLimitMb == 0)
+            !_catalogVisible || _catalogOwners != SongOwners())
         {
             HideOfflineList();
             ShowToast("缓存或账号已变化，请重新打开列表");

@@ -1059,7 +1059,7 @@
                                             <Button x:Name="CloudNext" Content="下一页" Visibility="Collapsed" Click="LoadNextCloud_Click" Margin="8,0,0,0" Style="{StaticResource IconButtonStyle}" Padding="10,8" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}"/>
                                     <Button x:Name="MultiTracks" Margin="8,0,0,0" Tag="Tracks" Content="多选" Padding="11,8" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="MultiSelect_Click"/>
                                     <Button x:Name="CacheViewButton" Width="32" Height="32" Margin="6,0,0,0" Background="{DynamicResource ThemeSurfaceBrush}" Padding="0" Style="{StaticResource IconButtonStyle}"
-                                            ToolTip="一键缓存当前列表 · 仅缓存平台允许离线的歌曲" AutomationProperties.Name="一键缓存当前列表" Click="CacheAll_Click">
+                                            ToolTip="缓存当前列表 · 网易云支持权益期快照，QQ 仅缓存允许离线的歌曲" AutomationProperties.Name="一键缓存当前列表" Click="CacheAll_Click">
                                         <Path Width="15" Height="15" Stretch="Uniform" Data="M12 3V15 M7 10L12 15 17 10 M3 15V19 Q3 21 5 21H19 Q21 21 21 19V15"
                                               Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.55" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                     </Button>
@@ -3633,7 +3633,7 @@
                                 <Button x:Name="CoverClearButton" DockPanel.Dock="Right" Content="清空" Padding="7,1" Margin="6,0,0,0"
                                         ToolTip="清空待播清单" FontSize="11" Foreground="{DynamicResource LyricInk}" Style="{StaticResource IconButtonStyle}" Click="QueueClear_Click"/>
                                     <Button x:Name="CacheCoverButton" DockPanel.Dock="Right" Width="23" Height="22" Margin="3,0,0,0" Padding="0" Style="{StaticResource IconButtonStyle}"
-                                            ToolTip="一键缓存播放列表 · 仅缓存平台允许离线的歌曲" AutomationProperties.Name="一键缓存播放列表" Click="CacheAll_Click">
+                                            ToolTip="缓存播放列表 · 网易云支持权益期快照，QQ 仅缓存允许离线的歌曲" AutomationProperties.Name="一键缓存播放列表" Click="CacheAll_Click">
                                         <Path Width="15" Height="15" Stretch="Uniform" Data="M12 3V15 M7 10L12 15 17 10 M3 15V19 Q3 21 5 21H19 Q21 21 21 19V15"
                                               Stroke="{DynamicResource LyricInk}" StrokeThickness="1.55" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                     </Button>
@@ -5413,7 +5413,7 @@
                                             BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Background="{DynamicResource ThemeSettingsCardBrush}">
                                         <StackPanel>
                                             <TextBlock Text="免费听歌" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="选择提醒显示的范围。关闭后也会停止该平台的后台检测。"
+                                            <TextBlock Text="选择网易云提醒的显示范围。关闭后停止后台检测。"
                                                        TextWrapping="Wrap" FontSize="11.5" Margin="0,4,0,8" LineHeight="17" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                             <DockPanel x:Name="NeteaseFreeListenRow" Margin="0,3" Visibility="Collapsed">
                                                 <Border DockPanel.Dock="Right" Background="{DynamicResource ThemeSurfaceBrush}" Padding="2" CornerRadius="11">
@@ -5424,16 +5424,6 @@
                                                     </UniformGrid>
                                                 </Border>
                                                 <TextBlock Text="网易云音乐" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            </DockPanel>
-                                            <DockPanel x:Name="QqFreeListenRow" Margin="0,3" Visibility="Collapsed">
-                                                <Border DockPanel.Dock="Right" Background="{DynamicResource ThemeSurfaceBrush}" Padding="2" CornerRadius="11">
-                                                    <UniformGrid x:Name="QqFreeListenOptions" Columns="3" Width="206" Height="27">
-                                                        <Button Content="仅 QQ" Tag="Platform" AutomationProperties.Name="QQ 音乐免费听提醒，仅 QQ" FontSize="11.5" Padding="7,4" Style="{StaticResource IconButtonStyle}" Click="FreeListenSetting_Click"/>
-                                                        <Button Content="全局" Tag="Global" AutomationProperties.Name="QQ 音乐免费听提醒，全局" FontSize="11.5" Padding="7,4" Style="{StaticResource IconButtonStyle}" Click="FreeListenSetting_Click"/>
-                                                        <Button Content="关闭" Tag="Off" AutomationProperties.Name="QQ 音乐免费听提醒，关闭" FontSize="11.5" Padding="7,4" Style="{StaticResource IconButtonStyle}" Click="FreeListenSetting_Click"/>
-                                                    </UniformGrid>
-                                                </Border>
-                                                <TextBlock Text="QQ 音乐" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                             </DockPanel>
                                             <Border Height="1" Margin="0,8,0,10" Background="{DynamicResource ThemeBorderBrush}"/>
                                             <Grid>
@@ -5447,16 +5437,35 @@
                                             </Grid>
                                             <Border Height="1" Margin="0,10,0,9" Background="{DynamicResource ThemeBorderBrush}"/>
                                             <TextBlock Text="免费模式自动缓存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="播放时自动保存当前和接下来允许免费下载的歌曲。限时在线权益不延长。关闭相应平台的提醒或缓存功能后停止自动缓存。"
+                                            <TextBlock Text="播放时自动保存当前和接下来允许免费下载的歌曲。限时在线权益不延长。关闭网易云提醒或缓存功能后停止自动缓存。"
                                                        TextWrapping="Wrap" FontSize="11" Margin="0,3,0,4" LineHeight="16" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                             <Grid x:Name="NeteaseAutoCacheRow" Visibility="Collapsed" Margin="0,5,0,1">
                                                 <TextBlock Text="网易云音乐" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                                 <CheckBox x:Name="NeteaseAutoCache" HorizontalAlignment="Right" AutomationProperties.Name="网易云音乐自动缓存" Style="{StaticResource MinimalToggleSwitchStyle}" Click="AutoCache_Click"/>
                                             </Grid>
-                                            <Grid x:Name="QqAutoCacheRow" Visibility="Collapsed" Margin="0,5,0,1">
-                                                <TextBlock Text="QQ 音乐" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                                <CheckBox x:Name="QqAutoCache" HorizontalAlignment="Right" AutomationProperties.Name="QQ 音乐自动缓存" Style="{StaticResource MinimalToggleSwitchStyle}" Click="AutoCache_Click"/>
+                                            <Border Height="1" Margin="0,10,0,9" Background="{DynamicResource ThemeBorderBrush}"/>
+                                            <TextBlock Text="权益期快照缓存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="平台核验当前账号能完整播放后，自动抓取待播、当前列表和已登录账号歌单中可读的原曲，保存到本机加密快照；权益结束后仍优先从快照播放。"
+                                                       TextWrapping="Wrap" FontSize="11" Margin="0,3,0,4" LineHeight="16" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                            <Grid Margin="0,5,0,2">
+                                                <StackPanel Margin="0,0,54,0">
+                                                    <TextBlock Text="领取后自动缓存全部" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                    <TextBlock Text="只保存平台当前实际返回完整原曲的歌曲；到期只暂停剩余任务，已有快照保留。"
+                                                               TextWrapping="Wrap" FontSize="10.5" Margin="0,2,0,0" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                                </StackPanel>
+                                                <CheckBox x:Name="FreeSnapshotAutoBox" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                                          AutomationProperties.Name="领取后自动缓存全部可听歌曲" Style="{StaticResource MinimalToggleSwitchStyle}" Click="FreeSnapshotAuto_Click"/>
                                             </Grid>
+                                            <TextBlock x:Name="FreeSnapshotStatus" Text="暂无权益期快照。平台确认完整原曲后会按设置开始抓取。"
+                                                       TextWrapping="Wrap" FontSize="11" Margin="0,5,0,0" Foreground="{DynamicResource GlassDetailText}"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                                                <Button x:Name="FreeSnapshotStart" Content="立即缓存全部" Padding="11,5" FontSize="11.5"
+                                                        Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                        Style="{StaticResource IconButtonStyle}" Click="FreeSnapshotStart_Click"/>
+                                                <Button x:Name="FreeSnapshotClear" Content="清空快照" Margin="8,0,0,0" Padding="11,5" FontSize="11.5"
+                                                        Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                        Style="{StaticResource IconButtonStyle}" Click="FreeSnapshotClear_Click"/>
+                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
                                     <Grid Margin="0,4,0,9">
@@ -6743,7 +6752,7 @@
                         <Button x:Name="QueueAddButton" Width="26" Height="28" HorizontalAlignment="Right" Margin="0,0,111,0" Content="＋" FontSize="17"
                             ToolTip="从当前页面选择歌曲加入待播清单" AutomationProperties.Name="添加待播歌曲" Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}" Click="QueueAdd_Click"/>
 <Button x:Name="CacheQueueButton" HorizontalAlignment="Right" Width="32" Height="32" Margin="0,0,71,0" Padding="0" Style="{StaticResource IconButtonStyle}"
-        ToolTip="一键缓存待播清单 · 仅缓存平台允许离线的歌曲" AutomationProperties.Name="一键缓存待播清单" Click="CacheAll_Click">
+        ToolTip="缓存待播清单 · 网易云支持权益期快照，QQ 仅缓存允许离线的歌曲" AutomationProperties.Name="一键缓存待播清单" Click="CacheAll_Click">
     <Path Width="15" Height="15" Stretch="Uniform" Data="M12 3V15 M7 10L12 15 17 10 M3 15V19 Q3 21 5 21H19 Q21 21 21 19V15"
           Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.55" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
 </Button>

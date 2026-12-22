@@ -7,6 +7,7 @@ namespace CloudLitePlayer;
 
 public partial class MainWindow
 {
+    // The historical QqListenWindow name is shared with older builds. Its only remaining provider is NetEase.
     private QqListenWindow? _qqListenWindow;
 
     private async void QqAccess_Click(object sender, RoutedEventArgs e)
