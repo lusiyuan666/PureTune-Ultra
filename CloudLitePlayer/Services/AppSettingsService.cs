@@ -7,6 +7,9 @@ namespace CloudLitePlayer.Services;
 
 public enum FreeListenScope { Off, Platform, Global }
 
+// The key is the existing platform-specific owner hash. No entry means "ask", never "allow".
+public sealed record AutoCacheChoice(bool Playback = false, bool Snapshots = false, bool Deferred = false);
+
 public class AppSettings
 {
     public static string CurrentAppVersion => BuildInfo.Version;
@@ -18,19 +21,23 @@ public class AppSettings
     public FreeListenScope NeteaseFreeListenScope { get; set; } = FreeListenScope.Platform;
     public FreeListenScope QqFreeListenScope { get; set; } = FreeListenScope.Platform;
     public bool ShowFreeListenCountdown { get; set; } = true;
-    public bool NeteaseAutoOfflineCache { get; set; } = true;
-    public bool QqAutoOfflineCache { get; set; } = true;
+    public Dictionary<string, AutoCacheChoice> AutoCacheChoices { get; set; } = [];
+    internal AutoCacheChoice? CacheChoice(string owner) =>
+        owner is { Length: 64 } ? AutoCacheChoices.GetValueOrDefault(owner) : null;
+
+    // Older versions stored platform defaults, including implicit true values. Keep those fields
+    // for round trips only. They cannot express a user's consent for a particular account.
+    public bool NeteaseAutoOfflineCache { get; set; }
+    public bool QqAutoOfflineCache { get; set; }
     public bool KeepSignedIn { get; set; } = true;
-    public bool FreeSnapshotAuto { get; set; } = true;
+    public bool FreeSnapshotAuto { get; set; }
     public int FreeSnapshotLimitMb { get; set; } = FreeSnapshotStore.DefaultLimitMb;
 
-    // Missing per-platform values inherit the user's original choice on upgrade.
+    // Capacity preferences still inherit the earlier shared limit.
     public bool? NeteaseSnapshotAuto { get; set; }
     public bool? QqSnapshotAuto { get; set; }
     public int? NeteaseSnapshotMb { get; set; }
     public int? QqSnapshotMb { get; set; }
-    internal bool SnapshotAuto(MusicSource source) =>
-        (source == MusicSource.QQ ? QqSnapshotAuto : NeteaseSnapshotAuto) ?? FreeSnapshotAuto;
     internal int SnapshotLimit(MusicSource source)
     {
         int? selected = source == MusicSource.QQ ? QqSnapshotMb : NeteaseSnapshotMb;
@@ -293,6 +300,7 @@ public static class AppSettingsService
                 settings.SongLyricOffsetSteps ??= [];
                 settings.SongSweepModes ??= [];
             settings.SourceLocks ??= [];
+            settings.AutoCacheChoices ??= [];
             settings.RecentSync ??= [];
                 // Versions without a unit stored half-seconds. Preserve the
                 // audible delay and save tenths from now on.

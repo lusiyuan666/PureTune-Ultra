@@ -408,7 +408,7 @@ public partial class MainWindow
     private async void SnapshotView_Click(object sender, RoutedEventArgs e)
     {
         var source = SnapshotSource(sender);
-        if (!IsFreeAccount(source) || _clearingFreeSnapshots.Contains(source)) return;
+        if (!HasListenProfile(source) || _clearingFreeSnapshots.Contains(source)) return;
         HideOfflineList();
         _catalogVisible = true;
         _catalogSnapshotSource = source;

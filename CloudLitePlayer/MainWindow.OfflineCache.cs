@@ -17,7 +17,7 @@ public partial class MainWindow
 
     private bool AutoCacheEnabled(MusicSource source) =>
         _settings.SongCacheLimitMb != 0 && FreeListenEnabled(source) &&
-        (source == MusicSource.QQ ? _settings.QqAutoOfflineCache : _settings.NeteaseAutoOfflineCache);
+        CacheChoiceFor(source) is { Deferred: false, Playback: true };
 
     private void InvalidateSongCache()
     {
@@ -49,13 +49,9 @@ public partial class MainWindow
     private void AutoCache_Click(object sender, RoutedEventArgs e)
     {
         var source = ReferenceEquals(sender, QqAutoCache) ? MusicSource.QQ : MusicSource.Netease;
-        if (sender is not CheckBox toggle || !IsFreeAccount(source)) return;
-        if (source == MusicSource.QQ) _settings.QqAutoOfflineCache = toggle.IsChecked == true;
-        else _settings.NeteaseAutoOfflineCache = toggle.IsChecked == true;
-        AppSettingsService.SaveAsync(_settings);
-        _autoCacheTransfer?.Cancel();
-        if (AutoCacheEnabled(source) && _player.IsPlaying && _player.CurrentTrack is { } song)
-            StartAutoCache(song);
+        if (sender is not CheckBox { IsEnabled: true } toggle || !FreeListenEnabled(source)) return;
+        var previous = CacheChoiceFor(source) ?? new AutoCacheChoice();
+        SaveCacheChoice(source, previous with { Playback = toggle.IsChecked == true, Deferred = false });
     }
 
     private void StartAutoCache(TrackItem track)

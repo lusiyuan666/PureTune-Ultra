@@ -761,6 +761,20 @@ internal sealed partial class FreeSnapshotStore : IDisposable
 
     // The shared directory can contain other accounts and unrecognised files.
     // Only remove indexed entries for the owners selected at click time.
+    // Storage management needs only aggregate usage, never other accounts' song lists.
+    internal (string Owner, FreeSnapshotUsage Usage)[] OtherAccountUsage(MusicSource source, string current)
+    {
+        if (source is not (MusicSource.QQ or MusicSource.Netease) || current is not { Length: 64 }) return [];
+        lock (_indexLock)
+        {
+            if (_usage.Count == 0) return [];
+            return _usage.Where(pair => pair.Key.Item1 == source && pair.Key.Item2 != current &&
+                    pair.Key.Item2.Length == 64 && pair.Key.Item2.All(char.IsAsciiHexDigit) && pair.Value.Count > 0)
+                .OrderBy(pair => pair.Key.Item2, StringComparer.Ordinal)
+                .Select(pair => (pair.Key.Item2, pair.Value)).ToArray();
+        }
+    }
+
     internal int ClearFor(OfflineOwners owners)
     {
         if (!IsAvailable) return 0;

@@ -813,6 +813,17 @@
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".42"/></Trigger>
             </Style.Triggers>
         </Style>
+        <DataTemplate x:Key="CacheInviteLabel">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Viewbox Width="14" Height="14" Margin="0,0,5,0">
+                    <Path Data="M3 17 Q5 14 5 10 V9 A7 7 0 1 1 19 9 V10 Q19 14 21 17 Z M9 20 Q12 24 15 20"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Viewbox>
+                <TextBlock Text="缓存提醒" FontSize="11.5" VerticalAlignment="Center" FontWeight="Medium"
+                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+            </StackPanel>
+        </DataTemplate>
     </Window.Resources>
 
     <Grid x:Name="RootGrid" Background="#0A0A0E">
@@ -2427,6 +2438,11 @@
                     <Grid>
                         <Border CornerRadius="15" BorderBrush="{DynamicResource GlassReturnEdge}" BorderThickness="1" IsHitTestVisible="False"/>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,2">
+                            <Button x:Name="CacheInviteBadge" Visibility="Collapsed" Height="26" Padding="7,0" Margin="0,0,3,0"
+                                    Content="缓存提醒" ContentTemplate="{StaticResource CacheInviteLabel}"
+                                    Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource IconButtonStyle}"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" AutomationProperties.Name="自动缓存提醒"
+                                    Click="CacheInviteBadge_Click"/>
                             <Button x:Name="FreeListenBadge" Visibility="Collapsed" Height="26" Margin="0,0,3,0" Padding="7,0"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Style="{StaticResource IconButtonStyle}"
                                     Click="FreeListenRetry_Click" AutomationProperties.Name="免费听状态，点击重新检测">
@@ -4349,6 +4365,13 @@
                         Background="{DynamicResource LyricShade}" BorderBrush="#26FFFFFF" BorderThickness="1"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="LyricsCacheInviteBadge" Height="26" Padding="7,0" Margin="0,0,3,0"
+                                Content="缓存提醒" ContentTemplate="{StaticResource CacheInviteLabel}"
+                                Foreground="{DynamicResource LyricInk}" Style="{StaticResource IconButtonStyle}"
+                                Visibility="{Binding Visibility, ElementName=CacheInviteBadge}"
+                                ToolTip="{Binding ToolTip, ElementName=CacheInviteBadge}"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True" AutomationProperties.Name="自动缓存提醒"
+                                Click="CacheInviteBadge_Click"/>
                         <Button Width="30" Height="26" ToolTip="最小化"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True"
                                 Style="{StaticResource IconButtonStyle}" Click="Minimize_Click">
@@ -4525,17 +4548,17 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="切歌后立即定位" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="新歌加载时就能点击进度条。改点多次也会从最后选的位置开始播放。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="自动缓存先询问" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="非会员账号首次使用时，两种自动缓存都保持关闭。选择「开启缓存」后才会按当前账号的偏好执行。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="QQ 音质分开选" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="臻品母带、臻品音质和臻品全景声可单独选择。选母带时，缺少母带会先尝试臻品音质。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="右上角保留提醒" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="选「稍后决定」或按 Esc，可从右上角的「缓存提醒」重新打开。选「不开启」后不再询问。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="下载与缓存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="右键单曲可下载或缓存，也可一键缓存列表中允许离线的歌曲。在设置的「下载与缓存」里查看和播放。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="会员也能管理缓存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="会员期间自动关闭该平台的免费听歌。进入「偏好设置 → 免费听歌」，仍可查看本机占用、清理缓存和调整上限。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="两平台各自设置" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="QQ 音乐与网易云分别判断收听权限，各自保存提醒偏好。修复了部分网易云标准音质歌曲无法播放的问题。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="换号保留原有缓存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="QQ 音乐和网易云按账号记住选择。历史账号仅显示数量和大小，清理前需要再次确认。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -5466,7 +5489,7 @@
                                             BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1" Background="{DynamicResource ThemeSettingsCardBrush}">
                                         <StackPanel>
                                             <TextBlock Text="免费听歌" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="选择提醒显示的范围。关闭后也会停止该平台的后台检测。"
+                                            <TextBlock Text="提醒可按平台设置。会员期间仍可查看和清理本机缓存。"
                                                        TextWrapping="Wrap" FontSize="11.5" Margin="0,4,0,8" LineHeight="17" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                             <DockPanel x:Name="NeteaseFreeListenRow" Margin="0,3" Visibility="Collapsed">
                                                 <Border DockPanel.Dock="Right" Background="{DynamicResource ThemeSurfaceBrush}" Padding="2" CornerRadius="11">
@@ -5476,7 +5499,11 @@
                                                         <Button Content="关闭" Tag="Off" AutomationProperties.Name="网易云音乐免费听提醒，关闭" FontSize="11.5" Padding="7,4" Style="{StaticResource IconButtonStyle}" Click="FreeListenSetting_Click"/>
                                                     </UniformGrid>
                                                 </Border>
-                                                <TextBlock Text="网易云音乐" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                                    <TextBlock Text="网易云音乐" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                    <TextBlock x:Name="NeteaseMemberNotice" Text="会员 · 已自动关闭" Visibility="Collapsed"
+                                                               FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                                </StackPanel>
                                             </DockPanel>
                                             <DockPanel x:Name="QqFreeListenRow" Margin="0,3" Visibility="Collapsed">
                                                 <Border DockPanel.Dock="Right" Background="{DynamicResource ThemeSurfaceBrush}" Padding="2" CornerRadius="11">
@@ -5486,7 +5513,11 @@
                                                         <Button Content="关闭" Tag="Off" AutomationProperties.Name="QQ 音乐免费听提醒，关闭" FontSize="11.5" Padding="7,4" Style="{StaticResource IconButtonStyle}" Click="FreeListenSetting_Click"/>
                                                     </UniformGrid>
                                                 </Border>
-                                                <TextBlock Text="QQ 音乐" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                                    <TextBlock Text="QQ 音乐" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                    <TextBlock x:Name="QqMemberNotice" Text="会员 · 已自动关闭" Visibility="Collapsed"
+                                                               FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                                </StackPanel>
                                             </DockPanel>
                                             <Border Height="1" Margin="0,8,0,10" Background="{DynamicResource ThemeBorderBrush}"/>
                                             <Grid>
@@ -5500,7 +5531,7 @@
                                             </Grid>
                                             <Border Height="1" Margin="0,10,0,9" Background="{DynamicResource ThemeBorderBrush}"/>
                                             <TextBlock Text="免费模式自动缓存" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="自动缓存当前和接下来允许保存的歌曲。关闭对应平台的提醒或自动缓存后，停止该平台的自动任务。"
+                                            <TextBlock Text="每个账号首次使用时先询问。开启后缓存当前和接下来允许保存的歌曲，关闭该平台免费听歌会暂停自动缓存。"
                                                        TextWrapping="Wrap" FontSize="11" Margin="0,3,0,4" LineHeight="16" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                             <Grid x:Name="NeteaseAutoCacheRow" Visibility="Collapsed" Margin="0,5,0,1">
                                                 <TextBlock Text="网易云音乐" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}"/>
@@ -5521,10 +5552,22 @@
                                                             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.42"/></Trigger>
                                                         </Style.Triggers>
                                                     </Style>
+                                                    <DataTemplate x:Key="SnapshotHistoryRow">
+                                                        <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ThemeBorderBrush}" Margin="0,5,0,0">
+                                                            <DockPanel Margin="0,6,0,0">
+                                                                <Button DockPanel.Dock="Right" Content="{Binding Action}" Margin="8,0,0,0"
+                                                                        ToolTip="仅移除此历史账号在本机的快照，无法撤销"
+                                                                        AutomationProperties.Name="{Binding ActionName}" Click="FreeSnapshotClear_Click"
+                                                                        Style="{StaticResource SnapshotAction}"/>
+                                                                <TextBlock Text="{Binding Summary}" FontSize="11.5" TextWrapping="Wrap"
+                                                                           Foreground="{DynamicResource ThemeTextSecondary}" VerticalAlignment="Center"/>
+                                                            </DockPanel>
+                                                        </Border>
+                                                    </DataTemplate>
                                                 </StackPanel.Resources>
                                                 <Border Height="1" Margin="0,12,0,10" Background="{DynamicResource ThemeBorderBrush}"/>
                                                 <TextBlock Text="权益期快照缓存" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                                <TextBlock Text="各平台单独管理。开启自动缓存后，确认能完整播放时会缓存待播清单和歌单。调低上限后，下次缓存时会优先清理该平台当前账号最久未用的快照。"
+                                                <TextBlock Text="自动缓存需先确认，可单独关闭。调低上限后，下次缓存时会先清理当前账号最久未用的快照。"
                                                            TextWrapping="Wrap" FontSize="11" Margin="0,3,0,4" LineHeight="16" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                                 <Border x:Name="NeteaseSnapshotCard" Background="{DynamicResource ThemeHoverBrush}" CornerRadius="14" Padding="12,10" Margin="0,6,0,0">
                                                     <StackPanel>
@@ -5549,6 +5592,8 @@
                                                             <Button x:Name="NeteaseSnapshotClear" Tag="Netease" Content="清理" Margin="0,3,0,0" ToolTip="仅清理网易云音乐当前账号的权益快照"
                                                                     Click="FreeSnapshotClear_Click" Style="{StaticResource SnapshotAction}"/>
                                                         </WrapPanel>
+                                                        <ItemsControl x:Name="NeteaseSnapshotHistory" Visibility="Collapsed"
+                                                                      ItemTemplate="{StaticResource SnapshotHistoryRow}" Margin="0,3,0,0"/>
                                                     </StackPanel>
                                                 </Border>
                                                 <Border x:Name="QqSnapshotCard" Background="{DynamicResource ThemeHoverBrush}" CornerRadius="14" Padding="12,10" Margin="0,6,0,0">
@@ -5574,6 +5619,8 @@
                                                             <Button x:Name="QqSnapshotClear" Tag="Qq" Content="清理" Margin="0,3,0,0" ToolTip="仅清理QQ 音乐当前账号的权益快照"
                                                                     Click="FreeSnapshotClear_Click" Style="{StaticResource SnapshotAction}"/>
                                                         </WrapPanel>
+                                                        <ItemsControl x:Name="QqSnapshotHistory" Visibility="Collapsed"
+                                                                      ItemTemplate="{StaticResource SnapshotHistoryRow}" Margin="0,3,0,0"/>
                                                     </StackPanel>
                                                 </Border>
                                             </StackPanel>
@@ -7098,6 +7145,41 @@
         </Grid>
 
         <!-- In-app only: no focus-stealing popup while the player is in the background. -->
+        <Border x:Name="CacheInviteCard" Visibility="Collapsed" Width="326" HorizontalAlignment="Right"
+                VerticalAlignment="Top" Margin="0,54,16,0" CornerRadius="19" Padding="17,14"
+                Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
+                BorderThickness="1" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                AutomationProperties.LiveSetting="Polite" AutomationProperties.LabeledBy="{Binding ElementName=CacheInviteHeading}">
+            <Border.RenderTransform><TranslateTransform x:Name="CacheInviteSlide"/></Border.RenderTransform>
+            <StackPanel>
+                <DockPanel>
+                    <Border DockPanel.Dock="Left" Background="{DynamicResource ThemeAccentSoftBrush}"
+                            Height="26" Width="26" CornerRadius="9" Margin="0,0,9,0">
+                        <Viewbox Width="15" Height="15">
+                            <Path Data="M12 2 V14 M7 9 L12 14 L17 9 M3 14 V18 Q3 21 6 21 H18 Q21 21 21 18 V14"
+                                  Stroke="{DynamicResource ThemeAccentBrush}" StrokeThickness="2"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                        </Viewbox>
+                    </Border>
+                    <TextBlock x:Name="CacheInviteHeading" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="15"
+                               VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                </DockPanel>
+                <TextBlock x:Name="CacheInviteDetails" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,10,0,5"
+                           TextWrapping="Wrap" FontSize="12.5" LineHeight="20"/>
+                <TextBlock x:Name="CacheInviteFootnote" Foreground="{DynamicResource ThemeTextSecondary}"
+                           TextWrapping="Wrap" FontSize="11.5" LineHeight="18"/>
+                <DockPanel Margin="0,13,0,0" LastChildFill="False">
+                    <Button x:Name="CacheInviteLater" DockPanel.Dock="Left" Style="{StaticResource IconButtonStyle}"
+                            Foreground="{DynamicResource ThemeTextSecondary}" Content="稍后决定" Padding="6,8" FontSize="12"
+                            ToolTip="保持关闭，可从右上角「缓存提醒」重新打开" Click="CacheInvite_Click"/>
+                    <Button x:Name="CacheInviteAllow" DockPanel.Dock="Right" Style="{StaticResource AccentButtonStyle}"
+                            Content="开启缓存" Padding="15,8" FontSize="12" Click="CacheInvite_Click"/>
+                    <Button x:Name="CacheInviteDeny" DockPanel.Dock="Right" Style="{StaticResource IconButtonStyle}"
+                            Content="不开启" Background="{DynamicResource ThemeHoverBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                            Margin="0,0,8,0" Padding="13,8" FontSize="12" Click="CacheInvite_Click"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
         <Border x:Name="FreeListenCard" Visibility="Collapsed" Width="312" HorizontalAlignment="Right"
                 VerticalAlignment="Top" Margin="0,54,16,0" CornerRadius="19" Padding="17,14"
                 Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"

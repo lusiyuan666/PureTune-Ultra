@@ -49,13 +49,17 @@ public partial class MainWindow
         _ => FreeListenScope.Off
     };
 
-    private bool IsFreeAccount(MusicSource source) => source switch
+    // A confirmed account may manage its local storage even when it has a subscription.
+    private bool HasListenProfile(MusicSource source) => source switch
     {
-        MusicSource.QQ => _qq.HasHomeProfile && _qq.MembershipKnown && !_qq.IsVip &&
+        MusicSource.QQ => _qq.HasHomeProfile && _qq.MembershipKnown &&
             !_qq.NeedsLogin && _qq.HasCookie && _qq.AccountId.Length > 0,
-        MusicSource.Netease => _api.CurrentUser is { IsLoggedIn: true, MembershipKnown: true, VipType: 0 },
+        MusicSource.Netease => _api.CurrentUser is { IsLoggedIn: true, MembershipKnown: true },
         _ => false
     };
+
+    private bool IsFreeAccount(MusicSource source) => HasListenProfile(source) &&
+        (source == MusicSource.QQ ? !_qq.IsVip : _api.CurrentUser.VipType == 0);
 
     private bool FreeListenEnabled(MusicSource source) =>
         ScopeFor(source) is FreeListenScope.Platform or FreeListenScope.Global && IsFreeAccount(source);
@@ -88,7 +92,7 @@ public partial class MainWindow
     private void UpdateFreeListenSettings()
     {
         if (FreeListenSettings == null || _isReallyExiting) return;
-        bool qq = IsFreeAccount(MusicSource.QQ), netease = IsFreeAccount(MusicSource.Netease);
+        bool qq = HasListenProfile(MusicSource.QQ), netease = HasListenProfile(MusicSource.Netease);
         FreeListenSettings.Visibility = qq || netease ? Visibility.Visible : Visibility.Collapsed;
         QqFreeListenRow.Visibility = qq ? Visibility.Visible : Visibility.Collapsed;
         NeteaseFreeListenRow.Visibility = netease ? Visibility.Visible : Visibility.Collapsed;
@@ -96,18 +100,23 @@ public partial class MainWindow
         QqAutoCacheRow.Visibility = qq ? Visibility.Visible : Visibility.Collapsed;
         NeteaseAutoCache.IsEnabled = _settings.SongCacheLimitMb != 0 && FreeListenEnabled(MusicSource.Netease);
         QqAutoCache.IsEnabled = _settings.SongCacheLimitMb != 0 && FreeListenEnabled(MusicSource.QQ);
-        NeteaseAutoCache.IsChecked = NeteaseAutoCache.IsEnabled && _settings.NeteaseAutoOfflineCache;
-        QqAutoCache.IsChecked = QqAutoCache.IsEnabled && _settings.QqAutoOfflineCache;
-        FreeListenCountdownBox.IsChecked = _settings.ShowFreeListenCountdown;
+        NeteaseAutoCache.IsChecked = AutoCacheEnabled(MusicSource.Netease);
+        QqAutoCache.IsChecked = AutoCacheEnabled(MusicSource.QQ);
         FreeListenCountdownBox.IsEnabled = FreeListenEnabled(MusicSource.Netease) || FreeListenEnabled(MusicSource.QQ);
-        if (qq) Paint(QqFreeListenOptions, _settings.QqFreeListenScope);
-        if (netease) Paint(NeteaseFreeListenOptions, _settings.NeteaseFreeListenScope);
+        FreeListenCountdownBox.IsChecked = FreeListenCountdownBox.IsEnabled && _settings.ShowFreeListenCountdown;
+        Paint(MusicSource.QQ, QqFreeListenOptions, QqMemberNotice);
+        Paint(MusicSource.Netease, NeteaseFreeListenOptions, NeteaseMemberNotice);
         FreeSnapshotPanel.Visibility = qq || netease ? Visibility.Visible : Visibility.Collapsed;
         UpdateFreeSnapshotUi();
         if (_snapshotIssues.Count > 0) QueueBadgeRefresh();
 
-        void Paint(UniformGrid group, FreeListenScope selected)
+        void Paint(MusicSource source, UniformGrid group, TextBlock notice)
         {
+            bool free = IsFreeAccount(source);
+            // Display the effective state without overwriting the user's non-member preference.
+            var selected = free ? ScopeFor(source) : FreeListenScope.Off;
+            group.IsEnabled = free;
+            notice.Visibility = HasListenProfile(source) && !free ? Visibility.Visible : Visibility.Collapsed;
             foreach (Button option in group.Children)
             {
                 bool active = option.Tag as string == selected.ToString();
@@ -162,6 +171,7 @@ public partial class MainWindow
 
     private void FreeListenCountdown_Click(object sender, RoutedEventArgs e)
     {
+        if (!FreeListenCountdownBox.IsEnabled) return;
         _settings.ShowFreeListenCountdown = FreeListenCountdownBox.IsChecked == true;
         AppSettingsService.SaveAsync(_settings);
         RefreshFreeListenBadge();
@@ -260,6 +270,7 @@ public partial class MainWindow
         }
         RefreshFreeListenBadge();
         var card = CanShowFreeListen ? SelectFreeListenRun(r => r.Heading != null && !r.Dismissed) : null;
+        if (RenderCacheInvite(card != null)) card = null;
         bool opening = card != null && _cardOwner != card;
         _cardOwner = card;
         if (card == null)

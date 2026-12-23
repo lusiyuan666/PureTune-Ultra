@@ -323,17 +323,39 @@ internal static class FreeSnapshotChecks
         using var reopened = new FreeSnapshotStore(root, temp);
         Require(reopened.UsageFor(new(first, qOwner)).Bytes == 2L * audio.Length &&
             reopened.UsageFor(qqScope).Count == 1 && reopened.HeadersRead == 0, "scoped totals after reopening");
+        var history = reopened.OtherAccountUsage(ne, first);
+        Require(history.Length == 1 && history[0].Owner == second && history[0].Usage == reopened.UsageFor(neOther) &&
+            reopened.OtherAccountUsage(qq, qOwner).Length == 0 && reopened.OtherAccountUsage(qq, "guest").Length == 0 &&
+            reopened.OtherAccountUsage(ne, "guest").Length == 0, "storage summaries are scoped and exclude current user");
+        var third = FreeSnapshotStore.ScopeOwner(ne, "third");
+        var past = reopened.OtherAccountUsage(ne, third);
+        Require(past.Length == 2 && past.Select(row => row.Owner).ToHashSet().SetEquals([first, second]) &&
+            past.All(row => row.Usage.Count == 1 && row.Usage.Bytes == audio.Length) &&
+            reopened.HeadersRead == 0, "separate historical storage totals without rescanning songs");
         Require(reopened.ClearFor(qqScope) == 0 && reopened.UsageFor(neScope).Count == 1 &&
             reopened.UsageFor(neOther).Count == 1 && reopened.UsageFor(qqScope).Count == 0, "only QQ clear");
         Require(reopened.ClearFor(neScope) == 0 && reopened.UsageFor(neOther).Count == 1,
             "only current Netease clear");
-        var legacy = new AppSettings { FreeSnapshotAuto = false, FreeSnapshotLimitMb = 5120 };
-        Require(!legacy.SnapshotAuto(qq) && !legacy.SnapshotAuto(ne) &&
-            legacy.SnapshotLimit(ne) == 5120 && legacy.SnapshotLimit(qq) == 5120, "legacy inheritance");
-        legacy.QqSnapshotAuto = true;
+        Require(reopened.OtherAccountUsage(ne, third) is [{ Owner: var remaining }] && remaining == second &&
+            reopened.OtherAccountUsage(qq, first).Length == 0, "historical storage reflects only surviving local files");
+        var legacy = new AppSettings
+        {
+            FreeSnapshotAuto = true, FreeSnapshotLimitMb = 5120,
+            QqAutoOfflineCache = true, NeteaseAutoOfflineCache = true, QqSnapshotAuto = true
+        };
+        Require(legacy.CacheChoice(first) == null && legacy.CacheChoice(second) == null &&
+            legacy.SnapshotLimit(ne) == 5120 && legacy.SnapshotLimit(qq) == 5120, "old defaults never authorize caching");
+        legacy.AutoCacheChoices[first] = new AutoCacheChoice(Playback: true);
+        legacy.AutoCacheChoices[second] = new AutoCacheChoice(Deferred: true);
         legacy.NeteaseSnapshotMb = 1024;
-        Require(legacy.SnapshotAuto(qq) && !legacy.SnapshotAuto(ne) && legacy.SnapshotLimit(ne) == 1024 &&
-            legacy.SnapshotLimit(qq) == 5120, "independent switches and size");
+        var reloaded = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(
+            System.Text.Json.JsonSerializer.Serialize(legacy))!;
+        Require(reloaded.CacheChoice(first) is { Playback: true, Snapshots: false } &&
+            reloaded.CacheChoice(second) is { Playback: false, Snapshots: false, Deferred: true } &&
+            reloaded.CacheChoice(third) == null && reloaded.CacheChoice(qOwner) == null &&
+            reloaded.CacheChoice("guest") == null &&
+            reloaded.SnapshotLimit(ne) == 1024 && reloaded.SnapshotLimit(qq) == 5120,
+            "cache consent survives restart and never crosses accounts");
         Console.WriteLine("PASS platform-scoped usage, limits, eviction, catalogue, clear, legacy settings and restart");
     }
 

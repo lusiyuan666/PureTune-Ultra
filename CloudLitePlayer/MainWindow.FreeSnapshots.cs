@@ -165,7 +165,7 @@ public partial class MainWindow
     private bool _freeSnapshotOwnersInitialized;
     private int _qqSnapshotRevision, _neSnapshotRevision;
     private readonly HashSet<MusicSource> _clearingFreeSnapshots = [];
-    private readonly Dictionary<MusicSource, (string Owner, long Deadline)> _clearConfirmation = [];
+    private readonly Dictionary<MusicSource, (string Viewer, string Owner, FreeSnapshotUsage Usage, long Deadline)> _clearConfirmation = [];
 
     private int SnapshotRevision(MusicSource source) => source == MusicSource.QQ
         ? Volatile.Read(ref _qqSnapshotRevision) : Volatile.Read(ref _neSnapshotRevision);
@@ -258,12 +258,51 @@ public partial class MainWindow
     private OfflineOwners SnapshotSettingsOwners()
     {
         var owners = SnapshotOwners();
-        return new(IsFreeAccount(MusicSource.Netease) ? owners.Netease : "guest",
-            IsFreeAccount(MusicSource.QQ) ? owners.Qq : "guest");
+        return new(HasListenProfile(MusicSource.Netease) ? owners.Netease : "guest",
+            HasListenProfile(MusicSource.QQ) ? owners.Qq : "guest");
     }
 
     private static MusicSource SnapshotSource(object sender) => sender is FrameworkElement { Tag: "Qq" }
         ? MusicSource.QQ : MusicSource.Netease;
+
+    private static string UsageLabel(FreeSnapshotUsage usage)
+    {
+        string size = usage.Bytes >= 1073741824L
+            ? $"{usage.Bytes / 1073741824d:0.00} GB" : $"{usage.Bytes / 1048576d:0.0} MB";
+        return $"{usage.Count} 首 · {size}";
+    }
+
+    private sealed record SnapshotHistoryRow(MusicSource Source, string Viewer, string Owner,
+        FreeSnapshotUsage Usage, string Label, bool Confirm)
+    {
+        public string Summary => $"{Label} · {UsageLabel(Usage)}" + (Confirm ? " · 清理后无法恢复" : "");
+        public string Action => Confirm ? "确认清理" : "清理历史缓存";
+        public string ActionName => $"{SnapshotBrand(Source)}{Label}，{Action}";
+        public override string ToString() => Summary;
+    }
+
+    private bool ClearPending(MusicSource source, string viewer, string owner, FreeSnapshotUsage usage) =>
+        _clearConfirmation.TryGetValue(source, out var pending) && pending.Viewer == viewer &&
+        pending.Owner == owner && (viewer == owner || pending.Usage == usage) &&
+        Environment.TickCount64 < pending.Deadline;
+
+    private void UpdateSnapshotHistory(ItemsControl panel, MusicSource source, string viewer, bool enabled)
+    {
+        var other = _freeSnapshots.OtherAccountUsage(source, viewer);
+        if (other.Length == 0)
+        {
+            panel.ItemsSource = null;
+            panel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var rows = other.Select((entry, i) => new SnapshotHistoryRow(source, viewer, entry.Owner, entry.Usage,
+            other.Length == 1 ? "历史账号" : $"历史账号 {i + 1}",
+            ClearPending(source, viewer, entry.Owner, entry.Usage))).ToArray();
+        if (panel.ItemsSource is not SnapshotHistoryRow[] previous || !previous.SequenceEqual(rows))
+            panel.ItemsSource = rows;
+        panel.IsEnabled = enabled;
+        panel.Visibility = Visibility.Visible;
+    }
 
     private void UpdateFreeSnapshotUi()
     {
@@ -277,18 +316,25 @@ public partial class MainWindow
         void Render(MusicSource source, Border card, CheckBox auto, TextBlock status, Button start, Button view,
             Button clear, TextBox limit, Button apply)
         {
-            bool free = IsFreeAccount(source);
-            card.Visibility = free ? Visibility.Visible : Visibility.Collapsed;
-            if (!free) return;
+            var history = source == MusicSource.QQ ? QqSnapshotHistory : NeteaseSnapshotHistory;
             string owner = owners.For(source);
+            card.Visibility = owner != "guest" ? Visibility.Visible : Visibility.Collapsed;
+            if (owner == "guest")
+            {
+                _clearConfirmation.Remove(source);
+                history.ItemsSource = null;
+                history.Visibility = Visibility.Collapsed;
+                return;
+            }
             bool clearing = _clearingFreeSnapshots.Contains(source);
-            bool available = _freeSnapshots.IsAvailable && owner != "guest" && !clearing;
+            bool available = _freeSnapshots.IsAvailable && _freeSnapshots.Ready.IsCompletedSuccessfully && !clearing;
+            UpdateSnapshotHistory(history, source, owner, available);
             bool enabled = available && FreeListenEnabled(source);
             _freeSnapshotRuns.TryGetValue(source, out var active);
-            bool running = active != null && active.Owner == owner;
+            bool running = enabled && active != null && active.Owner == owner;
             var usage = _freeSnapshots.UsageFor(OfflineOwners.Only(source, owner));
             auto.IsEnabled = enabled;
-            auto.IsChecked = _settings.SnapshotAuto(source);
+            auto.IsChecked = enabled && SnapshotAutoEnabled(source);
             int mb = _settings.SnapshotLimit(source);
             if (!Equals(limit.Tag, mb))
             {
@@ -299,14 +345,13 @@ public partial class MainWindow
             start.Content = running ? "停止缓存" : "立即缓存";
             start.IsEnabled = enabled && (active == null || running && !active.Stop.IsCancellationRequested);
             view.IsEnabled = clear.IsEnabled = available && usage.Count > 0;
-            clear.Content = _clearConfirmation.TryGetValue(source, out var confirm) && confirm.Owner == owner &&
-                Environment.TickCount64 < confirm.Deadline ? "确认清理" : "清理";
-            var size = usage.Bytes >= 1073741824L ? $"{usage.Bytes / 1073741824d:0.00} GB" : $"{usage.Bytes / 1048576d:0.0} MB";
-            string summary = $"已缓存 {usage.Count} 首 · {size}";
+            clear.Content = ClearPending(source, owner, owner, usage) ? "确认清理" : "清理";
+            string summary = $"当前账号 · {UsageLabel(usage)}";
             if (!_freeSnapshots.IsAvailable) status.Text = FreeSnapshotStore.UnavailableMessage;
-            else if (clearing) status.Text = "正在清理当前账号的快照…";
+            else if (clearing) status.Text = "正在清理所选账号的快照…";
             else if (!_freeSnapshots.Ready.IsCompleted) status.Text = "正在读取本地索引…";
-            else if (active == null || !running) status.Text = enabled ? summary : $"{summary} · 免费听歌已关闭";
+            else if (active == null || !running)
+                status.Text = enabled || !IsFreeAccount(source) ? summary : $"{summary} · 免费听歌已关闭";
             else
             {
                 var parts = new List<string> { summary, active.Total == 0 ? "正在收集曲目…" : $"已处理 {active.Completed}/{active.Total}" };
@@ -323,23 +368,16 @@ public partial class MainWindow
     private void FreeSnapshotAuto_Click(object sender, RoutedEventArgs e)
     {
         var source = SnapshotSource(sender);
-        if (!FreeListenEnabled(source) || sender is not CheckBox box) return;
-        bool enabled = box.IsChecked == true;
-        if (source == MusicSource.QQ) _settings.QqSnapshotAuto = enabled;
-        else _settings.NeteaseSnapshotAuto = enabled;
-        AppSettingsService.SaveAsync(_settings);
-        if (!enabled && _freeSnapshotRuns.TryGetValue(source, out var active) && active.Automatic)
-            CancelFreeSnapshot(source);
-        if (enabled && _freeListenRuns.TryGetValue(source, out var run) && run.Confirmed && !run.Probe.Track.OfflineOnly)
-            EnsureAutoFreeSnapshot(source, run.Probe.Track);
-        UpdateFreeSnapshotUi();
+        if (sender is not CheckBox { IsEnabled: true } box || !FreeListenEnabled(source)) return;
+        var previous = CacheChoiceFor(source) ?? new AutoCacheChoice();
+        SaveCacheChoice(source, previous with { Snapshots = box.IsChecked == true, Deferred = false });
     }
 
     private void SnapshotLimit_Click(object sender, RoutedEventArgs e)
     {
         var source = SnapshotSource(sender);
         var box = source == MusicSource.QQ ? QqSnapshotLimit : NeteaseSnapshotLimit;
-        if (!IsFreeAccount(source) || _freeSnapshotRuns.ContainsKey(source) || _clearingFreeSnapshots.Contains(source)) return;
+        if (!HasListenProfile(source) || _freeSnapshotRuns.ContainsKey(source) || _clearingFreeSnapshots.Contains(source)) return;
         if (!decimal.TryParse(box.Text.Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var gb) ||
             gb < 0.25m || gb > FreeSnapshotStore.MaximumLimitMb / 1024m)
         {
@@ -358,6 +396,7 @@ public partial class MainWindow
     private void FreeSnapshotStart_Click(object sender, RoutedEventArgs e)
     {
         var source = SnapshotSource(sender);
+        if (!FreeListenEnabled(source)) return;
         if (_freeSnapshotRuns.ContainsKey(source))
         {
             CancelFreeSnapshot(source);
@@ -372,31 +411,40 @@ public partial class MainWindow
 
     private async void FreeSnapshotClear_Click(object sender, RoutedEventArgs e)
     {
-        var source = SnapshotSource(sender);
-        if (_clearingFreeSnapshots.Contains(source) || _isReallyExiting || !_freeSnapshots.IsAvailable) return;
-        string owner = SnapshotSettingsOwners().For(source);
-        var scope = OfflineOwners.Only(source, owner);
+        if (sender is not Button button || !_isSettingsOpen || _isReallyExiting || !_freeSnapshots.IsAvailable) return;
+        var history = button.DataContext as SnapshotHistoryRow;
+        if (history == null && button != QqSnapshotClear && button != NeteaseSnapshotClear) return;
+        var source = history?.Source ?? SnapshotSource(sender);
+        if (_clearingFreeSnapshots.Contains(source)) return;
+        string viewer = SnapshotSettingsOwners().For(source);
+        if (viewer == "guest") return;
+        string target = history?.Owner ?? viewer;
+        var scope = OfflineOwners.Only(source, target);
         var usage = _freeSnapshots.UsageFor(scope);
-        if (owner == "guest" || usage.Count == 0) return;
-        if (!_clearConfirmation.Remove(source, out var pending) || pending.Owner != owner ||
-            Environment.TickCount64 >= pending.Deadline)
+        if (usage.Count == 0 || history != null &&
+            (viewer != history.Viewer || target == viewer || history.Usage != usage)) return;
+
+        // One pending confirmation per platform, bound to both the session and the target.
+        string label = history?.Label ?? "当前账号";
+        if (!ClearPending(source, viewer, target, usage) || history is { Confirm: false })
         {
-            _clearConfirmation[source] = (owner, Environment.TickCount64 + 6000);
+            _clearConfirmation[source] = (viewer, target, usage, Environment.TickCount64 + 6000);
             UpdateFreeSnapshotUi();
-            ShowToast($"再次点击将清理{SnapshotBrand(source)}当前账号的 {usage.Count} 首快照");
+            ShowToast($"再次点击将清理{SnapshotBrand(source)}{label}的 {usage.Count} 首本机快照");
             await Task.Delay(6100);
             UpdateFreeSnapshotUi();
             return;
         }
+        _clearConfirmation.Remove(source);
         _clearingFreeSnapshots.Add(source);
         try
         {
-            CancelFreeSnapshot(source);
+            if (history == null) CancelFreeSnapshot(source);
             UpdateFreeSnapshotUi();
             int failed = await Task.Run(() => _freeSnapshots.ClearFor(scope));
-            if (_isReallyExiting || owner != SnapshotSettingsOwners().For(source)) return;
-            InvalidateSnapshots(source);
-            ShowToast(failed == 0 ? $"已清空{SnapshotBrand(source)}当前账号的快照" : $"有 {failed} 首未能清理，请稍后重试");
+            if (_isReallyExiting || viewer != SnapshotSettingsOwners().For(source)) return;
+            if (history == null) InvalidateSnapshots(source);
+            ShowToast(failed == 0 ? $"已清空{SnapshotBrand(source)}{label}的本机快照" : $"有 {failed} 首未能清理，请稍后重试");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
@@ -412,7 +460,7 @@ public partial class MainWindow
 
     private void EnsureAutoFreeSnapshot(MusicSource source, TrackItem? trigger)
     {
-        if (!_settings.SnapshotAuto(source) || !FreeListenEnabled(source) || _isReallyExiting) return;
+        if (!SnapshotAutoEnabled(source) || _isReallyExiting) return;
         StartFreeSnapshot(source, trigger, automatic: true);
     }
 
@@ -430,7 +478,7 @@ public partial class MainWindow
             return false;
         }
         string owner = SnapshotOwners().For(source);
-        if (owner == "guest") return false;
+        if (owner == "guest" || (automatic && !SnapshotAutoEnabled(source))) return false;
         string autoKey = SnapshotAutoKey(source, owner);
         lock (_freeSnapshotAutoLock)
         {
@@ -630,7 +678,7 @@ public partial class MainWindow
                 try { await Task.WhenAll(run.Extras); } catch (Exception) { /* Already stopped. */ }
             }
             run.WasCancelled = ct.IsCancellationRequested;
-            if (run.Visible && !_isReallyExiting && run.Owner == SnapshotSettingsOwners().For(source))
+            if (run.Visible && !_isReallyExiting && FreeListenEnabled(source) && run.Owner == SnapshotOwners().For(source))
                 _cacheReports[source] = CacheReport.From(run);
             if (_freeSnapshotRuns.TryGetValue(source, out var current) && ReferenceEquals(current, run))
                 _freeSnapshotRuns.Remove(source);
@@ -643,7 +691,8 @@ public partial class MainWindow
             {
                 UpdateFreeSnapshotUi();
                 if (_catalogVisible) _ = RefreshOfflineListAsync();
-                if (!_clearingFreeSnapshots.Contains(source) && !ct.IsCancellationRequested && owner == SnapshotSettingsOwners().For(source))
+                if (!_clearingFreeSnapshots.Contains(source) && !ct.IsCancellationRequested &&
+                    FreeListenEnabled(source) && owner == SnapshotOwners().For(source))
                 {
                     if (run.ExplicitTargets != null)
                     {

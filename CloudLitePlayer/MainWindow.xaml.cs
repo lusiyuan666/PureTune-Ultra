@@ -250,6 +250,7 @@ public partial class MainWindow : Window
         AsyncImage.CacheService = _imageCache;
         InitializeComponent();
         InitializeCacheSettings();
+        InitializeCacheInvite();
         LyricsItemsControl.ApplyTemplate();
         LyricsScrollViewer = (ScrollViewer)LyricsItemsControl.Template.FindName("Viewport", LyricsItemsControl);
         _lyricRows = (VirtualizingStackPanel)LyricsItemsControl.Template.FindName("Rows", LyricsItemsControl);
@@ -11381,6 +11382,7 @@ public partial class MainWindow : Window
         else if (LyricsMatchPopup.IsOpen) LyricsMatchPopup.IsOpen = false;
         else if (SweepPopup.IsOpen) SweepPopup.IsOpen = false;
         else if (LyricTimingPopup.IsOpen) LyricTimingPopup.IsOpen = false;
+        else if (CacheInviteCard.IsVisible) ResolveCacheInvite(CacheInviteLater);
         else if (SearchSuggestPopup.IsOpen || (_suggestCts != null && SearchBox.IsKeyboardFocusWithin)) DismissSearchSuggestions();
         else return false;
         return true;

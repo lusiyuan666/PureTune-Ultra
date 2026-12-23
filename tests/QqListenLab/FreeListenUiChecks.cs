@@ -232,6 +232,109 @@ public partial class MainWindow
             Console.WriteLine($"PASS offline covers for QQ and Netease, aligned titles at {starts[0]}");
             SettingsOverlay.Visibility = Visibility.Visible;
             _isSettingsOpen = true;
+            // Same-account upgrade and switching from a free account to a different subscriber.
+            var initialId = _qq.AccountId;
+            var initialScope = ScopeFor(MusicSource.QQ);
+            var initialLimit = _settings.SnapshotLimit(MusicSource.QQ);
+            void SwitchAccount(string id, bool paid = true)
+            {
+                QqListenChecks.Login(_qq, id, member: paid);
+                RefreshFreeListenAccounts();
+                pump(115);
+                UpdateLayout();
+            }
+            static void Press(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, b));
+            Button PriorAccountButton()
+            {
+                UpdateLayout();
+                return RowButton(QqSnapshotHistory) ?? throw new InvalidOperationException("Missing history action");
+            }
+            _api.CurrentUser.VipType = 11;
+            SwitchAccount(initialId);
+            if (!FreeListenSettings.IsVisible || !QqFreeListenRow.IsVisible || !NeteaseFreeListenRow.IsVisible ||
+                !QqMemberNotice.IsVisible || !NeteaseMemberNotice.IsVisible ||
+                !QqSnapshotCard.IsVisible || !NeteaseSnapshotCard.IsVisible ||
+                QqFreeListenOptions.IsEnabled || NeteaseFreeListenOptions.IsEnabled ||
+                QqAutoCache.IsChecked == true || NeteaseAutoCache.IsChecked == true ||
+                QqSnapshotAutoBox.IsChecked == true || NeteaseSnapshotAutoBox.IsChecked == true ||
+                FreeListenCountdownBox.IsEnabled || FreeListenCountdownBox.IsChecked == true ||
+                !QqSnapshotView.IsEnabled || !QqSnapshotClear.IsEnabled || !NeteaseSnapshotView.IsEnabled ||
+                !NeteaseSnapshotClear.IsEnabled || !QqSnapshotApply.IsEnabled || !NeteaseSnapshotApply.IsEnabled)
+                throw new InvalidOperationException("Paid users must retain controls for their own cache");
+            foreach (var group in new[] { QqFreeListenOptions, NeteaseFreeListenOptions })
+                foreach (Button option in group.Children)
+                    if ((System.Windows.Automation.AutomationProperties.GetItemStatus(option) == "已选中") !=
+                        (option.Tag as string == "Off"))
+                        throw new InvalidOperationException("Paid option must visibly select Off");
+            Press(QqFreeListenOptions.Children.OfType<Button>().Single(b => b.Tag as string == "Global"));
+            Press(QqSnapshotStart);
+            if (ScopeFor(MusicSource.QQ) != initialScope || FreeListenEnabled(MusicSource.QQ) ||
+                _freeSnapshotRuns.Count != 0 || CacheChoiceFor(MusicSource.QQ)?.Snapshots != true)
+                throw new InvalidOperationException("Membership must suppress transfers without changing preferences");
+            QqSnapshotLimit.Text = "4";
+            Press(QqSnapshotApply);
+            if (_settings.SnapshotLimit(MusicSource.QQ) != 4096) throw new InvalidOperationException("Paid limit");
+            QqSnapshotLimit.Text = (initialLimit / 1024m).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Press(QqSnapshotApply);
+            Press(NeteaseSnapshotView);
+            for (int i = 0; OfflineList.Items.Count != 1 && i < 200; i++) pump(15);
+            if (OfflineList.Items.Count != 1 || OfflineList.Items[0] is not TrackItem { Source: MusicSource.Netease })
+                throw new InvalidOperationException("Paid NetEase account should see its own cached songs");
+            SwitchAccount("987654");
+            var memberOwners = SnapshotOwners();
+            if (_catalogVisible || QqSnapshotClear.IsEnabled || QqSnapshotView.IsEnabled ||
+                !QqSnapshotHistory.IsVisible || QqSnapshotHistory.Items.Count != 1 ||
+                _freeSnapshots.ListOffline(OfflineOwners.Only(MusicSource.QQ, memberOwners.Qq)).Count != 0 ||
+                !_freeSnapshots.HasOfflineBadge(song, owners) || _freeSnapshots.HasOfflineBadge(song, memberOwners))
+                throw new InvalidOperationException("Switching accounts must hide other users' song lists");
+            var label = QqSnapshotHistory.Items[0].ToString() ?? "";
+            if (!label.Contains("历史账号") || !label.Contains("1 首") || label.Contains(song.Name) ||
+                label.Contains(owners.Qq) || label.Contains(initialId))
+                throw new InvalidOperationException("Only anonymous storage usage belongs in history");
+            Snapshot(FreeListenSettings, Path.Combine(dir, "member-storage.png"));
+            Press(PriorAccountButton());
+            pump(75);
+            if (!_freeSnapshots.HasOfflineBadge(song, owners) || (string)PriorAccountButton().Content != "确认清理")
+                throw new InvalidOperationException("History needs confirmation");
+            SwitchAccount("987655");
+            if ((string)PriorAccountButton().Content != "清理历史缓存")
+                throw new InvalidOperationException("Confirmation must not follow the new account");
+            Press(PriorAccountButton());
+            pump(65);
+            if (!_freeSnapshots.HasOfflineBadge(song, owners)) throw new InvalidOperationException("Stale confirmation");
+            CloseSettingsPanel();
+            pump(240);
+            SettingsBtn_Click(SettingsBtn, new RoutedEventArgs());
+            pump(350);
+            if ((string)PriorAccountButton().Content != "清理历史缓存")
+                throw new InvalidOperationException("Closing settings must cancel history confirmation");
+            Press(PriorAccountButton());
+            pump(70);
+            var expired = _clearConfirmation[MusicSource.QQ];
+            expired.Deadline = Environment.TickCount64 - 1;
+            _clearConfirmation[MusicSource.QQ] = expired;
+            Press(PriorAccountButton());
+            pump(80);
+            if (!_freeSnapshots.HasOfflineBadge(song, owners))
+                throw new InvalidOperationException("Expired history confirmation must not remove files");
+            SwitchAccount("987654", false);
+            var seed = _freeSnapshots.SaveAsync(song, memberOwners.Qq, asset, (_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(audio) }),
+                () => true, null, default, 16);
+            for (int i = 0; !seed.IsCompleted && i < 200; ++i) pump(15);
+            if (seed.GetAwaiter().GetResult().Status != FreeSnapshotSaveStatus.Added)
+                throw new InvalidOperationException("Seed prior QQ account");
+            SwitchAccount(initialId);
+            if (!QqSnapshotView.IsEnabled || !QqSnapshotClear.IsEnabled || !QqSnapshotHistory.IsVisible)
+                throw new InvalidOperationException("Show own and historical storage separately");
+            Press(PriorAccountButton());
+            pump(70);
+            Press(PriorAccountButton());
+            for (int i = 0; _clearingFreeSnapshots.Count > 0 && i < 200; i++) pump(15);
+            if (_freeSnapshots.HasOfflineBadge(song, memberOwners) || !_freeSnapshots.HasOfflineBadge(song, owners) ||
+                !_freeSnapshots.HasOfflineBadge(other, owners) || QqSnapshotHistory.IsVisible)
+                throw new InvalidOperationException("History clear must preserve current account and other provider");
+            Console.WriteLine("PASS member controls, anonymous per-account history, retarget prevention and scoped removal");
             QqSnapshotView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqSnapshotView));
             for (int i = 0; OfflineList.Items.Count != 1 && i < 200; i++) pump(15);
             if (OfflineList.Items.Count != 1 || OfflineList.Items[0] is not TrackItem { Source: MusicSource.QQ } ||
@@ -253,6 +356,12 @@ public partial class MainWindow
             for (int i = 0; _clearingFreeSnapshots.Count > 0 && i < 200; i++) pump(15);
             if (_freeSnapshots.HasOfflineBadge(song, owners) || !_freeSnapshots.HasOfflineBadge(other, owners))
                 throw new InvalidOperationException("Clearing QQ must leave Netease intact");
+            _api.CurrentUser.VipType = 0;
+            SwitchAccount(initialId, false);
+            if (!QqFreeListenOptions.IsEnabled || !NeteaseFreeListenOptions.IsEnabled ||
+                !FreeListenEnabled(MusicSource.QQ) || !QqSnapshotStart.IsEnabled ||
+                QqSnapshotAutoBox.IsChecked != true || QqMemberNotice.IsVisible)
+                throw new InvalidOperationException("Free settings not restored");
             _freeSnapshots.ClearFor(OfflineOwners.Only(MusicSource.Netease, owners.Netease));
             Check(false, "clear");
             CloseSettingsPanel();
@@ -346,6 +455,92 @@ public partial class MainWindow
         Show();
         Switch(ne);
         Scope(qq, FreeListenScope.Platform);
+        var owners = SnapshotOwners();
+        string originalQq = _qq.AccountId;
+        Require(_settings.NeteaseAutoOfflineCache && _settings.QqAutoOfflineCache,
+            "upgrade fixture has the previous true defaults");
+        Require(!AutoCacheEnabled(qq) && !AutoCacheEnabled(ne) && !SnapshotAutoEnabled(qq) &&
+            !SnapshotAutoEnabled(ne) && !StartFreeSnapshot(ne, netSong, automatic: true) &&
+            !StartFreeSnapshot(qq, track, automatic: true), "both automatic paths fail closed on upgrade");
+        Wait(() => CacheInviteBadge.IsVisible && CacheInviteCard.IsVisible &&
+            CacheInviteHeading.Text.Contains("网易云"), "first non-member confirmation");
+        pump(240);
+        Snapshot(CacheInviteCard, Path.Combine(dir, "cache-invite.png"));
+        Click(CacheInviteLater);
+        RefreshFreeListenAccounts();
+        pump(180);
+        Require(!CacheInviteCard.IsVisible && CacheInviteBadge.IsVisible &&
+            LyricsCacheInviteBadge.Visibility == Visibility.Visible &&
+            !AutoCacheEnabled(ne) && !SnapshotAutoEnabled(ne), "defer keeps only the persistent shortcut");
+        Wait(() => AppSettingsService.Load().CacheChoice(owners.Netease) is { Deferred: true },
+            "defer persists without enabling");
+        Snapshot(TopRightControlsBorder, Path.Combine(dir, "cache-badge.png"));
+        Click(CacheInviteBadge);
+        Require(CacheInviteCard.IsVisible, "reopen deferred invitation");
+        Click(CacheInviteDeny);
+        RefreshFreeListenAccounts();
+        Require(!CacheInviteCard.IsVisible && !CacheInviteBadge.IsVisible && !AutoCacheEnabled(ne) &&
+            !SnapshotAutoEnabled(ne), "do not ask after explicit refusal");
+        Wait(() => AppSettingsService.Load().CacheChoice(owners.Netease) is
+            { Deferred: false, Playback: false, Snapshots: false }, "refusal survives restart");
+
+        // Queue selection may have started a synthetic preview. Exercise its priority separately below.
+        ResetFreeListenSession(qq);
+        Switch(qq);
+        Require(CacheInviteCard.IsVisible && CacheInviteHeading.Text.Contains("QQ") &&
+            !FreeListenCard.IsVisible, "QQ invitation independent from NetEase");
+        WhatsNewOverlay.Visibility = Visibility.Visible;
+        Require(!CacheInviteCard.IsVisible && !CacheInviteBadge.IsVisible, "deferred behind release notes");
+        pump(120);
+        Snapshot(WhatsNewCard, Path.Combine(dir, "whats-new.png"));
+        WhatsNewOverlay.Visibility = Visibility.Collapsed;
+        Require(CacheInviteCard.IsVisible, "invitation returns after release notes");
+        _isHiddenToTray = true;
+        RenderFreeListen();
+        Require(!CacheInviteCard.IsVisible && !CacheInviteBadge.IsVisible, "silent in tray");
+        _isHiddenToTray = false;
+        FreeListenResumed();
+        Require(CacheInviteCard.IsVisible && DismissTopPopup() && !CacheInviteCard.IsVisible &&
+            CacheInviteBadge.IsVisible, "Escape defers and leaves the shortcut");
+        Click(LyricsCacheInviteBadge);
+        Require(CacheInviteCard.IsVisible, "lyric-view shortcut opens same invitation");
+        QqListenChecks.Login(_qq, "6679");
+        Click(CacheInviteAllow);
+        Require(!AutoCacheEnabled(qq) && !SnapshotAutoEnabled(qq) && CacheChoiceFor(qq) == null,
+            "stale approval after an account change cannot enable the new user");
+        RefreshFreeListenAccounts();
+        Require(CacheInviteCard.IsVisible, "new user receives a separate invitation");
+        QqListenChecks.Login(_qq, "6679", member: true);
+        RefreshFreeListenAccounts();
+        Require(!CacheInviteBadge.IsVisible && !CacheInviteCard.IsVisible && !AutoCacheEnabled(qq) &&
+            !SnapshotAutoEnabled(qq), "members are never prompted");
+        QqListenChecks.Login(_qq, originalQq);
+        RefreshFreeListenAccounts();
+        Require(CacheInviteBadge.IsVisible && !CacheInviteCard.IsVisible, "account remembers deferral");
+        Click(CacheInviteBadge);
+        Click(CacheInviteAllow);
+        Require(!CacheInviteBadge.IsVisible && !CacheInviteCard.IsVisible && AutoCacheEnabled(qq) &&
+            SnapshotAutoEnabled(qq) && !AutoCacheEnabled(ne) && !SnapshotAutoEnabled(ne), "allow current account only");
+        Wait(() => AppSettingsService.Load().CacheChoice(owners.Qq) is { Playback: true, Snapshots: true },
+            "opt-in persisted");
+        QqListenChecks.Login(_qq, "6679");
+        RefreshFreeListenAccounts();
+        Require(!AutoCacheEnabled(qq) && !SnapshotAutoEnabled(qq) && CacheInviteCard.IsVisible,
+            "another free user cannot inherit a yes");
+        int priorLimit = _settings.SongCacheLimitMb;
+        _settings.SongCacheLimitMb = 0;
+        RenderFreeListen();
+        Require(CacheInviteDetails.Text.Contains("普通播放缓存已关闭"), "explain an existing disabled cache");
+        Click(CacheInviteAllow);
+        _settings.SongCacheLimitMb = priorLimit;
+        Require(!AutoCacheEnabled(qq) && SnapshotAutoEnabled(qq),
+            "consent does not undo disabled playback cache after changing the limit");
+        QqListenChecks.Login(_qq, originalQq);
+        RefreshFreeListenAccounts();
+        Require(AutoCacheEnabled(qq) && SnapshotAutoEnabled(qq) && !CacheInviteBadge.IsVisible,
+            "specific consent restored on returning to the account");
+        Switch(ne);
+        Require(!CacheInviteBadge.IsVisible, "no repeat for declined user");
         BeginPanel(false);
         SettingsOverlay.Visibility = Visibility.Visible;
         UpdateLayout();
@@ -358,10 +553,16 @@ public partial class MainWindow
         Wait(() => FreeSnapshotPanel.IsVisible && QqSnapshotStart.IsEnabled && NeteaseSnapshotStart.IsEnabled,
             "both snapshot panels ready");
         Require(NeteaseSnapshotAutoBox.IsEnabled && QqSnapshotAutoBox.IsEnabled &&
-            _settings.SnapshotAuto(ne) && _settings.SnapshotAuto(qq), "snapshot defaults");
+            NeteaseSnapshotAutoBox.IsChecked == false && QqSnapshotAutoBox.IsChecked == true &&
+            NeteaseAutoCache.IsChecked == false && QqAutoCache.IsChecked == true, "choices reflected on settings");
+        NeteaseSnapshotAutoBox.IsChecked = true;
+        NeteaseSnapshotAutoBox.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, NeteaseSnapshotAutoBox));
+        Require(SnapshotAutoEnabled(ne) && !AutoCacheEnabled(ne), "manual snapshot switch only");
+        NeteaseAutoCache.IsChecked = true;
+        NeteaseAutoCache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, NeteaseAutoCache));
         NeteaseSnapshotAutoBox.IsChecked = false;
         NeteaseSnapshotAutoBox.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, NeteaseSnapshotAutoBox));
-        Require(!_settings.SnapshotAuto(ne) && _settings.SnapshotAuto(qq), "independent automatic caching");
+        Require(!SnapshotAutoEnabled(ne) && SnapshotAutoEnabled(qq), "independent automatic caching");
         QqSnapshotLimit.Text = "3.5";
         int oldLimit = _settings.SnapshotLimit(ne);
         Click(QqSnapshotApply);
@@ -370,7 +571,7 @@ public partial class MainWindow
         Wait(() =>
         {
             var stored = AppSettingsService.Load();
-            return !stored.SnapshotAuto(ne) && stored.SnapshotAuto(qq) &&
+            return stored.CacheChoice(owners.Netease)?.Snapshots == false && stored.CacheChoice(owners.Qq)?.Snapshots == true &&
                 stored.SnapshotLimit(qq) == 3584 && stored.SnapshotLimit(ne) == oldLimit;
         }, "snapshot settings persisted");
         NeteaseSnapshotAutoBox.IsChecked = true;
@@ -437,8 +638,9 @@ public partial class MainWindow
                 _freeSnapshotRuns.Count == 0,
             "both providers share snapshot eligibility and stable owner scope");
         VerifyBadgeRows(dir, pump);
-        _settings.QqSnapshotAuto = _settings.NeteaseSnapshotAuto = false;
-        _settings.QqAutoOfflineCache = false; // Never issue a CDN transfer in the off-screen UI fixture.
+        // Never issue a transfer in the off-screen trial fixtures.
+        SaveCacheChoice(qq, new AutoCacheChoice());
+        SaveCacheChoice(ne, new AutoCacheChoice());
         ResetFreeListenSession(qq);
         var replies = new QqListenChecks.Api();
         var audio = new QqListenChecks.Cdn { Content = QqListenChecks.Movie(30) };
@@ -462,6 +664,14 @@ public partial class MainWindow
         Require(FreeListenInstructions.Text.Contains("QQ 音乐") &&
                 !FreeListenInstructions.Text.Contains("普通版") && !FreeListenInstructions.Text.Contains("简洁版"),
             "provider-neutral QQ Music claim guidance");
+        _settings.AutoCacheChoices.Remove(owners.Qq);
+        RenderFreeListen();
+        Require(FreeListenCard.IsVisible && CacheInviteBadge.IsVisible && !CacheInviteCard.IsVisible,
+            "no overlap with the trial card");
+        Click(CacheInviteBadge);
+        Require(!FreeListenCard.IsVisible && CacheInviteCard.IsVisible, "open invitation without overlap");
+        Click(CacheInviteDeny);
+        Require(FreeListenCard.IsVisible && !CacheInviteCard.IsVisible, "trial card comes back");
         Snapshot(FreeListenCard, Path.Combine(dir, "qq-trial.png"));
         Scope(qq, FreeListenScope.Platform);
         Require(!FreeListenCard.IsVisible, "withdraw immediately on scope change");
@@ -515,7 +725,8 @@ public partial class MainWindow
         Click(QqAccessAction);
         StartFreeListenCheck(track);
         Require(!_freeListenRuns.ContainsKey(qq) && !FreeListenBadge.IsVisible && !CanOfferFreeListen(track) &&
-            QqFreeListenRow.Visibility == Visibility.Collapsed && QqQualityAccess.Visibility == Visibility.Collapsed &&
+            QqFreeListenRow.Visibility == Visibility.Visible && !QqFreeListenOptions.IsEnabled && QqMemberNotice.Visibility == Visibility.Visible &&
+            QqQualityAccess.Visibility == Visibility.Collapsed &&
             !FreeListenEnabled(qq) && FreeListenEnabled(ne) && FreeSnapshotPanel.Visibility == Visibility.Visible &&
             QqAccessAction.Visibility == Visibility.Collapsed && _cardOwner == nrun, "paid QQ silent; shared snapshot kept for NetEase");
         Switch(qq);
@@ -547,20 +758,25 @@ public partial class MainWindow
             !saved.ShowFreeListenCountdown, "restore independent choices");
         _api.CurrentUser.VipType = 11;
         RefreshFreeListenAccounts();
-        Require(FreeListenSettings.Visibility == Visibility.Collapsed && !AutoCacheEnabled(qq) &&
-            !AutoCacheEnabled(ne) && !NeteaseAutoCacheRow.IsVisible && !QqAutoCacheRow.IsVisible,
-            "both paid, no free surfaces or automated transfers");
+        Require(FreeListenSettings.Visibility == Visibility.Visible && !AutoCacheEnabled(qq) &&
+            !AutoCacheEnabled(ne) && !NeteaseFreeListenOptions.IsEnabled && !QqFreeListenOptions.IsEnabled &&
+            !NeteaseSnapshotStart.IsEnabled && !QqSnapshotStart.IsEnabled &&
+            !NeteaseSnapshotAutoBox.IsEnabled && !QqSnapshotAutoBox.IsEnabled &&
+            QqSnapshotCard.Visibility == Visibility.Visible && NeteaseSnapshotCard.Visibility == Visibility.Visible,
+            "paid platforms retain management only");
         _api.CurrentUser.VipType = 0;
         _api.CurrentUser.MembershipKnown = false;
         QqListenChecks.Login(_qq, "126", synced: false);
         RefreshFreeListenAccounts();
         Require(FreeListenSettings.Visibility == Visibility.Collapsed && !CanOfferFreeListen(track) &&
-            !CanOfferFreeListen(netSong), "unknown status is quiet");
+            !CanOfferFreeListen(netSong) && !CacheInviteBadge.IsVisible && !CacheInviteCard.IsVisible, "unknown status is quiet");
         QqListenChecks.Login(_qq, "127");
         RefreshFreeListenAccounts();
         replies.Block = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Require(FreeSnapshotPanel.Visibility == Visibility.Visible && FreeListenEnabled(qq) && !FreeListenEnabled(ne) &&
-            QqFreeListenRow.Visibility == Visibility.Visible, "QQ alone uses the shared snapshot control");
+            QqFreeListenRow.Visibility == Visibility.Visible && QqFreeListenOptions.IsEnabled &&
+            QqMemberNotice.Visibility == Visibility.Collapsed && QqSnapshotStart.IsEnabled &&
+            ScopeFor(qq) == FreeListenScope.Global, "restored free profile and last user choice");
         BeginFreeListenCheck(qprobe, true);
         Wait(() => _freeListenRuns[qq].Checking, "test in-flight cancellation");
         var pending = _freeListenRuns[qq];
