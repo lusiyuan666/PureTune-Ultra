@@ -86,6 +86,12 @@ public static class LocalCacheService
         catch { }
     }
 
+    internal static void RestoreOfflineArtwork(List<TrackItem> songs, OfflineOwners scopes, CancellationToken ct)
+    {
+        OfflineArtwork.Restore(songs, PlaylistsDir, MusicSource.Netease, scopes.Netease, ct);
+        OfflineArtwork.Restore(songs, PlaylistsDir, MusicSource.QQ, scopes.Qq, ct);
+    }
+
     public static List<TrackItem>? LoadPlaylistTracks(string cacheKey)
     {
         try

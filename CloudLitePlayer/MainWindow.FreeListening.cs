@@ -11,9 +11,9 @@ namespace CloudLitePlayer;
 
 public partial class MainWindow
 {
-    // Only NetEase can start a check. Changing the active service only affects reminder visibility.
+    // One bounded monitor per service. A QQ playback must not replace a NetEase check in flight.
     private readonly Dictionary<MusicSource, FreeListenRun> _freeListenRuns = [];
-    private readonly FreeListenReminder _neteaseFreeReminder = new();
+    private readonly FreeListenReminder _qqFreeReminder = new(), _neteaseFreeReminder = new();
     private FreeListenRun? _cardOwner, _badgeOwner;
     private (FreeListenRun Owner, CancellationTokenSource? Request)? _freeListenToast;
     private DispatcherTimer? _freeListenClock;
@@ -34,18 +34,25 @@ public partial class MainWindow
 
     private ListenProbe CreateListenProbe(TrackItem track) => track.Source switch
     {
+        MusicSource.QQ => new QqListenProbe(_qq, track),
         MusicSource.Netease => new NeteaseListenProbe(_api, track),
         _ => throw new ArgumentException("此音源不支持免费听核对", nameof(track))
     };
 
+    private FreeListenReminder FreeReminder(MusicSource source) =>
+        source == MusicSource.QQ ? _qqFreeReminder : _neteaseFreeReminder;
+
     private FreeListenScope ScopeFor(MusicSource source) => source switch
     {
+        MusicSource.QQ => _settings.QqFreeListenScope,
         MusicSource.Netease => _settings.NeteaseFreeListenScope,
         _ => FreeListenScope.Off
     };
 
     private bool IsFreeAccount(MusicSource source) => source switch
     {
+        MusicSource.QQ => _qq.HasHomeProfile && _qq.MembershipKnown && !_qq.IsVip &&
+            !_qq.NeedsLogin && _qq.HasCookie && _qq.AccountId.Length > 0,
         MusicSource.Netease => _api.CurrentUser is { IsLoggedIn: true, MembershipKnown: true, VipType: 0 },
         _ => false
     };
@@ -59,14 +66,19 @@ public partial class MainWindow
     private bool CanOfferFreeListen(TrackItem track) =>
         !track.OfflineOnly && CanDisplayFreeListen(track.Source) && ListenProbe.CanCheck(track);
 
-    private const string FreeListenHelp = "核对网易云原曲播放权限，按住 Shift 点击查看详情。";
+    private static string FreeListenHelp(MusicSource source) =>
+        $"核对{(source == MusicSource.QQ ? "QQ" : "网易云")}原曲播放权限，按住 Shift 点击查看详情。";
 
     private async Task LoadSecondaryListeningProfileAsync(MusicSource source)
     {
         try
         {
             if (source == MusicSource.QQ) await _qq.LoadProfileAsync();
-            else await _api.RefreshUserProfileAsync();
+            else
+            {
+                await _api.RefreshUserProfileAsync();
+                if (_api.LastProfileRefreshTransientError) ScheduleProfileRetry();
+            }
             if (_isReallyExiting) return;
             UpdateSourceVisuals();
         }
@@ -76,15 +88,23 @@ public partial class MainWindow
     private void UpdateFreeListenSettings()
     {
         if (FreeListenSettings == null || _isReallyExiting) return;
-        bool netease = IsFreeAccount(MusicSource.Netease);
-        FreeListenSettings.Visibility = netease ? Visibility.Visible : Visibility.Collapsed;
-        NeteaseFreeListenRow.Visibility = NeteaseAutoCacheRow.Visibility = FreeListenSettings.Visibility;
+        bool qq = IsFreeAccount(MusicSource.QQ), netease = IsFreeAccount(MusicSource.Netease);
+        FreeListenSettings.Visibility = qq || netease ? Visibility.Visible : Visibility.Collapsed;
+        QqFreeListenRow.Visibility = qq ? Visibility.Visible : Visibility.Collapsed;
+        NeteaseFreeListenRow.Visibility = netease ? Visibility.Visible : Visibility.Collapsed;
+        NeteaseAutoCacheRow.Visibility = netease ? Visibility.Visible : Visibility.Collapsed;
+        QqAutoCacheRow.Visibility = qq ? Visibility.Visible : Visibility.Collapsed;
         NeteaseAutoCache.IsEnabled = _settings.SongCacheLimitMb != 0 && FreeListenEnabled(MusicSource.Netease);
+        QqAutoCache.IsEnabled = _settings.SongCacheLimitMb != 0 && FreeListenEnabled(MusicSource.QQ);
         NeteaseAutoCache.IsChecked = NeteaseAutoCache.IsEnabled && _settings.NeteaseAutoOfflineCache;
+        QqAutoCache.IsChecked = QqAutoCache.IsEnabled && _settings.QqAutoOfflineCache;
         FreeListenCountdownBox.IsChecked = _settings.ShowFreeListenCountdown;
-        FreeListenCountdownBox.IsEnabled = FreeListenEnabled(MusicSource.Netease);
+        FreeListenCountdownBox.IsEnabled = FreeListenEnabled(MusicSource.Netease) || FreeListenEnabled(MusicSource.QQ);
+        if (qq) Paint(QqFreeListenOptions, _settings.QqFreeListenScope);
         if (netease) Paint(NeteaseFreeListenOptions, _settings.NeteaseFreeListenScope);
+        FreeSnapshotPanel.Visibility = qq || netease ? Visibility.Visible : Visibility.Collapsed;
         UpdateFreeSnapshotUi();
+        if (_snapshotIssues.Count > 0) QueueBadgeRefresh();
 
         void Paint(UniformGrid group, FreeListenScope selected)
         {
@@ -122,10 +142,12 @@ public partial class MainWindow
     {
         if (sender is not Button { Tag: string tag } button ||
             !Enum.TryParse<FreeListenScope>(tag, out var selection) || !Enum.IsDefined(selection)) return;
-        const MusicSource source = MusicSource.Netease;
-        if (!NeteaseFreeListenOptions.Children.Contains(button) ||
-            !IsFreeAccount(source) || selection == ScopeFor(source)) return;
-        _settings.NeteaseFreeListenScope = selection;
+        bool qq = QqFreeListenOptions.Children.Contains(button);
+        if (!qq && !NeteaseFreeListenOptions.Children.Contains(button)) return;
+        var source = qq ? MusicSource.QQ : MusicSource.Netease;
+        if (!IsFreeAccount(source) || selection == ScopeFor(source)) return;
+        if (source == MusicSource.QQ) _settings.QqFreeListenScope = selection;
+        else _settings.NeteaseFreeListenScope = selection;
         AppSettingsService.SaveAsync(_settings);
         if (selection == FreeListenScope.Off)
         {
@@ -164,9 +186,8 @@ public partial class MainWindow
 
     private void ResetFreeListenSession(MusicSource source)
     {
-        if (source != MusicSource.Netease) return;
         CancelFreeListenCheck(source);
-        _neteaseFreeReminder.Reset();
+        FreeReminder(source).Reset();
         if (_qqListenWindow?.Probe.Source == source) CloseQqListenWindow();
     }
 
@@ -251,7 +272,9 @@ public partial class MainWindow
             var probe = card.Probe;
             FreeListenHeading.Text = card.Heading;
             FreeListenSong.Text = $"《{probe.Track.Name}》  {probe.Track.Artists}";
-            FreeListenInstructions.Text = $"请在手机{probe.Platform}用同一账号看广告领取免费时长。领取后会自动检测，无需一直停在此页。";
+            FreeListenInstructions.Text = probe.Source == MusicSource.QQ
+                ? "打开手机 QQ 音乐，用同一账号完成看广告免费听领取。领取后会自动检测这首歌的播放权限。"
+                : $"请在手机{probe.Platform}用同一账号看广告领取免费时长。领取后会自动检测，无需一直停在此页。";
             FreeListenPending.Text = card.Pending;
             FreeListenCard.Visibility = Visibility.Visible;
             if (opening && SystemParameters.ClientAreaAnimation)
@@ -271,7 +294,7 @@ public partial class MainWindow
 
     private bool FreshConfirmation(FreeListenRun run) => run.Confirmed &&
         run.Probe.Now - run.LastCheck is >= 0 and <= 150000 &&
-        !_neteaseFreeReminder.Clock.HasExpired(run.Probe.Now);
+        !FreeReminder(run.Probe.Source).Clock.HasExpired(run.Probe.Now);
 
     private void RefreshFreeListenBadge()
     {
@@ -286,7 +309,7 @@ public partial class MainWindow
         }
         var probe = run.Probe;
         int? remaining = _settings.ShowFreeListenCountdown
-            ? _neteaseFreeReminder.Clock.SecondsLeft(probe.Now) : null;
+            ? FreeReminder(probe.Source).Clock.SecondsLeft(probe.Now) : null;
         FreeListenStatus.Text = remaining is int seconds ? $"{probe.Brand}免费听 {FreeListenClock.Format(seconds)}"
             : $"{probe.Brand}免费听已生效";
         FreeListenBadge.ToolTip = $"已核对《{probe.Track.Name}》原曲，可点击重新检测。" +
@@ -307,7 +330,7 @@ public partial class MainWindow
 
     private void StartFreeListenCheck(TrackItem track, bool manual = false)
     {
-        if (_isReallyExiting || !FreeListenEnabled(track.Source) || !ListenProbe.CanCheck(track)) return;
+        if (_isReallyExiting || track.OfflineOnly || !FreeListenEnabled(track.Source) || !ListenProbe.CanCheck(track)) return;
         if (_freeListenRuns.TryGetValue(track.Source, out var active))
         {
             if (!active.Done && active.Probe.ForTrack(track) && CurrentFreeListen(active))
@@ -347,13 +370,19 @@ public partial class MainWindow
             !_freeListenRuns.TryGetValue(track.Source, out run) || !run.Probe.ForTrack(track) ||
             !CurrentFreeListen(run) || !FreeListenReminder.Eligible(run.Probe)) return;
         var sample = new ListenSample(QqAccess.Short, decodedMs);
-        PublishFreeListen(run, sample, _neteaseFreeReminder.Observe(run.Probe, sample, false), false);
+        PublishFreeListen(run, sample, FreeReminder(track.Source).Observe(run.Probe, sample, false), false);
         if (!run.Checking) run.Wake?.TrySetResult();
     }
 
     private void PublishFreeListen(FreeListenRun run, ListenSample sample, FreeListenDecision decision, bool manual)
     {
         var probe = run.Probe;
+        if (probe.IsCurrent && FreeListenEnabled(probe.Source))
+        {
+            if (decision.Playable) NoteCacheIssue(probe.Track, null);
+            else if (SongAccessIssue.FromProbe(sample) is { } issue)
+                NoteCacheIssue(probe.Track, SongAccessIssue.Prefer(GetCacheIssue(probe.Track), issue));
+        }
         bool wasConfirmed = run.Confirmed;
         run.Confirmed = decision.Playable;
         if (!wasConfirmed && decision.Playable) OnFreeSnapshotAccessConfirmed(probe.Source, probe.Track);
@@ -362,9 +391,9 @@ public partial class MainWindow
             OnFreeSnapshotAccessLost(probe.Source);
         if (!run.Confirmed) run.PendingNotice = null;
         else run.Dismissed = false;
-        if (decision.Recheck && probe.Source == MusicSource.Netease)
+        if (decision.Recheck || decision.Playable && !wasConfirmed)
         {
-            _api.InvalidateSongUrl(probe.Track.Id);
+            if (probe.Source == MusicSource.Netease) _api.InvalidateSongUrl(probe.Track.Id);
             if (_prefetchedUrl is { } prefetched && prefetched.Resolution.Key.IsTrack(probe.Track))
                 _prefetchedUrl = null;
         }
@@ -378,7 +407,9 @@ public partial class MainWindow
         if (decision.Prompt && !run.Dismissed)
         {
             string duration = sample.DurationMs > 0 ? $" {Math.Round(sample.DurationMs / 1000.0)} 秒" : "";
-            run.Heading = $"{probe.Brand} · 仅可试听{duration}";
+            run.Heading = sample.Access == QqAccess.Denied
+                ? $"{probe.Brand} · 暂未获得整首播放权限"
+                : $"{probe.Brand} · 仅可试听{duration}";
         }
         if (run.Heading != null)
             run.Pending = manual && run.LastCheck != 0
@@ -394,7 +425,7 @@ public partial class MainWindow
     {
         var ct = run.Stop.Token;
         var probe = run.Probe;
-        var reminder = _neteaseFreeReminder;
+        var reminder = FreeReminder(probe.Source);
         long started = probe.Now;
         int attempt = 0, failures = 0;
         bool waiting = false;

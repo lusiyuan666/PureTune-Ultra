@@ -9,6 +9,7 @@ namespace CloudLitePlayer;
 
 public partial class MainWindow
 {
+    private readonly CacheTransfers _cacheTransfers = new();
     private CancellationTokenSource? _autoCacheTransfer;
     private TrackItem? _autoCacheTrack;
     private OfflineOwners? _lastCacheOwners;
@@ -16,7 +17,7 @@ public partial class MainWindow
 
     private bool AutoCacheEnabled(MusicSource source) =>
         _settings.SongCacheLimitMb != 0 && FreeListenEnabled(source) &&
-        _settings.NeteaseAutoOfflineCache;
+        (source == MusicSource.QQ ? _settings.QqAutoOfflineCache : _settings.NeteaseAutoOfflineCache);
 
     private void InvalidateSongCache()
     {
@@ -37,6 +38,8 @@ public partial class MainWindow
             LastSongSave.Text = "";
             LastSongSave.Visibility = Visibility.Collapsed;
             _autoCacheSkipped.Clear();
+            _publicReports.Clear();
+            RenderCacheStrip();
         }
         _lastCacheOwners = owners;
         SyncFreeSnapshotAccounts();
@@ -45,9 +48,10 @@ public partial class MainWindow
 
     private void AutoCache_Click(object sender, RoutedEventArgs e)
     {
-        const MusicSource source = MusicSource.Netease;
-        if (!ReferenceEquals(sender, NeteaseAutoCache) || !IsFreeAccount(source)) return;
-        _settings.NeteaseAutoOfflineCache = NeteaseAutoCache.IsChecked == true;
+        var source = ReferenceEquals(sender, QqAutoCache) ? MusicSource.QQ : MusicSource.Netease;
+        if (sender is not CheckBox toggle || !IsFreeAccount(source)) return;
+        if (source == MusicSource.QQ) _settings.QqAutoOfflineCache = toggle.IsChecked == true;
+        else _settings.NeteaseAutoOfflineCache = toggle.IsChecked == true;
         AppSettingsService.SaveAsync(_settings);
         _autoCacheTransfer?.Cancel();
         if (AutoCacheEnabled(source) && _player.IsPlaying && _player.CurrentTrack is { } song)
@@ -110,18 +114,22 @@ public partial class MainWindow
         if (_songTransfer != null) { ShowToast("请先完成或取消当前保存任务"); return; }
         if (songs.Count == 0) { ShowToast("当前列表为空"); return; }
 
-        // In a mixed queue only NetEase can use snapshots. QQ always needs public file permission.
+        // Both platforms use the same encrypted, non-expiring entitlement snapshot path.
         var snapshotSongs = songs.Where(song => CanCaptureFreeSnapshot(song) && FreeListenEnabled(song.Source)).ToList();
-        var publicSongs = songs.Where(song => !song.IsLocal && song.Fee == 0 && PublicSongFile.Supported(song)).ToList();
+        // Each song goes through just one cache path for this action.
+        var snapshots = _freeSnapshots.IsAvailable ? snapshotSongs.ToHashSet() : [];
+        var publicSongs = songs.Where(song => !snapshots.Contains(song) && !song.IsLocal &&
+            song.Fee == 0 && PublicSongFile.Supported(song)).ToList();
         if (snapshotSongs.Count > 0)
         {
+            _autoCacheTransfer?.Cancel();
             StartExplicitFreeSnapshots(snapshotSongs);
             if (publicSongs.Count == 0) return;
         }
         if (publicSongs.Count == 0)
         {
             ShowToast(songs.Any(CanCaptureFreeSnapshot)
-                ? "请先开启网易云免费听歌并等待原曲核验，再缓存权益期快照"
+                ? "请先开启对应平台的免费听歌并等待原曲核验，再缓存权益期快照"
                 : "当前列表没有可缓存到离线的歌曲");
             return;
         }
@@ -139,9 +147,16 @@ public partial class MainWindow
         _songTransfer = request;
         _savingSongCache = true;
         var batch = new SongCacheBatch(songs);
+        _publicBatch = batch;
+        _publicRun = new CacheRun();
+        _publicReports.Clear();
+        if (!_freeSnapshotRuns.Values.Any(r => r.Visible)) _cacheReports.Clear();
+        foreach (var group in batch.Songs.GroupBy(x => x.Source)) _publicRun.Totals[group.Key] = group.Count();
+        ShowCacheStrip();
+        StartCacheMonitor();
         var owners = SongOwners();
         CancelSongTransfer.IsEnabled = true;
-        SongTransferStrip.Visibility = Visibility.Visible;
+        SongTransferStrip.Visibility = Visibility.Collapsed;
         SongTransferFill.Width = 0;
         SongTransferLabel.Text = $"正在检查 {batch.Total} 首歌曲…";
         bool failed = false;
@@ -152,6 +167,12 @@ public partial class MainWindow
         {
             _songTransfer = null;
             _savingSongCache = false;
+            if (!_isReallyExiting && owners == SongOwners() && _publicRun != null)
+                foreach (var group in batch.Songs.GroupBy(song => song.Source))
+                    _publicReports[group.Key] = CacheReport.Public(group.Key, group.Count(), _publicRun, request.IsCancellationRequested);
+            _publicBatch = null;
+            _publicRun = null;
+            RenderCacheStrip();
             SongTransferStrip.Visibility = Visibility.Collapsed;
             if (!_isReallyExiting && owners == SongOwners())
             {
@@ -178,6 +199,11 @@ public partial class MainWindow
         }
         finally { _cacheMaintenance.Release(); }
 
+        var budget = new CacheBudget(remaining);
+        var progress = automatic ? null : _publicRun;
+        async Task<bool> Exists(TrackItem track, CancellationToken ct) =>
+            await Task.Run(() => _songFiles.FindAsync(track, ct, owners.For(track.Source)), ct) != null;
+
         async Task<SongCacheResult> Save(TrackItem track, CancellationToken ct)
         {
             var owner = owners.For(track.Source);
@@ -194,13 +220,10 @@ public partial class MainWindow
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(75));
             var item = deadline.Token;
-            if (await Task.Run(() => _songFiles.FindAsync(track, item, owner), item) != null)
-                return SongCacheResult.Existing;
             if (remaining <= 1024) return SongCacheResult.Full;
-            await Task.Delay(automatic ? 700 : 180, item);
             if (!Allowed()) return SongCacheResult.Unavailable;
-            var asset = qq ? await _qq.GetPublicSongFileAsync(track, item)
-                : await _api.GetPublicSongFileAsync(track, item);
+            var asset = await _cacheTransfers.ResolveAsync(track.Source, () => qq ? _qq.GetPublicSongFileAsync(track, item)
+                : _api.GetPublicSongFileAsync(track, item), item);
             if (asset == null || !Allowed())
             {
                 if (automatic && Current())
@@ -211,31 +234,32 @@ public partial class MainWindow
                 return SongCacheResult.Unavailable;
             }
             // Never fill a long queue by evicting songs saved earlier in this same operation.
-            if (asset.Bytes > remaining || !await Task.Run(() => _songFiles.RoomForCache(asset.Bytes), item))
-                return SongCacheResult.Full;
-            Task<HttpResponseMessage> Fetch(Uri address, CancellationToken stop) => qq
-                ? BackgroundAudioBuffer.OpenQqAsync(address, stop) : _api.OpenAudioResponseAsync(address, stop);
-            await _cacheMaintenance.WaitAsync(item);
+            if (!await budget.ReserveAsync(asset.Bytes, item)) return SongCacheResult.Full;
+            bool added = false;
+            long pending = _cacheTransfers.ReserveDisk(asset.Bytes);
             try
             {
+                if (!await Task.Run(() => _songFiles.RoomForCache(pending), item)) return SongCacheResult.Full;
                 if (!Allowed()) return SongCacheResult.Unavailable;
+                Task<HttpResponseMessage> Fetch(Uri address, CancellationToken stop) =>
+                    _cacheTransfers.FetchAsync(track.Source, () => qq
+                    ? BackgroundAudioBuffer.OpenQqAsync(address, stop) : _api.OpenAudioResponseAsync(address, stop), stop);
                 var saved = await Task.Run(() => _songFiles.SaveAsync(track, asset, true, null, limit,
-                    Fetch, Current, null, item, owner, pruneAfterSave: false), item);
+                    Fetch, Current, null, item, owner, pruneAfterSave: false, commitGate: _cacheMaintenance, transfers: _cacheTransfers), item);
                 if (saved.Existed) return SongCacheResult.Existing;
-                remaining -= asset.Bytes;
+                added = true;
                 _hasSongCache = true;
+                _cacheTransfers.Saved(progress, asset.Bytes);
                 return SongCacheResult.Added;
             }
-            finally { _cacheMaintenance.Release(); }
+            finally
+            {
+                _cacheTransfers.ReleaseDisk(asset.Bytes);
+                budget.Finish(asset.Bytes, added);
+            }
         }
 
-        void Progress(TrackItem song)
-        {
-            SongTransferFill.Width = batch.Completed * 190d / batch.Total;
-            SongTransferLabel.Text = $"缓存 {batch.Completed + 1}/{batch.Total} · {song.Name}";
-        }
-
-        try { await batch.ProcessAsync(Save, automatic ? null : Progress, token); }
+        try { await batch.ProcessAsync(Save, null, token, _cacheTransfers, automatic, progress, Exists); }
         finally
         {
             if (!_isReallyExiting && generation == _songCacheGeneration && (!automatic || batch.Added > 0))

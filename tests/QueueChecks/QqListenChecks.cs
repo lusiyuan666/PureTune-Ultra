@@ -17,7 +17,7 @@ internal static class QqListenChecks
 
     internal static TrackItem Song() => new()
     {
-        Id = 321, Source = MusicSource.QQ, ExternalId = "demo1", MediaMid = "media1",
+        Id = -321, Source = MusicSource.QQ, ExternalId = "demo1", MediaMid = "media1",
         Name = "测试曲目", Artists = "演示歌手", DurationMs = 200000, Fee = 1
     };
 
@@ -42,6 +42,8 @@ internal static class QqListenChecks
     internal sealed class Api : HttpMessageHandler
     {
         internal int Code = 104003;
+        internal string? Reason;
+        internal object? Detail;
         internal bool PublicFile, Timed;
         internal bool WrongSong, Expired, NetworkFailure, InvalidEnvelope, MissingResult, DeniedWithLink;
         internal int Requests, Unexpected;
@@ -65,6 +67,8 @@ internal static class QqListenChecks
                 case "GetHomepageHeader" when SwitchDuringProfile != null:
                     SwitchDuringProfile();
                     return Reply(new { Info = new { BaseInfo = new { Name = "previous", Avatar = "https://example.invalid/image" } } });
+                case "get_song_detail_yqq" when Detail != null:
+                    return Reply(new { track_info = Detail });
                 case "get_song_detail_yqq" when PublicFile:
                     return Reply(new { track_info = new
                     {
@@ -93,6 +97,7 @@ internal static class QqListenChecks
                 ["purl"] = Code == 0 || DeniedWithLink ? Url : ""
             };
             if (!MissingResult) info["result"] = Code;
+            if (Reason != null) info["msg"] = Reason;
             return Reply(new { midurlinfo = new[] { info } }, InvalidEnvelope ? 10 : 0);
         }
     }
@@ -203,20 +208,28 @@ internal static class QqListenChecks
     internal static async Task Run()
     {
         Headers(); Activation();
+        await CheckAccessAsync();
         var song = Song();
         var api = new Api();
         var data = new Cdn();
         using var client = Client(api);
         using var cdn = new HttpClient(data);
         Task<PublicSongFile?> FileAsync() => client.GetPublicSongFileAsync(song, default, cdn);
-        Require(!ListenProbe.CanCheck(song) && PublicSongFile.Supported(song),
-            "QQ has ordinary file support but no reward probe");
+        Require(ListenProbe.CanCheck(song) && PublicSongFile.Supported(song),
+            "QQ supports both entitlement checks and ordinary files");
         Require(await FileAsync() == null && api.Requests == 0, "member track never enters public downloads");
         song.Fee = 0;
-        Require(!ListenProbe.CanCheck(song) && await FileAsync() == null && data.Reads == 0,
+        Require(ListenProbe.CanCheck(song) && await FileAsync() == null && data.Reads == 0,
             "a zero fee is not proof of download permission");
         api.PublicFile = true;
         api.Code = 0;
+        song.Id = -322;
+        Require(await FileAsync() == null && data.Reads == 0, "positive server id must match the local key");
+        song.Id = long.MinValue;
+        Require(!PublicSongFile.Supported(song), "malformed local key cannot overflow");
+        song.Id = 0;
+        Require(!PublicSongFile.Supported(song), "missing id is not a cache identity");
+        song.Id = -321;
         api.Timed = true;
         Require(await FileAsync() == null && data.Reads == 0, "timed access is not a public file");
         api.Timed = false;
@@ -298,6 +311,164 @@ internal static class QqListenChecks
         api.BeforeResponse = null;
         data.DuringCheck = () => Login(client, "456");
         Require(await FileAsync() == null && data.Reads > reads, "new session during read");
-        Console.WriteLine($"PASS QQ public downloads and free-mode exclusion ({_assertions} assertions)");
+        Console.WriteLine($"PASS QQ public downloads and free-mode separation ({_assertions} assertions)");
+    }
+
+    private static async Task CheckAccessAsync()
+    {
+        var song = Song();
+        var api = new Api();
+        var data = new Cdn();
+        using var client = Client(api);
+        using var cdn = new HttpClient(data);
+        var probe = new QqListenProbe(client, song, cdn);
+        Require(probe.SignedIn && !probe.Member && probe.ProfileKnown, "synthetic non-member");
+        var before = await probe.CheckAsync(default);
+        Require(before.Access == QqAccess.Denied && !probe.HasFreshPlayback && data.Reads == 0, "locked baseline");
+        var reminder = new FreeListenReminder();
+        Require(FreeListenReminder.Eligible(probe), "candidate is signed-in and nonmember");
+        Require(reminder.Observe(probe, before, false) is { Prompt: true, Recheck: true },
+            "regular QQ may deny playback without sending a preview");
+        Require(!reminder.Observe(probe, before, false).Prompt, "do not repeat the denial reminder");
+        Require(!reminder.Observe(probe, new(QqAccess.Network), false).Recheck, "network is not proof");
+        api.Code = 0;
+        var after = await probe.CheckAsync(default);
+        Require(after.Access == QqAccess.DurationMatches && after.DurationMs == 200000, "same track changed");
+        Require(probe.Explain(before, after).Contains("无法确定授权来源"), "not proof of grant");
+        Require(!after.ToString().Contains("fixture") && !probe.ToString()!.Contains("fixture"), "private URL");
+        Require(probe.SongPage == "https://y.qq.com/n/ryqq/songDetail/demo1", "official song QR, no account or media URL");
+        var restored = reminder.Observe(probe, after, false);
+        Require(!restored.Recheck && restored.Text!.Contains("QQ免费听已生效"), "QQ original independently restored");
+        Require(reminder.Observe(probe, after, false).Text == null, "no per-song repeated alerts");
+        var differentSong = Song();
+        differentSong.Id++;
+        var otherProbe = new QqListenProbe(client, differentSong, cdn);
+        Require(reminder.Observe(otherProbe, before, false).Recheck, "other track baseline");
+        Require(reminder.Observe(probe, after, false).Text?.Contains("已生效") == false,
+            "another song is not evidence of this song's changed access");
+        var report = probe.Report(before, after);
+        Require(report.Contains("未授权") && report.Contains("时长相符") &&
+            !new[] { song.Name, song.Artists, song.ExternalId, song.MediaMid, "fixture", "123", "03:20", "http" }.Any(report.Contains),
+            "redacted result summary");
+        Require(probe.TakePlayback(song)?.Scheme == "https" && probe.TakePlayback(song) == null, "single use");
+        data.Content = Movie(30);
+        Require((await probe.CheckAsync(default)).Access == QqAccess.Short && !probe.HasFreshPlayback, "preview not playable");
+        data.Content = Movie(200)[..32768];
+        Require((await probe.CheckAsync(default)).Access == QqAccess.Unverified && !probe.HasFreshPlayback, "truncated payload with intact movie header");
+        data.Content = Movie(200, tail: true, v1: true);
+        int reads = data.Reads;
+        Require((await probe.CheckAsync(default)).Access == QqAccess.DurationMatches && data.Reads == reads + 2, "bounded tail");
+        data.Content = Movie(200);
+        foreach (var mutate in new Action<bool>[] { v => data.WrongRange = v, v => data.WrongType = v,
+                     v => data.Unbounded = v, v => data.Redirect = v })
+        {
+            mutate(true);
+            Require((await probe.CheckAsync(default)).Access == QqAccess.Unverified && !probe.HasFreshPlayback,
+                "bad content, range, size or redirect");
+            mutate(false);
+        }
+        reads = data.Reads;
+        api.Code = 104003;
+        api.DeniedWithLink = true;
+        Require((await probe.CheckAsync(default)).Access == QqAccess.Denied && data.Reads == reads, "nonzero result rejected");
+        api.Code = -1314;
+        Require((await probe.CheckAsync(default)).Access == QqAccess.RightsRestricted, "rights restriction");
+        api.Code = 0;
+        foreach (var mutate in new Action<bool>[] { v => api.WrongSong = v, v => api.MissingResult = v, v => api.InvalidEnvelope = v })
+        {
+            mutate(true);
+            Require((await probe.CheckAsync(default)).Access == QqAccess.Unknown && data.Reads == reads, "mismatched response");
+            mutate(false);
+        }
+        api.NetworkFailure = true;
+        Require((await probe.CheckAsync(default)).Access == QqAccess.Network, "offline is not a denial");
+        api.NetworkFailure = false;
+        Require(api.Unexpected == 0 && data.Unexpected == 0, "only ordinary standard QQ reads, no credentials sent to CDN");
+
+        using (var guest = new QQMusicApiClient(new Api()))
+        {
+            var g = new QqListenProbe(guest, song, cdn);
+            Require(!FreeListenReminder.Eligible(g), "no guest automation");
+            Require(!g.SignedIn && g.Explain(before, after).Contains("游客"), "guest cannot prove entitlement");
+        }
+        using (var member = Client(new Api(), true))
+            Require(new QqListenProbe(member, song).Explain(before, after).Contains("会员账号") ||
+                    new QqListenProbe(member, song).Explain(before, after).Contains("有会员"), "subscriber excluded");
+        using (var unknown = Client(new Api(), false, false))
+            Require(new QqListenProbe(unknown, song).Explain(before, after).Contains("未能核实"), "unknown membership excluded");
+        using (var expired = Client(new Api { Expired = true }))
+            Require((await new QqListenProbe(expired, song, cdn).CheckAsync(default)).Access == QqAccess.Expired, "session expired");
+        using (var different = Client(new Api { Media = "another" }))
+            Require((await new QqListenProbe(different, song, cdn).CheckAsync(default)).Access == QqAccess.Unverified,
+                "different media id");
+        var free = Song(); free.Fee = 0;
+        Require(new QqListenProbe(client, free).Explain(before, after).Contains("未标记 VIP"), "free control");
+        Require(probe.Explain(after, after).Contains("首次检查已能"), "already readable control");
+        Require(probe.Explain(after, new(QqAccess.Network)).Contains("网络"), "network failure takes precedence");
+        Require(probe.Explain(before, new(QqAccess.RightsRestricted)).Contains("版权"), "rights before explanation");
+        var tiny = Song(); tiny.DurationMs = 29000;
+        int count = api.Requests;
+        Require((await new QqListenProbe(client, tiny, cdn).CheckAsync(default)).Access == QqAccess.Unverified &&
+            api.Requests == count, "no probes for unreliable duration");
+        using (var paid = Client(new Api(), true))
+        using (var missing = Client(new Api(), false, false))
+        {
+            foreach (var p in new[] { new QqListenProbe(paid, song), new QqListenProbe(missing, song),
+                         new QqListenProbe(client, free), new QqListenProbe(client, tiny) })
+                Require(!FreeListenReminder.Eligible(p) && reminder.Observe(p, after, false).Text == null,
+                    "member, unknown membership, public or short song never establishes access");
+        }
+        var timeApi = new Api {Code = 0};
+        using var timeClient = Client(timeApi);
+        using var timeCdn = new HttpClient(new Cdn());
+        long now = 8000;
+        var timed = new QqListenProbe(timeClient, song, timeCdn, () => now);
+        await timed.CheckAsync(default);
+        now += 59999;
+        Require(timed.HasFreshPlayback, "fresh until 60 seconds");
+        now++;
+        Require(!timed.HasFreshPlayback && timed.TakePlayback(song) == null, "expired playback rejected");
+        await timed.CheckAsync(default);
+        var accountReminder = new FreeListenReminder();
+        accountReminder.Observe(timed, before, false);
+        Login(timeClient, "999");
+        var switched = new QqListenProbe(timeClient, song, timeCdn);
+        Require(accountReminder.Observe(switched, await switched.CheckAsync(default), false).Text?.Contains("已生效") == false,
+            "account switch clears prior restriction evidence");
+        Require(!timed.IsCurrent && timed.TakePlayback(song) == null && timed.SongPage == null, "account change after result");
+        Require(probe.Explain(after,before).Contains("本次授权已发生变化"), "losing access after earlier success");
+        var other = Song(); other.Source = MusicSource.Netease;
+        Require(!QqListenProbe.Supports(other), "no cross-provider source");
+        other.Source = MusicSource.Local;
+        Require(!QqListenProbe.Supports(other), "no local source");
+        other.Source = MusicSource.QQ; other.ExternalId = "../../xx";
+        Require(!QqListenProbe.Supports(other), "invalid id");
+
+        var blocked = new Api { Block = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        using (var waiting = Client(blocked))
+        using (var cancel = new CancellationTokenSource())
+        {
+            var request = new QqListenProbe(waiting, song, cdn);
+            var pending = request.CheckAsync(cancel.Token);
+            bool busy = false;
+            try { await request.CheckAsync(default); } catch (InvalidOperationException) { busy = true; }
+            Require(busy, "no parallel checks");
+            cancel.Cancel();
+            bool cancelled = false;
+            try { await pending; } catch (OperationCanceledException) { cancelled = true; }
+            Require(cancelled && !request.HasFreshPlayback, "cancel on close");
+        }
+
+        data.DuringCheck = () => Login(client, "456");
+        Require((await probe.CheckAsync(default)).Access == QqAccess.Changed && !probe.HasFreshPlayback, "account change during read");
+        data.DuringCheck = null;
+        var renewed = new QqListenProbe(client, song, cdn);
+        await renewed.CheckAsync(default);
+        Login(client, "456");
+        Require(!renewed.IsCurrent && renewed.TakePlayback(song) == null, "same user new login");
+        var changed = new QqListenProbe(client, song, cdn);
+        api.BeforeResponse = () => song.ExternalId = "changed";
+        Require((await changed.CheckAsync(default)).Access == QqAccess.Changed, "track changed during check");
+        Console.WriteLine($"PASS QQ listening lab ({_assertions} assertions)");
     }
 }

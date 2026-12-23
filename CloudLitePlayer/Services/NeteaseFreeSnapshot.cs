@@ -14,12 +14,12 @@ public partial class NeteaseApiClient
     /// so a stale signed URL from before expiry can never be captured.
     /// </summary>
     internal async Task<FreeSnapshotAsset?> GetFreeSnapshotAssetAsync(TrackItem song, CancellationToken ct,
-        Action<string>? unavailable = null)
+        Action<SongAccessIssue>? unavailable = null)
     {
         if (song.Source != MusicSource.Netease || song.CloudSongId != 0 || song.Id <= 0 ||
             song.DurationMs is < 45000 or > 86400000 || !NeteaseListenProbe.Supports(song))
         {
-            unavailable?.Invoke("曲目不适用");
+            unavailable?.Invoke(new("不适用", "曲目不适用"));
             return null;
         }
 
@@ -30,7 +30,7 @@ public partial class NeteaseApiClient
             account = CurrentUser.UserId;
             if (!CurrentUser.IsLoggedIn || !CurrentUser.MembershipKnown || CurrentUser.VipType != 0)
             {
-                unavailable?.Invoke("账号状态不适用");
+                unavailable?.Invoke(new("账号受限", "账号状态不适用"));
                 return null;
             }
         }
@@ -38,13 +38,15 @@ public partial class NeteaseApiClient
         AudioQuality[] qualities = song.Fee == 0
             ? [AudioQuality.Standard, AudioQuality.ExHigh, AudioQuality.Lossless]
             : [AudioQuality.Standard, AudioQuality.ExHigh];
-        string reason = "平台未返回完整原曲";
+        SongAccessIssue? issue = song.Fee == 4 ? SongAccessIssue.Album : null;
+        void Notice(SongAccessIssue? next) => issue = SongAccessIssue.Prefer(issue, next);
         foreach (var quality in qualities)
         {
             bool matched = false, preview = false;
             long time = 0, bytes = 0;
             void Observe(JsonElement root)
             {
+                Notice(SongAccessIssue.Netease(root, song.Id));
                 matched = false;
                 preview = false;
                 time = bytes = 0;
@@ -62,7 +64,7 @@ public partial class NeteaseApiClient
             ct.ThrowIfCancellationRequested();
             if (SessionRevision != revision)
             {
-                unavailable?.Invoke("账号会话已变化");
+                unavailable?.Invoke(new("账号变化", "账号会话已变化"));
                 return null;
             }
             lock (_sessionLock)
@@ -70,34 +72,39 @@ public partial class NeteaseApiClient
                 if (CurrentUser.UserId != account || !CurrentUser.IsLoggedIn || !CurrentUser.MembershipKnown ||
                     CurrentUser.VipType != 0)
                 {
-                    unavailable?.Invoke("账号状态已变化");
+                    unavailable?.Invoke(new("账号变化", "账号状态已变化"));
                     return null;
                 }
             }
             if (!matched)
             {
-                reason = "接口未返回该曲目";
+                Notice(SongAccessIssue.Unknown);
                 continue;
             }
             if (preview)
             {
-                reason = "平台只返回试听";
+                Notice(SongAccessIssue.Trial);
                 if (song.Fee != 0) break;
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(result.Url))
+            {
+                Notice(SongAccessIssue.Unknown);
                 continue;
             }
             if (bytes < 0 || result.Size != bytes || bytes > PublicSongFile.MaxBytes)
             {
-                reason = "文件大小异常";
+                Notice(SongAccessIssue.Invalid);
                 continue;
             }
             if (time is < 45000 or > 86400000)
             {
-                reason = "完整时长不在支持范围";
+                Notice(SongAccessIssue.Invalid);
                 continue;
             }
             if (!NeteaseAudioUrlPolicy.TryGetTrustedUri(result.Url, out var address))
             {
-                reason = "未返回可信音频地址";
+                Notice(SongAccessIssue.Unknown);
                 continue;
             }
 
@@ -106,7 +113,7 @@ public partial class NeteaseApiClient
             if (extension is not (".mp3" or ".m4a" or ".flac" or ".ogg")) extension = ".mp3";
             return new FreeSnapshotAsset(uri, extension, bytes > 1024 ? bytes : 0, time);
         }
-        unavailable?.Invoke(reason);
+        unavailable?.Invoke(issue ?? SongAccessIssue.Unknown);
         return null;
     }
 

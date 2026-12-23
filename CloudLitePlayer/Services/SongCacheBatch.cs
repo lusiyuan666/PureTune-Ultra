@@ -25,9 +25,32 @@ internal sealed class SongCacheBatch
     }
 
     internal async Task ProcessAsync(Func<TrackItem, CancellationToken, Task<SongCacheResult>> save,
-        Action<TrackItem>? started, CancellationToken ct)
+        Action<TrackItem>? started, CancellationToken ct, CacheTransfers? transfers = null, bool automatic = false, CacheRun? run = null,
+        Func<TrackItem, CancellationToken, Task<bool>>? exists = null)
     {
-        foreach (var song in Songs)
+        var sync = new object();
+        async Task<bool> SkipHit(TrackItem song, CancellationToken token)
+        {
+            if (exists == null || song.IsLocal || song.Fee != 0 || !PublicSongFile.Supported(song)) return false;
+            try
+            {
+                if (!await exists(song, token)) return false;
+                lock (sync)
+                {
+                    Existing++;
+                    PlayableMs += song.DurationMs;
+                    run?.Finish(song, SongCacheResult.Existing);
+                }
+                return true;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception)
+            {
+                lock (sync) { Failed++; run?.Finish(song, SongCacheResult.Failed); }
+                return true;
+            }
+        }
+        await (transfers ?? new CacheTransfers()).RunAsync(Songs, automatic, async (song, ct) =>
         {
             ct.ThrowIfCancellationRequested();
             SongCacheResult result;
@@ -41,19 +64,22 @@ internal sealed class SongCacheBatch
                 catch (Exception) { result = SongCacheResult.Failed; }
             }
 
-            switch (result)
+            lock (sync)
             {
-                case SongCacheResult.Added: Added++; break;
-                case SongCacheResult.Existing: Existing++; break;
-                case SongCacheResult.Unavailable: Unavailable++; break;
-                case SongCacheResult.Local: Local++; break;
-                case SongCacheResult.Full: Full++; break;
-                default: Failed++; break;
+                run?.Finish(song, result);
+                switch (result)
+                {
+                    case SongCacheResult.Added: Added++; break;
+                    case SongCacheResult.Existing: Existing++; break;
+                    case SongCacheResult.Unavailable: Unavailable++; break;
+                    case SongCacheResult.Local: Local++; break;
+                    case SongCacheResult.Full: Full++; break;
+                    default: Failed++; break;
+                }
+                if (result is SongCacheResult.Added or SongCacheResult.Existing)
+                    PlayableMs += song.DurationMs;
             }
-            if (result is SongCacheResult.Added or SongCacheResult.Existing)
-                PlayableMs += song.DurationMs;
-            if (Completed % 32 == 0) await Task.Yield();
-        }
+        }, ct, run, skip: exists == null ? null : SkipHit);
     }
 
     internal string Summary(bool cancelled)

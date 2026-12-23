@@ -199,7 +199,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
     internal async Task<SongSaveResult> SaveAsync(TrackItem song, PublicSongFile asset, bool cache,
         string? directory, int limitMb, Func<Uri, CancellationToken, Task<HttpResponseMessage>> fetch,
         Func<bool> current, IProgress<int>? progress, CancellationToken ct,
-        string owner = "guest", bool pruneAfterSave = true)
+        string owner = "guest", bool pruneAfterSave = true, SemaphoreSlim? commitGate = null, CacheTransfers? transfers = null)
     {
         void CheckCurrent()
         {
@@ -215,7 +215,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
         string folder = cache ? _cache : DownloadFolder(directory);
         Directory.CreateDirectory(folder);
         CheckFolder(folder);
-        RemoveInterruptedTransfers(folder);
+        if (commitGate == null) RemoveInterruptedTransfers(folder); // Batch setup already cleaned these.
         if (cache && await FindAsync(song, ct, owner).ConfigureAwait(false) is { } hit)
         {
             CheckCurrent();
@@ -224,7 +224,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
         }
         if (cache && !RoomForCache(asset.Bytes)) throw new IOException("缓存盘需要保留 1 GB 可用空间");
         string tmp = Path.Combine(folder, Prefix + Guid.NewGuid().ToString("N") + PartExtension);
-        bool created = false;
+        bool created = false, commitHeld = false;
         try
         {
             string digest;
@@ -266,8 +266,17 @@ internal sealed partial class SongFileStore(string dataDirectory)
                 finally { ArrayPool<byte>.Shared.Return(bytes); }
             }
             CheckCurrent();
-            if (!ValidateAudio(tmp, asset.Extension, asset.DurationMs))
+            if (!(transfers == null ? ValidateAudio(tmp, asset.Extension, asset.DurationMs) :
+                await transfers.ValidateAsync(() => ValidateAudio(tmp, asset.Extension, asset.DurationMs), ct).ConfigureAwait(false)))
                 throw new InvalidDataException("音频无法读取或时长不完整");
+            // Transfer and validation can overlap. Publish the final pair only while
+            // pruning/clearing is excluded, then release before the next download.
+            if (commitGate != null)
+            {
+                await commitGate.WaitAsync(ct).ConfigureAwait(false);
+                commitHeld = true;
+                CheckCurrent();
+            }
             string title = cache ? Prefix + CacheKey(song, owner) + "-" + digest : FileTitle(song);
             for (int i = 1; i <= 100; i++)
             {
@@ -310,6 +319,10 @@ internal sealed partial class SongFileStore(string dataDirectory)
             }
             throw new IOException("同名文件过多，请更换下载目录");
         }
-        finally { if (created) TryDelete(tmp); }
+        finally
+        {
+            if (commitHeld) commitGate!.Release();
+            if (created) TryDelete(tmp);
+        }
     }
 }

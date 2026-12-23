@@ -181,6 +181,36 @@ internal static class SongFileChecks
             for (int i = 0; i < bytes.Length; i += 417)
             { bytes[i] = 0xff; bytes[i + 1] = 0xfb; bytes[i + 2] = 0x90; }
             var asset = new PublicSongFile(new Uri("https://m7.music.126.net/test.mp3"), ".mp3", bytes.Length, song.DurationMs);
+            var parallelStore = new SongFileStore(Path.Combine(dir, "concurrent"));
+            var transfers = new CacheTransfers();
+            using (var gate = new SemaphoreSlim(1, 1))
+            {
+                int inFlight = 0, overlap = 0;
+                async Task<HttpResponseMessage> Delayed(Uri uri, CancellationToken ct)
+                {
+                    if (Interlocked.Increment(ref inFlight) > 1) Interlocked.Exchange(ref overlap, 1);
+                    try
+                    {
+                        await Task.Delay(350, ct);
+                        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+                    }
+                    finally { Interlocked.Decrement(ref inFlight); }
+                }
+                var tracks = Enumerable.Range(1, 6).Select(id =>
+                    new TrackItem { Source = MusicSource.Netease, Id = id, DurationMs = 26122, Fee = 0 }).ToList();
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                await transfers.RunAsync(tracks, false, async (track, token) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    await parallelStore.SaveAsync(track, asset, true, null, 256, Delayed, () => true,
+                        null, token, pruneAfterSave: false, commitGate: gate);
+                }, default);
+                Require(overlap == 1 && gate.CurrentCount == 1 && parallelStore.Prune(256).Count == tracks.Count,
+                    "real store overlaps responses and serializes final metadata");
+                foreach (var track in tracks)
+                    Require(await parallelStore.FindAsync(track, default) != null, "concurrent public cache integrity");
+                Console.WriteLine($"PASS six 350ms simulated responses with request spacing, validation and disk writes: {clock.ElapsedMilliseconds}ms");
+            }
             byte[] content = bytes;
             long? declared = bytes.Length;
             var status = HttpStatusCode.OK;
@@ -229,6 +259,7 @@ internal static class SongFileChecks
             Require(!saved.Existed && again.Existed && saved.Path == again.Path && saved.Path != occupied &&
                 File.ReadAllText(occupied) == "preserve" && File.ReadAllBytes(saved.Path).SequenceEqual(bytes),
                 "never overwrite an existing file or duplicate identical downloads");
+            song.CoverUrl = "https://p3.music.126.net/demo/7.jpg";
             var cached = await Save(true);
             int before = calls;
             Require((await Save(true)).Existed && calls == before &&
@@ -243,7 +274,22 @@ internal static class SongFileChecks
             var privateOwner = new OfflineOwners(OfflineOwners.Scope(MusicSource.Netease, "private-A"), "guest");
             var catalog = files.ListOffline(guest);
             Require(catalog is [{ OfflineOnly: true, Source: MusicSource.Netease, Id: 7 }] &&
-                catalog[0].Name == song.Name && catalog[0].Artists == song.Artists, "safe offline listing");
+                catalog[0].Name == song.Name && catalog[0].Artists == song.Artists &&
+                catalog[0].CoverUrl == song.CoverUrl, "safe offline listing including cover");
+            string scope = LocalCacheService.LibraryScope(MusicSource.Netease, "sample-A")!;
+            string otherScope = LocalCacheService.LibraryScope(MusicSource.Netease, "sample-B")!;
+            var legacy = new TrackItem { Id = 7, OfflineOnly = true, Source = MusicSource.Netease };
+            File.WriteAllText(Path.Combine(dir, otherScope + "_pl.json"), JsonSerializer.Serialize(new[] { song }));
+            OfflineArtwork.Restore([legacy], dir, MusicSource.Netease, scope, default);
+            Require(string.IsNullOrEmpty(legacy.CoverUrl), "never borrow another account's playlist");
+            File.WriteAllText(Path.Combine(dir, scope + "_pl.json"), JsonSerializer.Serialize(new[] { song }));
+            OfflineArtwork.Restore([legacy], dir, MusicSource.Netease, scope, default);
+            Require(legacy.CoverUrl == song.CoverUrl, "legacy offline list resolves exact scoped song");
+            Require(OfflineArtwork.PublicCover(MusicSource.Netease, song.CoverUrl + "?token=private") == "" &&
+                OfflineArtwork.PublicCover(MusicSource.QQ, song.CoverUrl) == "" &&
+                OfflineArtwork.PublicCover(MusicSource.Netease, "file:///c:/example.jpg") == "" &&
+                OfflineArtwork.PublicCover(MusicSource.QQ, OfflineArtwork.QqAlbum("demo123")).Length > 0,
+                "only public artwork from the correct platform is retained");
             var snapshot = SavedTrackSnapshot.FromPlayback(catalog[0]);
         var restored = JsonSerializer.Deserialize<SavedTrackSnapshot>(JsonSerializer.Serialize(snapshot))!;
         Require(restored.ToPlaybackTrack().OfflineOnly && !restored.ToTrackItem().OfflineOnly &&
@@ -255,6 +301,16 @@ internal static class SongFileChecks
             var special = await files.SaveAsync(song, asset, true, null, 256, Get, () => true, null, default, privateOwner.Netease);
             Require(cached.Path != special.Path && files.ListOffline(privateOwner).Count == 1 &&
                 files.ListOffline(guest).Count == 1 && !special.Path.Contains("private-A"), "private caches do not collide");
+            var qqOwner = new OfflineOwners("guest", OfflineOwners.Scope(MusicSource.QQ, "cache-A"));
+            other.Id = -321;
+            var qqAsset = asset with { Address = new Uri("https://isure.stream.qqmusic.qq.com/M500media1.mp3") };
+            var qqSaved = await files.SaveAsync(other, qqAsset, true, null, 256, Get, () => true, null, default, qqOwner.Qq);
+            var reopened = new SongFileStore(dir);
+            Require(reopened.ListOffline(qqOwner).Any(t => t is { Id: -321, Source: MusicSource.QQ, OfflineOnly: true }) &&
+                await reopened.FindAsync(other, default, qqOwner.Qq) == qqSaved.Path &&
+                await reopened.FindAsync(other, default, "guest") == null, "signed QQ ids survive restart with account isolation");
+            File.Delete(qqSaved.Path);
+            files.Prune(256);
             var meta = Path.ChangeExtension(special.Path, ".ptmeta");
             var detail = File.ReadAllText(meta);
             Require(!detail.Contains("http") && !detail.Contains("private-A") && !detail.Contains(privateOwner.Netease) &&

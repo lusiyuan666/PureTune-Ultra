@@ -91,6 +91,12 @@ func checkCancel() error {
 	return nil
 }
 func copyFile(src, dst string, advance func(int)) error {
+	return copyBuffered(src, dst, advance, make([]byte, 512*1024), -1)
+}
+
+// A tree walk copies files serially. Reuse one buffer for the entire operation;
+// never keep a file handle open across files or share the buffer across walks.
+func copyBuffered(src, dst string, advance func(int), buf []byte, expected int64) error {
 	in, e := os.Open(src)
 	if e != nil {
 		return e
@@ -105,12 +111,16 @@ func copyFile(src, dst string, advance func(int)) error {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	buf := make([]byte, 512*1024)
+	var copied int64
 	for {
 		n, err := in.Read(buf)
 		if n > 0 {
 			if _, e = f.Write(buf[:n]); e != nil {
 				return e
+			}
+			copied += int64(n)
+			if expected >= 0 && copied > expected {
+				return fail("备份期间源文件大小发生变化，请关闭占用数据的程序后重试")
 			}
 			if advance != nil {
 				advance(n)
@@ -126,6 +136,9 @@ func copyFile(src, dst string, advance func(int)) error {
 			return err
 		}
 	}
+	if expected >= 0 && copied != expected {
+		return fail("备份期间源文件大小发生变化，未完成的副本不会作为备份使用")
+	}
 	if e = f.Sync(); e != nil {
 		return e
 	}
@@ -136,6 +149,10 @@ func copyFile(src, dst string, advance func(int)) error {
 }
 func tree(from, to string, advance func(int)) (uint64, error) {
 	var size uint64
+	var buf []byte
+	if to != "" {
+		buf = make([]byte, 512*1024)
+	}
 	e := filepath.WalkDir(from, func(path string, d os.DirEntry, e error) error {
 		if e != nil {
 			return e
@@ -166,7 +183,7 @@ func tree(from, to string, advance func(int)) (uint64, error) {
 		}
 		size += uint64(f.Size())
 		if to != "" {
-			return copyFile(path, join(to, rel), advance)
+			return copyBuffered(path, join(to, rel), advance, buf, f.Size())
 		}
 		return nil
 	})
@@ -487,6 +504,13 @@ func recoverInstall(d string) error {
 	return os.RemoveAll(w)
 }
 func doInstall(o options, report func(int, string)) (err error) {
+	// Also guard preflight and recovery failures in the GUI worker. Never log
+	// exception text that might include the contents of a user file.
+	defer func() {
+		if fault := recover(); fault != nil {
+			err = fail("安装程序遇到异常（%T）。请保留原目录和安装日志，重新运行安装包以恢复。", fault)
+		}
+	}()
 	log := func(msg string) { logLine(o, msg) }
 	step := func(n int, text string) error { report(n, text); log(text); return checkCancel() }
 	if err = validate(o); err != nil {
@@ -509,6 +533,11 @@ func doInstall(o options, report func(int, string)) (err error) {
 	}
 	if err = os.MkdirAll(o.dir, 0755); err != nil {
 		return err
+	}
+	if exists(join(o.dir, journalName)) {
+		if err = step(0, "正在处理上次未完成的安装"); err != nil {
+			return err
+		}
 	}
 	if err = recoverInstall(o.dir); err != nil {
 		return err
@@ -617,13 +646,20 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if avail < needed || davail < dataBytes {
 		return fail("可用空间不足以备份现有数据（%d MB）", total/mib+1)
 	}
-	f, _ := os.Stat(join(source, appExe))
+	f, statErr := os.Stat(join(source, appExe))
+	if statErr != nil || f.Size() <= 0 {
+		return fail("无法读取安装包中的播放器，请重新打开安装包")
+	}
 	total += uint64(f.Size())
 	if err = step(4, "正在备份程序、快捷方式和注册信息"); err != nil {
 		return err
 	}
 	defer func() {
+		if fault := recover(); fault != nil {
+			err = fail("安装中断（%T），请查看安装目录中 Logs 下的安装日志。", fault)
+		}
 		if err != nil {
+			log("正在恢复安装前状态")
 			report(0, "正在恢复安装前状态")
 			if x := recoverInstall(o.dir); x != nil {
 				err = fail("%v。恢复未完成，重试安装可继续恢复：%w", err, x)
@@ -677,7 +713,22 @@ func doInstall(o options, report func(int, string)) (err error) {
 		}
 	}
 	progress := func(text string) func(int) {
-		return func(n int) { done += uint64(n); report(12+int(74*done/total), text) }
+		// Log the phase even when an external interruption prevents normal error
+		// handling. Keep filenames, account information and media URLs out.
+		log(text)
+		last, bucket := -1, -1
+		return func(n int) {
+			done += uint64(n)
+			percent := 12 + int(74*done/total)
+			if percent != last {
+				last = percent
+				report(percent, text)
+				if current := percent / 10; current != bucket {
+					bucket = current
+					log(fmt.Sprintf("%s · 总进度 %d%%", text, percent))
+				}
+			}
+		}
 	}
 	if j.InPlace && o.inApp == "" {
 		if err = backupLive(j.SrcData, work, progress("正在备份用户数据")); err != nil {

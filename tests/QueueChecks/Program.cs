@@ -238,8 +238,10 @@ internal static class QueueChecks
     {
         CheckAdvance().GetAwaiter().GetResult();
         CheckPresentation();
-        QqListenChecks.Run().GetAwaiter().GetResult();
+        SessionChecks.Run().GetAwaiter().GetResult();
+QqListenChecks.Run().GetAwaiter().GetResult();
         NeteaseListeningChecks.Run().GetAwaiter().GetResult();
+        TransferChecks.Run().GetAwaiter().GetResult();
         SongFileChecks.Run().GetAwaiter().GetResult();
         FreeSnapshotChecks.Run().GetAwaiter().GetResult();
         UltraChecks.Run().GetAwaiter().GetResult();

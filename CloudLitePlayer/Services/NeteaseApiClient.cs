@@ -54,6 +54,9 @@ public partial class NeteaseApiClient : IDisposable
     }
 
     public UserProfile CurrentUser { get; private set; } = new();
+    internal bool KeepSignedIn { get; set; } = true;
+    internal bool LastProfileRefreshTransientError { get; private set; }
+    private long _profileRequest;
     public long SessionRevision => Interlocked.Read(ref _sessionRevision);
     /// <summary>Queued after a revision changes; callbacks may arrive out of order. Read SessionRevision before using cached state.</summary>
     public event Action<long>? SessionChanged;
@@ -182,6 +185,7 @@ public partial class NeteaseApiClient : IDisposable
             _identityGeneration++;
             _qrCandidate = null;
             _cookies = new CookieContainer();
+            LastProfileRefreshTransientError = false;
             ApplyPcIdentity(_cookies);
             CurrentUser = new UserProfile();
             ClearUrlCache();
@@ -258,8 +262,8 @@ public partial class NeteaseApiClient : IDisposable
         if (cookieHeader.Length > 0) request.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
         using var response = await _http.SendAsync(request, ct);
         ct.ThrowIfCancellationRequested();
-        AbsorbResponseCookies(cookies, new Uri(url), response);
         response.EnsureSuccessStatusCode();
+        AbsorbResponseCookies(cookies, new Uri(url), response);
         var text = await response.Content.ReadAsStringAsync(ct);
         var document = JsonDocument.Parse(text);
         try
@@ -460,6 +464,7 @@ public partial class NeteaseApiClient : IDisposable
                     return (802, "已确认，正在等待账号会话生效。");
                 ApplyPcIdentity(candidate.Cookies);
                 _cookies = candidate.Cookies;
+                LastProfileRefreshTransientError = false;
                 CurrentUser = user;
                 ClearUrlCache();
                 candidate.IdentityGeneration = ++_identityGeneration;
@@ -490,6 +495,9 @@ public partial class NeteaseApiClient : IDisposable
         var id = hasProfile ? ReadLong(profile, "userId") : 0;
         if (id <= 0 && hasProfile) id = ReadLong(profile, "id");
         if (id <= 0 && hasAccount) id = ReadLong(account, "id");
+        if (id <= 0 && !root.TryGetProperty("profile", out _) && !root.TryGetProperty("account", out _) &&
+            !envelope.TryGetProperty("profile", out _) && !envelope.TryGetProperty("account", out _))
+            throw new JsonException("Incomplete account response.");
         if (id <= 0) return new UserProfile();
         var name = hasProfile && profile.TryGetProperty("nickname", out var nickname) && nickname.ValueKind == JsonValueKind.String
             ? nickname.GetString() ?? "" : "";
@@ -508,23 +516,56 @@ public partial class NeteaseApiClient : IDisposable
 
     public async Task<UserProfile> RefreshUserProfileAsync(CancellationToken ct = default)
     {
+        CookieContainer cookies;
+        long request;
+        lock (_sessionLock) { request = ++_profileRequest; cookies = _cookies; }
+        bool Current() => ReferenceEquals(cookies, _cookies) && request == _profileRequest;
         // One bounded re-read permits a response's own ticket rotation without publishing a stale profile.
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            CookieContainer cookies;
             long revision;
-            lock (_sessionLock) { cookies = _cookies; revision = _sessionRevision; }
-            UserProfile user;
-            try { user = await FetchProfileAsync(cookies, ct); }
-            catch (Exception error) when (!ct.IsCancellationRequested &&
-                error is HttpRequestException or OperationCanceledException or JsonException)
+            lock (_sessionLock)
             {
-                user = new UserProfile();
+                if (!Current()) return CurrentUser;
+                revision = _sessionRevision;
+            }
+            UserProfile user;
+            for (int retry = 0; ; retry++)
+            {
+                try
+                {
+                    user = await FetchProfileAsync(cookies, ct);
+                    break;
+                }
+                catch (Exception error) when (LoginFailure(error) ||
+                    error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized })
+                {
+                    user = new UserProfile();
+                    break;
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested &&
+                    error is HttpRequestException or OperationCanceledException or JsonException or IOException)
+                {
+                    lock (_sessionLock)
+                    {
+                        if (!Current()) return CurrentUser;
+                        if (!KeepSignedIn || retry >= 2 || !HasAccountSession)
+                        {
+                            LastProfileRefreshTransientError = HasAccountSession;
+                            return CurrentUser;
+                        }
+                    }
+                    await Task.Delay(retry == 0 ? 800 : 1800, ct);
+                    lock (_sessionLock)
+                    {
+                        if (!Current() || !KeepSignedIn || !HasAccountSession) return CurrentUser;
+                    }
+                }
             }
             lock (_sessionLock)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(cookies, _cookies)) return CurrentUser;
+                if (!Current()) return CurrentUser;
                 if (revision != _sessionRevision)
                 {
                     if (attempt == 0) continue;
@@ -532,6 +573,8 @@ public partial class NeteaseApiClient : IDisposable
                 }
                 if (CookieValue(cookies, "MUSIC_U").Length == 0 && CookieValue(cookies, "MUSIC_A").Length == 0)
                     user = new UserProfile();
+                LastProfileRefreshTransientError = false;
+                if (user.IsLoggedIn && HasAccountSession && attempt > 0) SaveSession();
                 var accountChanged = CurrentUser.UserId != user.UserId;
                 CurrentUser = user;
                 if (accountChanged)
@@ -1800,8 +1843,17 @@ public partial class NeteaseApiClient : IDisposable
         foreach (var key in _urlCache.Keys.Where(key => key.SongId == songId).ToArray()) _urlCache.Remove(key);
     }
 
+    internal async Task<(string? Url, string? Level, SongAccessIssue? Issue)> ResolveTrackUrlAsync(
+        TrackItem song, AudioQuality quality, bool forceRefresh, CancellationToken ct)
+    {
+        SongAccessIssue? issue = song.Fee == 4 ? SongAccessIssue.Album : null;
+        var result = await GetSongUrlCoreAsync(song.Id, quality, forceRefresh, ct,
+            root => issue = SongAccessIssue.Prefer(issue, SongAccessIssue.Netease(root, song.Id)));
+        return (result.Url, result.Level, result.Url == null ? issue : null);
+    }
+
     private async Task<(string? Url, string? Level, long Size)> GetSongUrlCoreAsync(long songId, AudioQuality quality,
-        bool forceRefresh, CancellationToken ct)
+        bool forceRefresh, CancellationToken ct, Action<JsonElement>? observe = null)
     {
         ct.ThrowIfCancellationRequested();
         if (songId <= 0) return (null, null, 0);
@@ -1818,7 +1870,7 @@ public partial class NeteaseApiClient : IDisposable
                     return (cached.Url, cached.Level, cached.Size);
             }
         }
-        var result = await FetchSongUrlCoreAsync(songId, quality, ct);
+        var result = await FetchSongUrlCoreAsync(songId, quality, ct, observe);
         if (result.Url != null)
         {
             try

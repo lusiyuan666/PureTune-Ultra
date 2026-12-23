@@ -46,8 +46,10 @@ internal sealed class NeteaseListenProbe : ListenProbe
         if (_duration is < 45_000 or > 86_400_000) return (new(QqAccess.Unverified), null);
         long time = 0, bytes = 0, freeTime = 0;
         bool preview = false, matched = false;
+        SongAccessIssue? issue = _fee == 4 ? SongAccessIssue.Album : null;
         void Observe(JsonElement root)
         {
+            issue = SongAccessIssue.Prefer(issue, SongAccessIssue.Netease(root, _id));
             matched = false;
             freeTime = 0;
             if (!root.TryGetProperty("data", out var rows) || rows.ValueKind != JsonValueKind.Array ||
@@ -68,9 +70,9 @@ internal sealed class NeteaseListenProbe : ListenProbe
         var result = await _client.InspectStandardAsync(_id, Observe, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrent) return (new(QqAccess.Changed), null);
-        if (!matched) return (new(QqAccess.Unknown), null);
-        if (preview) return (new(QqAccess.Preview, time), null);
-        if (!NeteaseAudioUrlPolicy.TryGetTrustedUri(result.Url, out var address)) return (new(QqAccess.Unknown), null);
+        if (!matched) return (new(QqAccess.Unknown) { Issue = issue }, null);
+        if (preview) return (new(QqAccess.Preview, time) { Issue = issue }, null);
+        if (!NeteaseAudioUrlPolicy.TryGetTrustedUri(result.Url, out var address)) return (new(QqAccess.Unknown) { Issue = issue }, null);
         var declared = QqMediaCheck.Classify(_duration, time);
         if (declared.Access != QqAccess.DurationMatches) return (declared, null);
         if (result.Size != bytes || bytes is < 1024 or > int.MaxValue || result.Level != "standard")

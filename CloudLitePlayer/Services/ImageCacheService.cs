@@ -138,6 +138,31 @@ public sealed class ImageCacheService : IDisposable
         return GetSizedImageAsync(sizedUrl, decodeSize, ct);
     }
 
+    // A previously visible playlist row may have left only a small bitmap on disk.
+    // Reuse it even without a connection. Never start network requests for thumbnail sizes.
+    internal Task<BitmapImage?> ReadOfflinePreviewAsync(string url, CancellationToken ct) => Task.Run(async () =>
+    {
+        foreach (int size in new[] { 400, 220, 200, 96, 72, 64 })
+        {
+            ct.ThrowIfCancellationRequested();
+            if (TryGetCached(url, size) is { } hit) return hit;
+            string key = $"{AppendResizeParam(url, size)}#{size}";
+            var file = Path.Combine(_diskCacheDir, $"{HashKey(key)}.jpg");
+            if (!File.Exists(file)) continue;
+            if (size == 400) return null; // The standard loader handles the full-sized file.
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
+                await _decodeGate.WaitAsync(ct).ConfigureAwait(false);
+                try { return DecodeBitmap(bytes, size); }
+                finally { _decodeGate.Release(); }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or
+                NotSupportedException or FormatException or ArgumentException) { }
+        }
+        return null;
+    }, ct);
+
     public async Task<BitmapImage?> GetLyricsCoverAsync(string? url, CancellationToken ct = default)
     {
         if (LocalArtwork.IsLocal(url))

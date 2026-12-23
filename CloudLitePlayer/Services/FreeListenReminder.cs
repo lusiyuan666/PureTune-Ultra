@@ -51,7 +51,9 @@ internal sealed class FreeListenReminder
         if (IsPreview(sample) || sample.Access == QqAccess.Denied)
         {
             bool first = _restricted != key;
-            bool show = IsPreview(sample) && (manual || _promptAt == null || now - _promptAt >= 60000);
+            // Regular QQ Music can deny the whole track instead of returning a 30-second clip.
+            bool show = (IsPreview(sample) || probe.Source == MusicSource.QQ) &&
+                (manual || _promptAt == null || now - _promptAt >= 60000);
             if (show) _promptAt = now;
             _restricted = key;
             _restrictedAt = now;

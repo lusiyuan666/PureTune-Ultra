@@ -17,6 +17,7 @@ public partial class MainWindow
     private bool _catalogVisible;
     private int _catalogRequest;
     private OfflineOwners _catalogOwners;
+    private MusicSource? _catalogSnapshotSource;
     private int _songCacheGeneration;
     private readonly SemaphoreSlim _cacheMaintenance = new(1, 1);
 
@@ -160,12 +161,7 @@ public partial class MainWindow
             }
             if (!FreeListenEnabled(track.Source))
             {
-                ShowToast("请先开启网易云免费听歌并等待原曲核验");
-                return;
-            }
-            if (_freeSnapshotRuns.ContainsKey(track.Source))
-            {
-                ShowToast("权益期快照正在缓存，请稍候查看进度");
+                ShowToast("请先开启对应平台的免费听歌并等待原曲核验");
                 return;
             }
             StartExplicitFreeSnapshots([track]);
@@ -308,8 +304,7 @@ public partial class MainWindow
     private async Task<PlaybackResolution> ResolveWithOfflineAsync(TrackItem song, PlaybackCacheKey key,
         CancellationToken ct)
     {
-        if (song.Source == MusicSource.Netease &&
-            await ReadFreeSnapshotSongAsync(song, key, ct) is { } snapshot) return snapshot;
+        if (await ReadFreeSnapshotSongAsync(song, key, ct) is { } snapshot) return snapshot;
         bool preferLocal = song.OfflineOnly || key.Quality == AudioQuality.Standard ||
             (_hasSongCache && !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable());
         if (preferLocal && await ReadOfflineSongAsync(song, key, ct) is { } offline) return offline;
@@ -317,24 +312,64 @@ public partial class MainWindow
         return await ResolvePlayUrlAsync(song, key, ct, allowOffline: !preferLocal);
     }
 
+    private async Task ResolveOfflineArtworkAsync(TrackItem track, int generation, CancellationToken ct)
+    {
+        if (!string.IsNullOrEmpty(track.CoverUrl) || !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
+            return;
+        var owner = SnapshotOwners().For(track.Source);
+        var publicOwner = SongOwners().For(track.Source);
+        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lookup.CancelAfter(TimeSpan.FromSeconds(4));
+        try
+        {
+            // Recover legacy artwork only for the current song, never fetch a stream.
+            string cover = track.Source switch
+            {
+                MusicSource.Netease => await _api.GetOfflineArtworkAsync(track.Id, lookup.Token),
+                MusicSource.QQ => await _qq.GetOfflineArtworkAsync(track.ExternalId, lookup.Token),
+                _ => ""
+            };
+            if (cover.Length == 0 || lookup.IsCancellationRequested || generation != _artworkGeneration ||
+                _isReallyExiting || owner != SnapshotOwners().For(track.Source) ||
+                publicOwner != SongOwners().For(track.Source)) return;
+            track.CoverUrl = cover;
+            _freeSnapshots.RememberArtwork(track, owner);
+        }
+        catch (Exception) { /* Missing artwork must never interrupt local audio. */ }
+    }
+
     private async Task RefreshOfflineListAsync()
     {
         int request = ++_catalogRequest;
         var owners = SongOwners();
         var snapshotOwners = SnapshotOwners();
+        var source = _catalogSnapshotSource;
+        var scopes = new OfflineOwners(LocalCacheService.LibraryScope(MusicSource.Netease, Account(MusicSource.Netease)) ?? "",
+            LocalCacheService.LibraryScope(MusicSource.QQ, Account(MusicSource.QQ)) ?? "");
         try
         {
             var list = await Task.Run(() =>
             {
                 var token = _updateLifetime.Token;
-                var merged = _freeSnapshots.ListOffline(snapshotOwners, token);
-                var seen = merged.Select(t => (t.Source, t.Id, t.CloudSongId, t.CloudOwnerId)).ToHashSet();
-                foreach (var item in _songFiles.ListOffline(owners, token))
-                    if (seen.Add((item.Source, item.Id, item.CloudSongId, item.CloudOwnerId))) merged.Add(item);
+                var merged = _freeSnapshots.ListOffline(source is { } selected
+                    ? OfflineOwners.Only(selected, snapshotOwners.For(selected)) : snapshotOwners, token);
+                if (source == null)
+                {
+                    var seen = merged.Select(t => (t.Source, t.Id, t.CloudSongId, t.CloudOwnerId)).ToHashSet();
+                    foreach (var item in _songFiles.ListOffline(owners, token))
+                        if (seen.Add((item.Source, item.Id, item.CloudSongId, item.CloudOwnerId))) merged.Add(item);
+                }
+                if (merged.Any(t => string.IsNullOrEmpty(t.CoverUrl)))
+                {
+                    LocalCacheService.RestoreOfflineArtwork(merged, scopes, token);
+                    foreach (var t in merged) _freeSnapshots.RememberArtwork(t, snapshotOwners.For(t.Source));
+                }
                 return merged;
             }, _updateLifetime.Token);
             if (_isReallyExiting || request != _catalogRequest || SongOwners() != owners ||
                 SnapshotOwners() != snapshotOwners || !_catalogVisible) return;
+            SnapshotListTitle.Visibility = source != null ? Visibility.Visible : Visibility.Collapsed;
+            SnapshotListTitle.Text = source is { } platform ? $"{SnapshotBrand(platform)} · 权益期快照（{list.Count} 首）" : "";
             OfflineList.ItemsSource = list;
             OfflineList.Visibility = list.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             OfflineEmpty.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -349,14 +384,33 @@ public partial class MainWindow
     {
         ++_catalogRequest;
         _catalogVisible = false;
+        _catalogSnapshotSource = null;
+        SnapshotListTitle.Visibility = Visibility.Collapsed;
         OfflineList.ItemsSource = null;
         OfflineList.Visibility = OfflineEmpty.Visibility = PlayOfflineAll.Visibility = Visibility.Collapsed;
         ShowOfflineList.Content = "查看缓存";
     }
 
+    private async void SnapshotView_Click(object sender, RoutedEventArgs e)
+    {
+        var source = SnapshotSource(sender);
+        if (!IsFreeAccount(source) || _clearingFreeSnapshots.Contains(source)) return;
+        HideOfflineList();
+        _catalogVisible = true;
+        _catalogSnapshotSource = source;
+        ShowOfflineList.Content = "查看全部缓存";
+        await RefreshOfflineListAsync();
+        if (_catalogVisible && _catalogSnapshotSource == source && !_isReallyExiting)
+        {
+            OfflineActions.BringIntoView();
+            if (OfflineList.IsVisible) OfflineList.BringIntoView();
+        }
+    }
+
     private async void ShowOfflineList_Click(object sender, RoutedEventArgs e)
     {
-        if (_catalogVisible) { HideOfflineList(); return; }
+        if (_catalogVisible && _catalogSnapshotSource == null) { HideOfflineList(); return; }
+        if (_catalogSnapshotSource != null) HideOfflineList();
         _catalogVisible = true;
         ShowOfflineList.Content = "收起列表";
         await RefreshOfflineListAsync();

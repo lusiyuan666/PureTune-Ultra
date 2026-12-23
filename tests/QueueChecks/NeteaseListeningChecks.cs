@@ -15,10 +15,16 @@ internal static class NeteaseListeningChecks
     {
         public int Calls { get; private set; }
         public object Item { get; set; } = Audio(128000);
+        public object? Detail { get; set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            if (Detail != null && request.RequestUri?.AbsolutePath.EndsWith("/v3/song/detail", StringComparison.Ordinal) == true)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(Detail), Encoding.UTF8, "application/json")
+                });
             if (request.RequestUri?.AbsolutePath.Contains("/song/enhance/player/url", StringComparison.Ordinal) != true)
                 throw new InvalidOperationException("Unexpected request during NetEase playback test");
             Calls++;
@@ -114,8 +120,8 @@ internal static class NeteaseListeningChecks
         long ticks = 3000;
         var probe = new NeteaseListenProbe(api, song, Read, () => ticks);
         var state = new FreeListenReminder();
-        Require(new AppSettings().NeteaseFreeListenScope == FreeListenScope.Platform,
-            "by default only the selected platform can show reminders");
+        Require(new AppSettings() is { NeteaseFreeListenScope: FreeListenScope.Platform,
+            QqFreeListenScope: FreeListenScope.Platform }, "by default only the selected platform can show reminders");
         Require(probe.SongPage == "https://music.163.com/song?id=71" && probe.SignedIn &&
             !probe.Member && FreeListenReminder.Eligible(probe), "eligible account, no personal data in QR");
         Require(await Allowed(Audio(128002)), "populate player cache");

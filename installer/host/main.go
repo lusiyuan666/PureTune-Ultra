@@ -507,4 +507,13 @@ func waitOld(prev install) error {
 		}
 	}
 }
-func main() { runtime.LockOSThread(); os.Exit(start()) }
+func main() {
+	runtime.LockOSThread()
+	rc := start()
+	// The Go runtime can exit with 2 on an unhandled failure. Use a distinct
+	// internal cancellation status; the NSIS wrapper still returns 2 to callers.
+	if rc == 2 && len(os.Args) > 1 && os.Args[1] == "--install" {
+		rc = int(windows.ERROR_CANCELLED)
+	}
+	os.Exit(rc)
+}

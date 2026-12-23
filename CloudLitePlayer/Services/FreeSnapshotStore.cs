@@ -25,7 +25,7 @@ internal readonly record struct FreeSnapshotUsage(int Count, long Bytes);
 /// fixed-size AES-256-GCM chunks. This store is intentionally separate from public downloads
 /// and from the expiring AudioCache store.
 /// </summary>
-internal sealed class FreeSnapshotStore : IDisposable
+internal sealed partial class FreeSnapshotStore : IDisposable
 {
     private const string Prefix = "ptfree-";
     private const string SnapshotExtension = ".ptsnap";
@@ -55,7 +55,7 @@ internal sealed class FreeSnapshotStore : IDisposable
     private readonly Dictionary<string, SnapshotEntry> _index = new(StringComparer.Ordinal);
     private bool _disposed;
 
-    internal FreeSnapshotStore(string dataDirectory, string tempDirectory)
+    internal FreeSnapshotStore(string dataDirectory, string tempDirectory, bool backgroundIndex = false)
     {
         _root = Path.GetFullPath(dataDirectory);
         _tempDirectory = Path.GetFullPath(tempDirectory);
@@ -73,7 +73,8 @@ internal sealed class FreeSnapshotStore : IDisposable
             return;
         }
         CleanupPlaybackTemps();
-        ReloadIndex();
+        if (backgroundIndex) Ready = Task.Run(ReloadIndex);
+        else ReloadIndex();
     }
 
     internal static int Limit(int value) =>
@@ -83,12 +84,14 @@ internal sealed class FreeSnapshotStore : IDisposable
         string.IsNullOrWhiteSpace(accountId) ? "guest" : Convert.ToHexString(SHA256.HashData(
             Encoding.UTF8.GetBytes($"PureTune/FreeSnapshot/{source}/{accountId}")));
 
+    internal bool HasEntries { get { lock (_indexLock) return _index.Count > 0; } }
+
     internal FreeSnapshotUsage Usage
     {
         get
         {
             lock (_indexLock)
-                return new(_index.Count, _index.Values.Sum(entry => entry.Header.PlainBytes));
+                return new(_index.Count, _indexedBytes);
         }
     }
 
@@ -154,27 +157,6 @@ internal sealed class FreeSnapshotStore : IDisposable
     }
 
     internal void CleanupTemporaryFiles() => CleanupPlaybackTemps();
-
-    private void ReloadIndex()
-    {
-        var found = new List<SnapshotEntry>();
-        try
-        {
-            foreach (string path in Directory.EnumerateFiles(_root, Prefix + "*" + SnapshotExtension))
-            {
-                if (!TryParseName(Path.GetFileName(path), out string key, out string digest)) continue;
-                var entry = TryReadEntry(path, key, digest);
-                // Keep older QQ files on disk, outside the NetEase catalog and its eviction policy.
-                if (entry?.Header.Source == MusicSource.Netease) found.Add(entry);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        lock (_indexLock)
-        {
-            _index.Clear();
-            foreach (var entry in found) _index[entry.Key] = entry;
-        }
-    }
 
     private static bool TryParseName(string name, out string key, out string digest)
     {
@@ -286,23 +268,23 @@ internal sealed class FreeSnapshotStore : IDisposable
         return text[..(char.IsHighSurrogate(text[255]) ? 255 : 256)];
     }
 
-    internal Task<string?> FindAsync(TrackItem song, string owner, CancellationToken ct = default)
+    internal async Task<string?> FindAsync(TrackItem song, string owner, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        if (!IsAvailable || song.Source != MusicSource.Netease) return Task.FromResult<string?>(null);
+        if (!IsAvailable || song.Source is not (MusicSource.Netease or MusicSource.QQ)) return null;
+        await Ready.WaitAsync(ct).ConfigureAwait(false);
         string key = CacheKey(song, owner);
-        lock (_indexLock)
-        {
-            if (_index.TryGetValue(key, out var entry) && File.Exists(entry.Path))
-                return Task.FromResult<string?>(entry.Path);
-            if (entry != null) _index.Remove(key);
-        }
-        return Task.FromResult<string?>(null);
+        SnapshotEntry? entry;
+        lock (_indexLock) _index.TryGetValue(key, out entry);
+        if (entry == null) return null;
+        if (File.Exists(entry.Path)) return entry.Path;
+        RemoveIndexEntry(entry);
+        return null;
     }
 
     internal async Task<FreeSnapshotSaveResult> SaveAsync(TrackItem song, string owner, FreeSnapshotAsset asset,
         Func<Uri, CancellationToken, Task<HttpResponseMessage>> fetch, Func<bool> current, IProgress<int>? progress,
-        CancellationToken ct, int limitMb, bool pruneAfterSave = true)
+        CancellationToken ct, int limitMb, bool pruneAfterSave = true, CacheTransfers? transfers = null)
     {
         void CheckCurrent()
         {
@@ -312,7 +294,8 @@ internal sealed class FreeSnapshotStore : IDisposable
 
         CheckCurrent();
         if (!IsAvailable) throw new IOException(UnavailableMessage);
-        if (song.IsLocal || song.CloudSongId != 0 || !ListenProbe.CanCheck(song) ||
+        if (song.Source is not (MusicSource.Netease or MusicSource.QQ) ||
+            song.IsLocal || song.CloudSongId != 0 || !ListenProbe.CanCheck(song) ||
             asset.Address.Scheme != Uri.UriSchemeHttps || !Extensions.Contains(asset.Extension) ||
             asset.Bytes is < 0 or > MaximumBytes || asset.Bytes is > 0 and <= 1024 ||
             asset.DurationMs is < 1000 or > 86400000)
@@ -322,11 +305,13 @@ internal sealed class FreeSnapshotStore : IDisposable
         if (await FindAsync(song, owner, ct).ConfigureAwait(false) != null)
             return new(FreeSnapshotSaveStatus.Existing, asset.Bytes);
 
+        var scope = OfflineOwners.Only(song.Source, owner);
         long limitBytes = (long)Limit(limitMb) * 1024 * 1024;
         if (limitBytes < 1024 * 1024) limitBytes = 1024L * 1024;
         string plainTemp = Path.Combine(_tempDirectory, $"ptsnap-dl-{Guid.NewGuid():N}{PartExtension}");
         string cipherTemp = Path.Combine(_root, Prefix + Guid.NewGuid().ToString("N") + PartExtension);
         bool plainCreated = false, cipherCreated = false;
+        long reserved = 0;
         try
         {
             string digest;
@@ -344,6 +329,12 @@ internal sealed class FreeSnapshotStore : IDisposable
                     asset.Bytes > 0 && declared != asset.Bytes)
                     throw new InvalidDataException("音频长度或类型与完整原曲不符");
                 length = declared;
+                if (transfers != null)
+                {
+                    reserved = 2L * length;
+                    if (!EnoughSpace(transfers.ReserveDisk(reserved)))
+                        return new(FreeSnapshotSaveStatus.Full, length);
+                }
                 CheckCurrent();
                 await using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 await using var output = new FileStream(plainTemp, FileMode.CreateNew, FileAccess.Write,
@@ -374,8 +365,8 @@ internal sealed class FreeSnapshotStore : IDisposable
             }
             CheckCurrent();
             actualExtension = DetectExtension(plainTemp, asset.Extension);
-            if (!await Task.Run(() => SongFileStore.ValidateAudio(plainTemp, actualExtension, asset.DurationMs), ct)
-                    .ConfigureAwait(false))
+            bool Validate() => SongFileStore.ValidateAudio(plainTemp, actualExtension, asset.DurationMs);
+            if (!await (transfers == null ? Task.Run(Validate, ct) : transfers.ValidateAsync(Validate, ct)).ConfigureAwait(false))
                 throw new InvalidDataException("音频无法完整解码或不是原曲时长");
             CheckCurrent();
 
@@ -399,16 +390,33 @@ internal sealed class FreeSnapshotStore : IDisposable
                     return new(FreeSnapshotSaveStatus.Existing, length);
                 await WriteSnapshotAsync(plainTemp, cipherTemp, header, ct).ConfigureAwait(false);
                 cipherCreated = true;
-                if (!EnsureCapacity(length, limitBytes, key, RoomForCache(length)))
+                CheckCurrent();
+                if (!EnsureCapacity(length, limitBytes, key, RoomForCache(length), scope))
                     return new(FreeSnapshotSaveStatus.Full, length);
                 string final = Path.Combine(_root, Prefix + key + "-" + digest + SnapshotExtension);
                 File.Move(cipherTemp, final, overwrite: true);
                 cipherCreated = false;
-                try { File.SetLastWriteTimeUtc(final, DateTime.UtcNow); }
+                long stamp = 0;
+                try
+                {
+                    File.SetLastWriteTimeUtc(final, DateTime.UtcNow);
+                    stamp = File.GetLastWriteTimeUtc(final).Ticks;
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                var entry = new SnapshotEntry(final, key, digest, header, HeaderBytes(header).Length);
-                lock (_indexLock) _index[key] = entry;
-                if (pruneAfterSave) PruneCore(limitBytes, ct);
+                var entry = new SnapshotEntry(final, key, digest, header, HeaderBytes(header).Length, stamp)
+                { CoverUrl = OfflineArtwork.ForTrack(song) };
+                bool checkpoint;
+                lock (_indexLock)
+                {
+                    if (_index.TryGetValue(key, out var previous)) CountEntry(previous, -1);
+                    _index[key] = entry;
+                    CountEntry(entry, 1);
+                    _dirty = true;
+                    checkpoint = ++_sinceCheckpoint == 32;
+                }
+                if (checkpoint) _ = Task.Run(FlushIndex);
+                IndexChanged?.Invoke();
+                if (pruneAfterSave) PruneCore(limitBytes, ct, scope);
                 progress?.Report(100);
                 return new(FreeSnapshotSaveStatus.Added, length);
             }
@@ -418,6 +426,7 @@ internal sealed class FreeSnapshotStore : IDisposable
         {
             if (plainCreated) TryDelete(plainTemp);
             if (cipherCreated) TryDelete(cipherTemp);
+            if (reserved != 0) transfers!.ReleaseDisk(reserved);
         }
     }
 
@@ -506,12 +515,18 @@ internal sealed class FreeSnapshotStore : IDisposable
 
     // Called under _io after the replacement ciphertext has been produced. Old snapshots are
     // evicted least-recently-captured first, never a user download or the ordinary audio cache.
-    private bool EnsureCapacity(long incomingBytes, long limitBytes, string keepKey, bool diskRoom)
+    private bool EnsureCapacity(long incomingBytes, long limitBytes, string keepKey, bool diskRoom, OfflineOwners scope)
     {
         if (incomingBytes <= 0 || incomingBytes > limitBytes || !diskRoom) return false;
-        var entries = _index.Values.OrderBy(LastUse).ThenBy(entry => entry.Header.Id).ToList();
-        long total = entries.Sum(entry => entry.Header.PlainBytes);
-        foreach (var entry in entries)
+        SnapshotEntry[] entries;
+        long total;
+        lock (_indexLock)
+        {
+            total = UsageFor(scope).Bytes;
+            if (total + incomingBytes <= limitBytes) return true;
+            entries = _index.Values.Where(e => MatchesOwner(e, scope)).ToArray();
+        }
+        foreach (var entry in entries.OrderBy(LastUse).ThenBy(entry => entry.Header.Id))
         {
             if (total + incomingBytes <= limitBytes) break;
             if (entry.Key == keepKey) continue;
@@ -529,10 +544,9 @@ internal sealed class FreeSnapshotStore : IDisposable
 
     private bool DeleteEntry(SnapshotEntry entry)
     {
-        TryDelete(entry.Path);
-        if (File.Exists(entry.Path)) return false;
-        lock (_indexLock)
-            if (_index.TryGetValue(entry.Key, out var current) && current.Path == entry.Path) _index.Remove(entry.Key);
+        try { File.Delete(entry.Path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        RemoveIndexEntry(entry);
         return true;
     }
 
@@ -542,23 +556,24 @@ internal sealed class FreeSnapshotStore : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    internal async Task<FreeSnapshotUsage> PruneAsync(int limitMb, CancellationToken ct = default)
+    internal async Task<FreeSnapshotUsage> PruneAsync(int limitMb, OfflineOwners scope, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsAvailable) return default;
+        await Ready.WaitAsync(ct).ConfigureAwait(false);
         await _io.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            PruneCore((long)Limit(limitMb) * 1024 * 1024, ct);
-            lock (_indexLock) return new(_index.Count, _index.Values.Sum(entry => entry.Header.PlainBytes));
+            PruneCore((long)Limit(limitMb) * 1024 * 1024, ct, scope);
+            return UsageFor(scope);
         }
         finally { _io.Release(); }
     }
 
-    private void PruneCore(long limitBytes, CancellationToken ct)
+    private void PruneCore(long limitBytes, CancellationToken ct, OfflineOwners scope)
     {
         var entries = new List<SnapshotEntry>();
-        lock (_indexLock) entries.AddRange(_index.Values);
+        lock (_indexLock) entries.AddRange(_index.Values.Where(e => MatchesOwner(e, scope)));
         long total = 0;
         foreach (var entry in entries.OrderByDescending(LastUse))
         {
@@ -581,10 +596,14 @@ internal sealed class FreeSnapshotStore : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    internal string? Materialize(TrackItem song, string owner, CancellationToken ct = default)
+    internal string? Materialize(TrackItem song, string owner, CancellationToken ct = default) =>
+        OpenPlaybackFile(song, owner, ct);
+
+    private string? OpenPlaybackFile(TrackItem song, string owner, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!IsAvailable || song.Source != MusicSource.Netease) return null;
+        if (!IsAvailable || song.Source is not (MusicSource.Netease or MusicSource.QQ)) return null;
+        Ready.Wait(ct);
         string key = CacheKey(song, owner);
         SnapshotEntry? entry;
         lock (_indexLock) _index.TryGetValue(key, out entry);
@@ -684,11 +703,18 @@ internal sealed class FreeSnapshotStore : IDisposable
     private void RemoveIndexEntry(SnapshotEntry entry)
     {
         lock (_indexLock)
-            if (_index.TryGetValue(entry.Key, out var current) && current.Path == entry.Path) _index.Remove(entry.Key);
+        {
+            if (!_index.TryGetValue(entry.Key, out var current) || !ReferenceEquals(current, entry)) return;
+            _index.Remove(entry.Key);
+            CountEntry(entry, -1);
+            _dirty = true;
+        }
+        IndexChanged?.Invoke();
     }
 
     internal List<TrackItem> ListOffline(OfflineOwners owners, CancellationToken ct = default)
     {
+        Ready.Wait(ct);
         var tracks = new List<TrackItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         SnapshotEntry[] entries;
@@ -697,37 +723,58 @@ internal sealed class FreeSnapshotStore : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             var h = entry.Header;
-            if (h.Source != MusicSource.Netease || !Extensions.Contains(h.Extension) || owners.Netease != h.Owner ||
+            string owner = h.Source == MusicSource.QQ ? owners.Qq : owners.Netease;
+            if (h.Source is not (MusicSource.Netease or MusicSource.QQ) || !Extensions.Contains(h.Extension) ||
+                owner != h.Owner ||
                 !File.Exists(entry.Path) || !seen.Add(entry.Key)) continue;
             var track = new TrackItem
             {
                 OfflineOnly = true, Source = h.Source, Id = h.Id, ExternalId = h.ExternalId ?? "",
                 MediaMid = h.MediaMid ?? "", DurationMs = h.DurationMs, Name = h.Name ?? "",
-                Artists = h.Artists ?? "", Album = h.Album ?? "", Fee = h.Fee
+                Artists = h.Artists ?? "", Album = h.Album ?? "", Fee = h.Fee,
+                CoverUrl = entry.CoverUrl
             };
             if (ListenProbe.CanCheck(track)) tracks.Add(track);
         }
         return tracks;
     }
 
-    internal void Clear()
+    private static bool MatchesOwner(SnapshotEntry entry, OfflineOwners owners)
     {
-        if (!IsAvailable) return;
+        var h = entry.Header;
+        if (h.Source is not (MusicSource.QQ or MusicSource.Netease)) return false;
+        string owner = owners.For(h.Source);
+        return !string.IsNullOrEmpty(owner) && owner != "guest" && owner == h.Owner;
+    }
+
+    internal FreeSnapshotUsage UsageFor(OfflineOwners owners)
+    {
+        FreeSnapshotUsage Lookup(MusicSource source, string owner) =>
+            string.IsNullOrEmpty(owner) || owner == "guest" ? default : _usage.GetValueOrDefault((source, owner));
+        lock (_indexLock)
+        {
+            var ne = Lookup(MusicSource.Netease, owners.Netease);
+            var qq = Lookup(MusicSource.QQ, owners.Qq);
+            return new(ne.Count + qq.Count, ne.Bytes + qq.Bytes);
+        }
+    }
+
+    // The shared directory can contain other accounts and unrecognised files.
+    // Only remove indexed entries for the owners selected at click time.
+    internal int ClearFor(OfflineOwners owners)
+    {
+        if (!IsAvailable) return 0;
+        Ready.GetAwaiter().GetResult();
         _io.Wait();
         try
         {
-            if (Directory.Exists(_root))
-            {
-                foreach (string path in Directory.EnumerateFiles(_root, Prefix + "*"))
-                {
-                    // The clear button now belongs to NetEase. Leave earlier providers' files intact.
-                    if (TryParseName(Path.GetFileName(path), out var key, out var digest) &&
-                        TryReadEntry(path, key, digest) is { Header.Source: not MusicSource.Netease }) continue;
-                    if (path.EndsWith(SnapshotExtension, StringComparison.Ordinal) ||
-                        path.EndsWith(PartExtension, StringComparison.Ordinal)) TryDelete(path);
-                }
-            }
-            lock (_indexLock) _index.Clear();
+            SnapshotEntry[] entries;
+            lock (_indexLock) entries = _index.Values.Where(e => MatchesOwner(e, owners)).ToArray();
+            int failed = 0;
+            foreach (var entry in entries)
+                if (!DeleteEntry(entry)) failed++;
+            FlushIndex();
+            return failed;
         }
         finally { _io.Release(); }
     }
@@ -736,6 +783,7 @@ internal sealed class FreeSnapshotStore : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        StopWatching();
         _io.Dispose();
         CryptographicOperations.ZeroMemory(_key);
     }
@@ -763,5 +811,9 @@ internal sealed class FreeSnapshotStore : IDisposable
         public string NoncePrefix { get; set; } = "";
     }
 
-    private sealed record SnapshotEntry(string Path, string Key, string Digest, SnapshotHeader Header, int HeaderLength);
+    private sealed record SnapshotEntry(string Path, string Key, string Digest, SnapshotHeader Header, int HeaderLength, long Stamp = 0)
+    {
+        // Mutable index metadata only. The audio file and its authenticated header stay unchanged.
+        public string CoverUrl { get; set; } = "";
+    }
 }

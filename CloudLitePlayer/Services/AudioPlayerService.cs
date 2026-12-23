@@ -24,6 +24,11 @@ public class AudioPlayerService : IDisposable
     private double _targetVolume = 0.75;
     private TimeSpan? _pendingSeekTarget;
     private Task<bool>? _bufferingSeek;
+    // Give a new stream its first buffer before dispatching additional background I/O.
+    private long _cacheQuietUntil;
+    internal bool CacheShouldYield => _pendingGeneration != 0 || IsWaitingForSeek ||
+        Environment.TickCount64 < _cacheQuietUntil || (IsPlaying && !_engine.CurrentIsLocalFile &&
+        _lastPosAdvanceTickMs is long tick && Environment.TickCount64 - tick >= 1600);
     internal bool IsWaitingForSeek => _bufferingSeek is { IsCompleted: false };
     internal event Action<bool>? SeekCompleted;
     internal string DecodedFormat => IsCurrentTrackLoaded ? _engine.DecodedFormat : "";
@@ -464,6 +469,7 @@ public class AudioPlayerService : IDisposable
 
     public void StopImmediatelyForSwitch()
     {
+        _cacheQuietUntil = Environment.TickCount64 + 160;
         CancelFadeOut();
         ClearResumePosition();
         ++_playbackGeneration;
@@ -978,6 +984,7 @@ public class AudioPlayerService : IDisposable
 
     public void Seek(TimeSpan position)
     {
+        _cacheQuietUntil = Environment.TickCount64 + 160;
         if (CurrentTrack == null)
             return;
         if (position < TimeSpan.Zero) position = TimeSpan.Zero;

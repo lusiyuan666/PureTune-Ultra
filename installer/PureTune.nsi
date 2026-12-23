@@ -65,7 +65,19 @@ Section "PureTune"                        ; 安装入口
   IfErrors failed                         ; 临时磁盘满时退出
   ExecWait '"$PLUGINSDIR\SetupHost.exe" --install $0' $1 ; 交互或静默安装
   IfErrors failed                         ; 助手启动失败
-  SetErrorLevel $1                        ; 返回 0、2、1603 或 3010
+  ${If} $1 == 1223                         ; 用户主动取消，保留对外退出码
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
+  ${If} $1 != 0
+  ${AndIf} $1 != 1603
+  ${AndIf} $1 != 3010
+    Push "安装助手意外退出（代码 $1）。请保留原数据，在原目录重新运行安装包以恢复。安装日志位于该目录的 Logs 文件夹。"
+    Call BootstrapError
+    SetErrorLevel 1603
+    Quit
+  ${EndIf}
+  SetErrorLevel $1
   Quit                                    ; NSIS 自动清理临时目录
   failed:                                 ; 仅引导失败走此分支
   Push "无法展开安装程序，请检查临时目录空间和写入权限。" ; 可操作提示

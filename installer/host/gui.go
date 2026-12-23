@@ -36,9 +36,10 @@ var (
 	checkSummary, space, access, playing, notice string
 	progress                                     struct {
 		sync.Mutex
-		percent int
-		text    string
-		err     error
+		percent  int
+		text     string
+		err      error
+		finished bool
 	}
 )
 
@@ -57,6 +58,35 @@ const (
 	msgProgress = win.WM_APP + 1
 	msgDone     = win.WM_APP + 2
 )
+
+// Present a short, readable translation first. Keep every upstream notice
+// accessible on this page, with no modifications apart from Win32 newlines.
+const licenseChinese = `PureTune 软件许可说明
+
+个人听歌
+你可以免费安装和使用播放器。歌曲的播放、下载和会员权益由各音乐平台提供，安装播放器不会额外获得这些权益。
+
+修改和分享代码
+原作者 i-han9 的代码采用 MIT 许可证。你可以使用、复制、修改、合并、发布、分发、再许可或出售这部分代码。分享副本或其中的重要部分时，请保留原版权声明和许可文本。
+
+第三方组件
+BASS 系列音频库仅限非商业用途免费使用。用于商业项目时，需要另向 Un4seen 取得许可。字体、QRC 和其他组件各自适用原有许可。
+
+使用前请了解
+软件按现状提供，作者和版权人不承诺它适合所有用途，也不保证没有故障。责任限制以许可原文为准。升级前建议备份重要的本地歌单和设置。
+
+点击右上方的“查看原文”，可阅读完整的许可条款和第三方声明。`
+
+var licenseOriginal string
+var showingOriginal bool
+
+func licenseText(original bool) string {
+	s := licenseChinese
+	if original {
+		s = licenseOriginal
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\n", "\r\n")
+}
 
 var pages = []string{"欢迎", "许可协议", "环境检测", "安装选项", "正在安装", "完成"}
 
@@ -238,7 +268,12 @@ func paint() {
 		label(x, cy+126, w, 27, 13, 400, secondary, "QQ 音乐   ·   网易云音乐   ·   本地音乐", win.DT_CENTER)
 		pill("next", "开始安装", ww-177, b, 134, true, true)
 	case 1:
-		title("许可协议")
+		title("软件许可协议")
+		caption := "查看原文"
+		if showingOriginal {
+			caption = "中文说明"
+		}
+		pill("licenseText", caption, x+w-104, 53, 104, false, true)
 		box(x-2, 104, w+4, b-160, 13, white, 0xEDE6E8)
 		tick("accept", "我已阅读并接受许可协议", x, b-45, w, accept)
 	case 2:
@@ -453,6 +488,10 @@ func begin() {
 	if opt.clean && !opt.keep && previous.Version != "" && !question("全新安装将移除该版本的用户数据，确定继续吗？") {
 		return
 	}
+	progress.Lock()
+	progress.finished, progress.err = false, nil
+	progress.percent, progress.text = 0, "正在准备安装"
+	progress.Unlock()
 	show(4)
 	go func(o options) {
 		last := -1
@@ -468,6 +507,7 @@ func begin() {
 		})
 		progress.Lock()
 		progress.err = e
+		progress.finished = true
 		progress.Unlock()
 		win.PostMessage(window, msgDone, 0, 0)
 	}(opt)
@@ -485,6 +525,11 @@ func act(id string) {
 			break
 		}
 		win.DestroyWindow(window)
+	case "licenseText":
+		if page == 1 {
+			showingOriginal = !showingOriginal
+			win.SendMessage(lic, win.WM_SETTEXT, 0, uintptr(unsafe.Pointer(ptr(licenseText(showingOriginal)))))
+		}
 	case "accept":
 		accept = !accept
 	case "next":
@@ -642,6 +687,11 @@ func wndProc(h win.HWND, m uint32, w, l uintptr) uintptr {
 		return 0
 	case msgDone:
 		progress.Lock()
+		if page != 4 || !progress.finished {
+			progress.Unlock()
+			return 0
+		}
+		progress.finished = false
 		e := progress.err
 		progress.Unlock()
 		result = code(opt, e)
@@ -683,7 +733,8 @@ func wizard(o options) int {
 	if e != nil {
 		return code(opt, e)
 	}
-	lic = win.CreateWindowEx(0, ptr("EDIT"), ptr(strings.ReplaceAll(strings.ReplaceAll(string(license), "\r\n", "\n"), "\n", "\r\n")), win.WS_CHILD|win.WS_VSCROLL|win.ES_READONLY|win.ES_MULTILINE|win.ES_AUTOVSCROLL, 0, 0, 0, 0, window, 0, instance, nil)
+	licenseOriginal = string(license)
+	lic = win.CreateWindowEx(0, ptr("EDIT"), ptr(licenseText(false)), win.WS_CHILD|win.WS_VSCROLL|win.ES_READONLY|win.ES_MULTILINE|win.ES_AUTOVSCROLL, 0, 0, 0, 0, window, 0, instance, nil)
 	edit = win.CreateWindowEx(0, ptr("EDIT"), ptr(opt.dir), win.WS_CHILD|win.ES_AUTOHSCROLL, 0, 0, 0, 0, window, 0, instance, nil)
 	if lic == 0 || edit == 0 {
 		return code(opt, fail("无法初始化协议或目录输入框"))

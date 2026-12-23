@@ -12,6 +12,7 @@ internal enum QqAccess
 // The values in this record may be displayed. Never put an account, a cookie or a media URL in it.
 internal readonly record struct ListenSample(QqAccess Access, long DurationMs = 0, long FreeTimeReading = 0)
 {
+    internal SongAccessIssue? Issue { get; init; }
     internal string Summary => Access switch
     {
         QqAccess.Denied => "本次未授权",
@@ -74,12 +75,12 @@ internal abstract class ListenProbe
         _vipSong = song.Fee == 1;
     }
 
-    internal static bool CanCheck(TrackItem song) => NeteaseListenProbe.Supports(song);
+    internal static bool CanCheck(TrackItem song) => QqListenProbe.Supports(song) || NeteaseListenProbe.Supports(song);
     internal TrackItem Track => _song;
     internal long Now => _clock();
     internal abstract MusicSource Source { get; }
-    internal string Brand => "网易云";
-    internal string Platform => "网易云音乐";
+    internal string Brand => Source == MusicSource.QQ ? "QQ" : "网易云";
+    internal string Platform => Source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐";
     internal abstract long Revision { get; }
     internal abstract bool SignedIn { get; }
     internal abstract bool Member { get; }
@@ -162,6 +163,8 @@ internal abstract class ListenProbe
         if (LoginExpired || before.Access == QqAccess.Expired || after?.Access == QqAccess.Expired)
             return $"请关闭窗口，在左下角重新登录 {Platform}。";
         var current = after ?? before;
+        if (current.Access != QqAccess.DurationMatches && current.Issue is { Priority: >= 6 } issue)
+            return issue.Detail;
         if (current.Access == QqAccess.Network) return "连接失败，请检查网络后重试。暂时无法判断这首歌能否播放。";
         if (current.Access == QqAccess.RightsRestricted) return $"{Platform}提示本曲有版权限制，领取时长不一定能解除限制。";
         if (current.Access == QqAccess.Unverified)

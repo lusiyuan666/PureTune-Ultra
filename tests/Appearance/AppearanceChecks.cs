@@ -2330,6 +2330,27 @@ public partial class MainWindow
         AssertLook(LyricsItemsControl.ItemsSource==null,"closing releases virtualized cues");
         Console.WriteLine("PASS 350 variable-height lyric lines, first/last, seeks and manual scrolling");
         SettingsBtn_Click(SettingsBtn,new RoutedEventArgs()); Pump(480);
+        AssertLook(CacheModePicker.SelectedIndex == 2 && _cacheTransfers.Limits.Total == 8, "adaptive cache default");
+        CacheModePicker.SelectedIndex = 4;
+        CacheTotalPicker.SelectedItem = 32;
+        AssertLook(CacheCaution.IsVisible && _cacheTransfers.Limits.Total == 8 && _settings.CacheTotal == 8,
+            "high cache limits require confirmation");
+        Click(CacheReject);
+        AssertLook(!CacheCaution.IsVisible && (int)CacheTotalPicker.SelectedItem == 8 &&
+            _cacheTransfers.Limits.Total == 8, "reject restores applied limits");
+        foreach (var cap in new[] { 16, 32 })
+        {
+            CacheTotalPicker.SelectedItem = cap;
+            AssertLook(CacheCaution.IsVisible && _cacheTransfers.Limits.Total < cap, "warning before apply");
+            Click(CacheAccept);
+            AssertLook(_cacheTransfers.Limits.Total == cap && _cacheTransfers.Limits.Provider == cap &&
+                !CacheCaution.IsVisible, "accepted custom concurrency");
+        }
+        CacheTotalPicker.SelectedItem = 8;
+        CacheProviderPicker.SelectedItem = 4;
+        CacheModePicker.SelectedIndex = 2;
+        AssertLook(_cacheTransfers.Limits.Total == 8 && _settings.CacheMode == "Adaptive", "return to adaptive");
+        Console.WriteLine("PASS adaptive cache, 16/32 confirmation, cancel and restore");
         var originalPresentation = PresentationMode.SelectedIndex;
         PresentationMode.SelectedIndex = 2;
         AssertLook(_settings.WindowPresentation == "Layered" &&

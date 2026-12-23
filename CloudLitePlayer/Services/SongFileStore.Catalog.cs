@@ -10,6 +10,13 @@ internal readonly record struct OfflineOwners(string Netease, string Qq)
 {
     internal string For(MusicSource source) => source == MusicSource.QQ ? Qq : Netease;
 
+    internal static OfflineOwners Only(MusicSource source, string owner) => source switch
+    {
+        MusicSource.QQ => new("guest", owner),
+        MusicSource.Netease => new(owner, "guest"),
+        _ => new("guest", "guest")
+    };
+
     internal static string Scope(MusicSource source, string id) => string.IsNullOrEmpty(id) ? "guest" :
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"PureTune/AudioCache/{source}/{id}")));
 }
@@ -37,7 +44,7 @@ internal sealed partial class SongFileStore
 
     // No stream URLs, signed playback responses, login details, filesystem paths or full TrackItem snapshots.
     private sealed record CacheDescription(MusicSource Source, long Id, string ExternalId, string MediaMid,
-        long DurationMs, string Name, string Artists, string Album)
+        long DurationMs, string Name, string Artists, string Album, string? ArtworkKey = null)
     {
         internal TrackItem? ToTrack()
         {
@@ -47,7 +54,8 @@ internal sealed partial class SongFileStore
             var track = new TrackItem
             {
                 Source = Source, Id = Id, ExternalId = ExternalId, MediaMid = MediaMid, DurationMs = DurationMs,
-                Name = Name, Artists = Artists, Album = Album, Fee = 0, OfflineOnly = true
+                Name = Name, Artists = Artists, Album = Album, Fee = 0, OfflineOnly = true,
+                CoverUrl = string.IsNullOrEmpty(ArtworkKey) ? "" : OfflineArtwork.PublicCover(Source, "https://" + ArtworkKey)
             };
             return PublicSongFile.Supported(track) ? track : null;
         }
@@ -64,9 +72,11 @@ internal sealed partial class SongFileStore
     {
         string metadata = Path.ChangeExtension(path, MetadataExtension);
         CheckFolder(Path.GetDirectoryName(path)!);
+        // Keep only the validated public CDN identifier. Never persist a request URL or query.
+        var artwork = OfflineArtwork.ForTrack(track);
         var description = new CacheDescription(track.Source, track.Id, track.ExternalId ?? "", track.MediaMid ?? "",
             track.DurationMs, string.IsNullOrWhiteSpace(track.Name) ? $"歌曲 {track.Id}" : Clip(track.Name),
-            Clip(track.Artists), Clip(track.Album));
+            Clip(track.Artists), Clip(track.Album), artwork.Length == 0 ? null : artwork["https://".Length..]);
         if (description.ToTrack() == null) throw new InvalidDataException("歌曲信息不完整");
         string tmp = Path.Combine(Path.GetDirectoryName(path)!, Prefix + Guid.NewGuid().ToString("N") + PartExtension);
         try

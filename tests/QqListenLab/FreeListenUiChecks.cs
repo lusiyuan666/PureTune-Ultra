@@ -53,6 +53,189 @@ public partial class MainWindow
         png.Save(file);
     }
 
+    private void VerifyBadgeRows(string dir, Action<int> pump)
+    {
+        var song = QqListenChecks.Song();
+        song.Name = "晚风来信";
+        song.Artists = "演示歌手";
+        song.Album = "春日来信";
+        song.CoverUrl = OfflineArtwork.QqAlbum("DemoQ1234");
+        song.DurationMs = 52245;
+        song.Fee = 1;
+        var other = new TrackItem { Id = 300, Name = "春日回声", Artists = "演示歌手",
+            Source = MusicSource.Netease, DurationMs = 90000, Album = "春日来信", Fee = 1 };
+        var owners = SnapshotOwners();
+        var ready = InitializeOfflineBadgesAsync();
+        for (int i = 0; !ready.IsCompleted && i < 200; i++) pump(15);
+        ready.GetAwaiter().GetResult();
+        var rows = new StackPanel { Width = 720, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left, Background = FindResource("ThemeSurfaceBrush") as Brush };
+        FrameworkElement Add(TrackItem data)
+        {
+            var content = (FrameworkElement)TracksListBox.ItemTemplate.LoadContent();
+            content.DataContext = data;
+            content.Margin = new Thickness(0, 7, 10, 7);
+            rows.Children.Add(content);
+            return content;
+        }
+        static System.Windows.Shapes.Path? FindBadge(DependencyObject parent)
+        {
+            if (parent is System.Windows.Shapes.Path { ToolTip: "免费离线缓存 · 可离线播放" } badge) return badge;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                if (FindBadge(VisualTreeHelper.GetChild(parent, i)) is { } child) return child;
+            return null;
+        }
+        static TextBlock? FindLabel(DependencyObject parent)
+        {
+            if (parent is TextBlock { Tag: SongAccessIssue } label) return label;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                if (FindLabel(VisualTreeHelper.GetChild(parent, i)) is { } child) return child;
+            return null;
+        }
+        MainContentContainer.Children.Add(rows);
+        try
+        {
+            var cached = Add(song);
+            var missing = Add(other);
+            pump(80);
+            void Check(bool visible, string step)
+            {
+                pump(60);
+                if (FindBadge(cached)?.Visibility != (visible ? Visibility.Visible : Visibility.Collapsed) ||
+                    FindBadge(missing)?.Visibility != Visibility.Collapsed)
+                    throw new InvalidOperationException("Badge rows: " + step);
+            }
+            Check(false, "before save");
+            var audio = new byte[834000];
+            for (int i = 0; i < audio.Length; i += 417)
+            {
+                audio[i] = 0xff;
+                audio[i + 1] = 0xfb;
+                audio[i + 2] = 0x90;
+            }
+            var asset = new FreeSnapshotAsset(new Uri("https://example.invalid/test.mp3"), ".mp3", audio.Length, 52245);
+            var saved = _freeSnapshots.SaveAsync(song, owners.Qq, asset, (_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(audio) }),
+                () => true, null, default, 16);
+            for (int i = 0; !saved.IsCompleted && i < 300; i++) pump(15);
+            if (saved.GetAwaiter().GetResult().Status != FreeSnapshotSaveStatus.Added)
+                throw new InvalidOperationException("Fixture save failed");
+            Check(true, "after save");
+            Snapshot(rows, Path.Combine(dir, "offline-badge.png"));
+            NoteCacheIssue(other, SongAccessIssue.Trial);
+            NoteCacheIssue(song, SongAccessIssue.Unknown);
+            pump(80);
+            if (FindLabel(cached) != null || FindLabel(missing) is not { Text: "仅试听", Visibility: Visibility.Visible })
+                throw new InvalidOperationException("Badge rows: reason must be scoped to the failed row");
+            Snapshot(rows, Path.Combine(dir, "offline-reason.png"));
+            SetSongMenuTrack(other, false);
+            if (CacheReasonAction.Visibility != Visibility.Visible || CacheReasonAction.Content is not "仅试听 · 查看原因")
+                throw new InvalidOperationException("Badge rows: reason action");
+            CacheReasonAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, CacheReasonAction));
+            for (int i = 0; !CacheReasonAction.IsEnabled && i < 200; i++) pump(15);
+            pump(60);
+            if (FindLabel(missing)?.Text != "付费专辑" || CacheReasonAction.Content is not "付费专辑 · 查看原因")
+                throw new InvalidOperationException("Manual on-demand catalogue check");
+            Snapshot(SongMenuTrack, Path.Combine(dir, "offline-menu.png"));
+            NoteCacheIssue(other, null);
+            NoteCacheIssue(song, null);
+            SetSongMenuTrack(song, false);
+            pump(80);
+            if (FindLabel(missing) != null || CacheReasonAction.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Badge rows: stale failure");
+            Console.WriteLine("PASS song issue row, menu action, cached priority and retry clearing");
+            SetValue(OfflineBadgesProperty, new SnapshotBadgeState(_freeSnapshots, new("guest", "guest")));
+            Check(false, "switch account");
+            RefreshOfflineBadges();
+            Check(true, "restore owner");
+            cached.DataContext = other;
+            Check(false, "row recycled");
+            cached.DataContext = song;
+            Check(true, "row reused");
+            other.DurationMs = 52245;
+            other.CoverUrl = "https://p3.music.126.net/Demo/300.jpg";
+            var secondSave = _freeSnapshots.SaveAsync(other, owners.Netease, asset, (_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(audio) }),
+                () => true, null, default, 16);
+            for (int i = 0; !secondSave.IsCompleted && i < 200; i++) pump(15);
+            if (secondSave.GetAwaiter().GetResult().Status != FreeSnapshotSaveStatus.Added)
+                throw new InvalidOperationException("Second platform save");
+            UpdateFreeSnapshotUi();
+            pump(80);
+            Snapshot(FreeSnapshotPanel, Path.Combine(dir, "snapshot-both.png"));
+            ShowOfflineList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, ShowOfflineList));
+            for (int i = 0; OfflineList.Items.Count != 2 && i < 200; i++) pump(15);
+            if (OfflineList.Items.Count != 2) throw new InvalidOperationException("Combined offline catalog");
+            var pair = OfflineList.Items.Cast<TrackItem>().ToList();
+            if (pair.Single(t => t.Source == MusicSource.QQ).CoverUrl != song.CoverUrl ||
+                pair.Single(t => t.Source == MusicSource.Netease).CoverUrl != other.CoverUrl)
+                throw new InvalidOperationException("Offline artwork lost between save and list");
+            pair[1].Name = new string('歌', 92);
+            OfflineList.ItemsSource = pair;
+            SettingsOverlay.Visibility = Visibility.Visible;
+            _isSettingsOpen = true;
+            pump(130);
+            OfflineList.BringIntoView();
+            pump(230);
+            static Button? RowButton(DependencyObject parent)
+            {
+                if (parent is Button button) return button;
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+                    if (RowButton(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+                return null;
+            }
+            var starts = new List<double>();
+            for (int i = 0; i < 2; i++)
+            {
+                var item = OfflineList.ItemContainerGenerator.ContainerFromIndex(i);
+                if (item == null || RowButton(item)?.Content is not Grid grid ||
+                    grid.Children[1] is not TextBlock { TextTrimming: TextTrimming.CharacterEllipsis } title ||
+                    grid.Children[3] is not TextBlock duration ||
+                    duration.TranslatePoint(new Point(duration.ActualWidth, 0), OfflineList).X > OfflineList.ActualWidth + 1)
+                    throw new InvalidOperationException("Offline row overflow");
+                starts.Add(title.TranslatePoint(new Point(), OfflineList).X);
+            }
+            if (Math.Abs(starts[0] - starts[1]) > 0.5 || starts[0] is < 15 or > 42)
+                throw new InvalidOperationException("Offline row alignment");
+            Snapshot(OfflineList, Path.Combine(dir, "offline-list.png"));
+            foreach (var track in pair)
+            {
+                var url = track.CoverUrl + (track.Source == MusicSource.Netease ? "?param=400y400" : "");
+                var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url + "#400"));
+                var file = Convert.ToHexString(hash.AsSpan(0, 10)).ToLowerInvariant() + ".jpg";
+                File.Copy(Path.Combine(dir, "offline-badge.png"), Path.Combine(AppPaths.DataDirectory, "covers", file), true);
+                MiniCoverImage.Source = BigCoverImage.Source = null;
+                var load = LoadArtworkAndAmbientAsync(track, default);
+                for (int i = 0; !load.IsCompleted && i < 300; i++) pump(15);
+                if (!load.IsCompleted) throw new TimeoutException("Load offline cover");
+                load.GetAwaiter().GetResult();
+                if (MiniCoverImage.Source == null || BigCoverImage.Source == null)
+                    throw new InvalidOperationException("Missing offline cover on " + track.Source);
+            }
+            HideOfflineList();
+            SettingsOverlay.Visibility = Visibility.Collapsed;
+            _isSettingsOpen = false;
+            Console.WriteLine($"PASS offline covers for QQ and Netease, aligned titles at {starts[0]}");
+            QqSnapshotView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqSnapshotView));
+            for (int i = 0; OfflineList.Items.Count != 1 && i < 200; i++) pump(15);
+            if (OfflineList.Items.Count != 1 || OfflineList.Items[0] is not TrackItem { Source: MusicSource.QQ })
+                throw new InvalidOperationException("Filtered QQ list");
+            QqSnapshotClear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqSnapshotClear));
+            pump(60);
+            if (!_freeSnapshots.HasOfflineBadge(song, owners) || !_freeSnapshots.HasOfflineBadge(other, owners))
+                throw new InvalidOperationException("First clear click must not remove any files");
+            QqSnapshotClear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqSnapshotClear));
+            for (int i = 0; _clearingFreeSnapshots.Count > 0 && i < 200; i++) pump(15);
+            if (_freeSnapshots.HasOfflineBadge(song, owners) || !_freeSnapshots.HasOfflineBadge(other, owners))
+                throw new InvalidOperationException("Clearing QQ must leave Netease intact");
+            _freeSnapshots.ClearFor(OfflineOwners.Only(MusicSource.Netease, owners.Netease));
+            Check(false, "clear");
+            Console.WriteLine("PASS platform controls, filtered list and two-click clear");
+            Console.WriteLine("PASS offline badge: visible rows, clear, account switch and recycled rows");
+        }
+        finally { MainContentContainer.Children.Remove(rows); }
+    }
+
     internal void VerifyFreeListeningUi(string dir, Action<int> pump)
     {
         int checks = 0;
@@ -75,10 +258,11 @@ public partial class MainWindow
         }
         var qq = MusicSource.QQ;
         var ne = MusicSource.Netease;
-        void Scope(FreeListenScope value)
+        void Scope(MusicSource source, FreeListenScope value)
         {
-            Click(NeteaseFreeListenOptions.Children.OfType<Button>().Single(b => b.Tag as string == value.ToString()));
-            Require(ScopeFor(ne) == value && ScopeFor(qq) == FreeListenScope.Off, "only NetEase scope can change");
+            var options = source == qq ? QqFreeListenOptions : NeteaseFreeListenOptions;
+            Click(options.Children.OfType<Button>().Single(b => b.Tag as string == value.ToString()));
+            Require(ScopeFor(source) == value, "scope selection");
         }
         var track = QqListenChecks.Song();
         var netSong = new TrackItem { Id = 71, Name = "片段练习", Artists = "演示歌手", Fee = 1,
@@ -86,31 +270,71 @@ public partial class MainWindow
         _player.SetQueueAndSelect([track], track);
         Show();
         Switch(ne);
-        Scope(FreeListenScope.Platform);
+        Scope(qq, FreeListenScope.Platform);
         BeginPanel(false);
         SettingsOverlay.Visibility = Visibility.Visible;
         UpdateLayout();
         FreeListenSettings.BringIntoView();
         pump(100);
         UpdateLayout();
-        Require(FreeListenSettings.IsVisible && NeteaseFreeListenRow.IsVisible &&
-            FindName("QqFreeListenRow") == null && FindName("QqFreeListenOptions") == null &&
-            FindName("QqAutoCacheRow") == null && FindName("QqAutoCache") == null, "no QQ reward controls");
-        Require(NeteaseFreeListenRow.ActualWidth > 295 && NeteaseFreeListenOptions.ActualWidth >= 200, "settings fit");
+        Require(FreeListenSettings.IsVisible && QqFreeListenRow.IsVisible && NeteaseFreeListenRow.IsVisible,
+            "both accounts have their own settings");
+        Require(NeteaseFreeListenRow.ActualWidth > 295 && QqFreeListenOptions.ActualWidth >= 200, "settings fit");
+        Wait(() => FreeSnapshotPanel.IsVisible && QqSnapshotStart.IsEnabled && NeteaseSnapshotStart.IsEnabled,
+            "both snapshot panels ready");
+        Require(NeteaseSnapshotAutoBox.IsEnabled && QqSnapshotAutoBox.IsEnabled &&
+            _settings.SnapshotAuto(ne) && _settings.SnapshotAuto(qq), "snapshot defaults");
+        NeteaseSnapshotAutoBox.IsChecked = false;
+        NeteaseSnapshotAutoBox.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, NeteaseSnapshotAutoBox));
+        Require(!_settings.SnapshotAuto(ne) && _settings.SnapshotAuto(qq), "independent automatic caching");
+        QqSnapshotLimit.Text = "3.5";
+        int oldLimit = _settings.SnapshotLimit(ne);
+        Click(QqSnapshotApply);
+        Require(_settings.SnapshotLimit(qq) == 3584 && _settings.SnapshotLimit(ne) == oldLimit,
+            "QQ limit does not change NetEase");
+        Wait(() =>
+        {
+            var stored = AppSettingsService.Load();
+            return !stored.SnapshotAuto(ne) && stored.SnapshotAuto(qq) &&
+                stored.SnapshotLimit(qq) == 3584 && stored.SnapshotLimit(ne) == oldLimit;
+        }, "snapshot settings persisted");
+        NeteaseSnapshotAutoBox.IsChecked = true;
+        NeteaseSnapshotAutoBox.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, NeteaseSnapshotAutoBox));
+        var testNe = new FreeSnapshotRun(ne, true, SnapshotOwners().Netease, null);
+        var testQq = new FreeSnapshotRun(qq, false, SnapshotOwners().Qq, null);
+        try
+        {
+            _freeSnapshotRuns[ne] = testNe;
+            _freeSnapshotRuns[qq] = testQq;
+            UpdateFreeSnapshotUi();
+            Click(QqSnapshotStart);
+            Require(testQq.Stop.IsCancellationRequested && !testNe.Stop.IsCancellationRequested &&
+                NeteaseSnapshotStart.IsEnabled, "stopping QQ does not stop NetEase");
+        }
+        finally
+        {
+            _freeSnapshotRuns.Clear();
+            testNe.Stop.Dispose();
+            testQq.Stop.Dispose();
+            UpdateFreeSnapshotUi();
+        }
+        FreeSnapshotPanel.BringIntoView();
+        pump(120);
+        Snapshot(FreeSnapshotPanel, Path.Combine(dir, "snapshot-panels.png"));
         Snapshot(FreeListenSettings, Path.Combine(dir, "free-settings.png"));
-        Require(NeteaseAutoCacheRow.IsVisible && AutoCacheEnabled(ne) && !AutoCacheEnabled(qq),
-            "automatic cache limited to NetEase");
-        NeteaseAutoCache.IsChecked = false;
-        NeteaseAutoCache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, NeteaseAutoCache));
-        Require(!AutoCacheEnabled(qq) && !AutoCacheEnabled(ne), "auto cache off");
-        NeteaseAutoCache.IsChecked = true;
-        NeteaseAutoCache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, NeteaseAutoCache));
+        Require(QqAutoCacheRow.IsVisible && NeteaseAutoCacheRow.IsVisible && AutoCacheEnabled(qq) &&
+            AutoCacheEnabled(ne), "independent offline cache controls");
+        QqAutoCache.IsChecked = false;
+        QqAutoCache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqAutoCache));
+        Require(!AutoCacheEnabled(qq) && AutoCacheEnabled(ne), "switch does not affect other provider");
+        QqAutoCache.IsChecked = true;
+        QqAutoCache.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqAutoCache));
         UpdateSongStorageOptions();
         void SetLimit(int n) => Click(SongCacheOptions.Children.OfType<Button>().Single(b => b.Tag as string == n.ToString()));
         SetLimit(0);
-        Require(!AutoCacheEnabled(ne) && !NeteaseAutoCache.IsEnabled, "cache disabled");
+        Require(!AutoCacheEnabled(ne) && !QqAutoCache.IsEnabled, "cache disabled");
         SetLimit(20480);
-        Require(!AutoCacheEnabled(qq) && AutoCacheEnabled(ne) && SongLimitLabel.Text == "20 GB", "20 GB preset");
+        Require(AutoCacheEnabled(qq) && SongLimitLabel.Text == "20 GB", "20 GB preset");
         SongCacheCustom.Text = "100.5";
         Click(ApplyCacheLimit);
         Require(_settings.SongCacheLimitMb == 20480, "reject over-limit value");
@@ -128,33 +352,64 @@ public partial class MainWindow
         SongMenuTrack.Measure(new Size(252, double.PositiveInfinity));
         SongMenuTrack.Arrange(new Rect(0, 0, 252, SongMenuTrack.DesiredSize.Height));
         Snapshot(SongMenuTrack, Path.Combine(dir, "track-menu.png"));
-        Switch(qq);
         SetSongMenuTrack(track, false);
         SongMenuTrack.Measure(new Size(252, double.PositiveInfinity));
         SongMenuTrack.Arrange(new Rect(0, 0, 252, SongMenuTrack.DesiredSize.Height));
         Snapshot(SongMenuTrack, Path.Combine(dir, "qq-track-menu.png"));
         UpdateQualityPopupForSource(qq);
-        Click(QqAccessAction);
-        Click(QqQualityAccess);
-        StartFreeListenCheck(track, true);
-        CheckPlayingPreview(track, true, 30000);
-        StartAutoCache(track);
-        Require(QqAccessAction.Visibility == Visibility.Collapsed && QqQualityAccess.Visibility == Visibility.Collapsed &&
-            SaveSongAction.Visibility == Visibility.Visible && CacheSongAction.Visibility == Visibility.Visible &&
-            !CanOfferFreeListen(track) && !FreeListenEnabled(qq), "QQ ordinary file actions, no reward actions");
-        Require(_freeListenRuns.Count == 0 && !FreeListenCard.IsVisible && !FreeListenBadge.IsVisible &&
-            _qqListenWindow == null && _autoCacheTrack == null, "QQ nonmember has no reminders or background work");
-        Require(!StartFreeSnapshot(qq, track, automatic: true) && !StartExplicitFreeSnapshots([track]) &&
-            _freeSnapshotRuns.Count == 0 && new[] { track, netSong }.Where(CanCaptureFreeSnapshot).SequenceEqual([netSong]),
-            "manual, automatic and mixed snapshots exclude QQ");
-        var blockedBatch = CacheSongsAsync([track]);
-        Wait(() => blockedBatch.IsCompleted, "QQ-only batch completed");
-        blockedBatch.GetAwaiter().GetResult();
-        Require(_freeSnapshotRuns.Count == 0 && _songTransfer == null &&
-            !ToastText.Text.Contains("免费听") && !ToastText.Text.Contains("快照"),
-            "QQ-only member tracks do not prompt for NetEase snapshots");
+        Require(CanCaptureFreeSnapshot(track) && CanCaptureFreeSnapshot(netSong) &&
+                SnapshotOwners().For(qq) == FreeSnapshotStore.ScopeOwner(qq, _qq.AccountId) &&
+                _freeSnapshotRuns.Count == 0,
+            "both providers share snapshot eligibility and stable owner scope");
+        VerifyBadgeRows(dir, pump);
+        _settings.QqSnapshotAuto = _settings.NeteaseSnapshotAuto = false;
+        _settings.QqAutoOfflineCache = false; // Never issue a CDN transfer in the off-screen UI fixture.
+        ResetFreeListenSession(qq);
+        var replies = new QqListenChecks.Api();
+        var audio = new QqListenChecks.Cdn { Content = QqListenChecks.Movie(30) };
+        using var cdn = new HttpClient(audio);
+        using var account = QqListenChecks.Client(replies);
+        var qprobe = new QqListenProbe(account, track, cdn);
+        BeginFreeListenCheck(qprobe, false);
+        Wait(() => _freeListenRuns.TryGetValue(qq, out var deny) && deny.Heading != null, "detect QQ denial");
+        Require(_freeListenRuns[qq].Heading!.Contains("整首") && !_freeListenRuns[qq].Heading!.Contains("试听"),
+            "denial is not a measured preview");
+        ResetFreeListenSession(qq);
+        replies.Code = 0;
+        BeginFreeListenCheck(qprobe, false);
+        Wait(() => _freeListenRuns.TryGetValue(qq, out var run) && run.Heading != null, "detect short QQ media");
+        var qrun = _freeListenRuns[qq];
+        Require(!FreeListenCard.IsVisible && !FreeListenBadge.IsVisible, "QQ preview hidden on NetEase");
+        Scope(qq, FreeListenScope.Global);
+        pump(260);
+        Require(FreeListenCard.IsVisible && FreeListenHeading.Text.Contains("QQ") &&
+            FreeListenHeading.Text.Contains("30 秒") && !FreeListenBadge.IsVisible, "QQ global preview");
+        Require(FreeListenInstructions.Text.Contains("QQ 音乐") &&
+                !FreeListenInstructions.Text.Contains("普通版") && !FreeListenInstructions.Text.Contains("简洁版"),
+            "provider-neutral QQ Music claim guidance");
+        Snapshot(FreeListenCard, Path.Combine(dir, "qq-trial.png"));
+        Scope(qq, FreeListenScope.Platform);
+        Require(!FreeListenCard.IsVisible, "withdraw immediately on scope change");
+        Switch(qq);
+        Require(FreeListenCard.IsVisible && CanOfferFreeListen(track) && !CanOfferFreeListen(netSong),
+            "platform scope covers menus and prompt");
+        Click(FreeListenDismiss);
+        Require(!FreeListenCard.IsVisible && qrun.Wake != null, "dismiss does not cancel background");
+        audio.Content = QqListenChecks.Movie(200);
+        _isHiddenToTray = true;
+        Hide();
+        qrun.Wake!.TrySetResult();
+        Wait(() => qrun.Confirmed, "hidden check recovers");
+        Require(qrun.PendingNotice != null && _freeListenClock?.IsEnabled != true, "no countdown without measured time");
+        _isHiddenToTray = false;
+        Show();
+        FreeListenResumed();
+        Require(FreeListenBadge.IsVisible && FreeListenStatus.Text == "QQ免费听已生效" &&
+            ToastText.Text.Contains("已恢复") && qrun.PendingNotice == null && !FreeListenCard.IsVisible, "inline success");
         Switch(ne);
-        _settings.FreeSnapshotAuto = false; // Do not enumerate real playlists in the isolated UI harness.
+        Require(!FreeListenBadge.IsVisible && !ToastBanner.IsVisible, "no stale QQ toast after switching");
+        Scope(qq, FreeListenScope.Global);
+        Require(FreeListenBadge.IsVisible && _badgeOwner == qrun, "show global confirmation");
         var reply = new NeteaseListeningChecks.Reply
         {
             Item = NeteaseListeningChecks.Audio(128001, trial: new { start = 0, end = 30 })
@@ -162,15 +417,22 @@ public partial class MainWindow
         using var net = new NeteaseApiClient(reply);
         net.CurrentUser.UserId = _api.CurrentUser.UserId;
         net.CurrentUser.MembershipKnown = true;
-        var nprobe = new NeteaseListenProbe(net, netSong, QqLabWindowChecks.MockOriginal);
+        Task<HttpResponseMessage> Read(Uri uri, CancellationToken ct)
+        {
+            var bytes = new byte[32768];
+            bytes[0] = bytes[417] = 0xff;
+            bytes[1] = bytes[418] = 0xfb;
+            bytes[2] = bytes[419] = 0x90;
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentLength = 3200411;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
+        var nprobe = new NeteaseListenProbe(net, netSong, Read);
         BeginFreeListenCheck(nprobe, false);
         Wait(() => FreeListenCard.IsVisible, "detect NetEase preview");
         var nrun = _freeListenRuns[ne];
-        Require(_freeListenRuns.Count == 1 && _badgeOwner == null && _cardOwner == nrun &&
-            FreeListenHeading.Text.Contains("网易云") && FreeListenHeading.Text.Contains("30 秒"), "only NetEase prompt");
-        pump(240);
-        Snapshot(FreeListenCard, Path.Combine(dir, "netease-trial.png"));
-        var snapshotRevision = _freeSnapshotGeneration;
+        Require(_freeListenRuns.Count == 2 && _badgeOwner == qrun && _cardOwner == nrun &&
+            FreeListenHeading.Text.Contains("网易云"), "independent notifications");
         QqListenChecks.Login(_qq, "125", member: true);
         RefreshFreeListenAccounts();
         UpdateQualityPopupForSource(qq);
@@ -178,31 +440,20 @@ public partial class MainWindow
         Click(QqAccessAction);
         StartFreeListenCheck(track);
         Require(!_freeListenRuns.ContainsKey(qq) && !FreeListenBadge.IsVisible && !CanOfferFreeListen(track) &&
-            _freeSnapshotGeneration == snapshotRevision && QqQualityAccess.Visibility == Visibility.Collapsed &&
-            QqAccessAction.Visibility == Visibility.Collapsed && _cardOwner == nrun, "paid QQ silent; NetEase kept");
+            QqFreeListenRow.Visibility == Visibility.Collapsed && QqQualityAccess.Visibility == Visibility.Collapsed &&
+            !FreeListenEnabled(qq) && FreeListenEnabled(ne) && FreeSnapshotPanel.Visibility == Visibility.Visible &&
+            QqAccessAction.Visibility == Visibility.Collapsed && _cardOwner == nrun, "paid QQ silent; shared snapshot kept for NetEase");
         Switch(qq);
         Require(!FreeListenCard.IsVisible, "platform-only NetEase");
-        Scope(FreeListenScope.Global);
+        Scope(ne, FreeListenScope.Global);
         Require(_cardOwner == nrun && FreeListenCard.IsVisible && !CanOfferFreeListen(track), "NetEase on QQ");
-        Click(FreeListenRecheck);
-        Wait(() => reply.Calls > 1 && !nrun.Checking && nrun.Wake != null, "recheck targets NetEase");
-        Click(FreeListenDismiss);
-        Require(!FreeListenCard.IsVisible && nrun.Wake != null, "dismiss does not cancel background");
         reply.Item = NeteaseListeningChecks.Audio(128002);
-        _isHiddenToTray = true;
-        Hide();
-        nrun.Wake!.TrySetResult();
-        Wait(() => nrun.Confirmed, "hidden check recovers");
-        Require(nrun.PendingNotice != null && _freeListenClock?.IsEnabled != true, "no countdown without measured time");
-        _isHiddenToTray = false;
-        Show();
-        FreeListenResumed();
-        Require(FreeListenBadge.IsVisible && nrun.PendingNotice == null && _badgeOwner == nrun,
-            "NetEase global confirmation restored");
+        Click(FreeListenRecheck);
+        Wait(() => nrun.Confirmed && FreeListenBadge.IsVisible, "recheck targets NetEase");
         Require(!FreeListenCard.IsVisible && FreeListenStatus.Text.StartsWith("网易云") &&
             !FreeListenStatus.Text.Contains(':') && Application.Current.Windows.OfType<QqListenWindow>().Count() == 0,
             "recovery without countdown or modal");
-        var clock = _neteaseFreeReminder.Clock;
+        var clock = FreeReminder(ne).Clock;
         clock.Observe(600, nprobe.Now - 6000);
         clock.Observe(594, nprobe.Now);
         RefreshFreeListenBadge();
@@ -211,18 +462,18 @@ public partial class MainWindow
         FreeListenCountdownBox.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, FreeListenCountdownBox));
         Require(!FreeListenStatus.Text.Contains(':') && _freeListenClock?.IsEnabled == false &&
             FreeListenBadge.IsVisible, "countdown independently disabled");
-        Scope(FreeListenScope.Off);
+        Scope(ne, FreeListenScope.Off);
         Wait(() => nrun.Done, "cancel disabled platform");
         Require(!FreeListenBadge.IsVisible && !FreeListenCard.IsVisible && !CanOfferFreeListen(netSong) &&
             _freeListenRuns.Count == 0 && !ToastBanner.IsVisible, "off removes all related UI");
         AppSettingsService.Save(_settings);
         var saved = AppSettingsService.Load();
-        Require(saved.NeteaseFreeListenScope == FreeListenScope.Off && saved.NeteaseAutoOfflineCache &&
+        Require(saved.QqFreeListenScope == FreeListenScope.Global && saved.NeteaseFreeListenScope == FreeListenScope.Off &&
             !saved.ShowFreeListenCountdown, "restore independent choices");
         _api.CurrentUser.VipType = 11;
         RefreshFreeListenAccounts();
         Require(FreeListenSettings.Visibility == Visibility.Collapsed && !AutoCacheEnabled(qq) &&
-            !AutoCacheEnabled(ne) && !NeteaseAutoCacheRow.IsVisible,
+            !AutoCacheEnabled(ne) && !NeteaseAutoCacheRow.IsVisible && !QqAutoCacheRow.IsVisible,
             "both paid, no free surfaces or automated transfers");
         _api.CurrentUser.VipType = 0;
         _api.CurrentUser.MembershipKnown = false;
@@ -232,28 +483,15 @@ public partial class MainWindow
             !CanOfferFreeListen(netSong), "unknown status is quiet");
         QqListenChecks.Login(_qq, "127");
         RefreshFreeListenAccounts();
-        Require(!FreeListenEnabled(qq) && FreeListenSettings.Visibility == Visibility.Collapsed,
-            "QQ nonmember alone does not show free mode");
-        _api.CurrentUser.MembershipKnown = true;
-        _api.CurrentUser.VipType = 11;
+        replies.Block = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Require(FreeSnapshotPanel.Visibility == Visibility.Visible && FreeListenEnabled(qq) && !FreeListenEnabled(ne) &&
+            QqFreeListenRow.Visibility == Visibility.Visible, "QQ alone uses the shared snapshot control");
+        BeginFreeListenCheck(qprobe, true);
+        Wait(() => _freeListenRuns[qq].Checking, "test in-flight cancellation");
+        var pending = _freeListenRuns[qq];
+        QqListenChecks.Login(_qq, "128", member: true);
         RefreshFreeListenAccounts();
-        Require(FreeListenSettings.Visibility == Visibility.Collapsed && !CanOfferFreeListen(track),
-            "QQ nonmember cannot expose reward controls for a NetEase subscriber");
-        _api.CurrentUser.VipType = 0;
-        RefreshFreeListenAccounts();
-        Scope(FreeListenScope.Global);
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        async Task<HttpResponseMessage> Delayed(Uri uri, CancellationToken ct)
-        {
-            entered.TrySetResult();
-            await Task.Delay(Timeout.Infinite, ct);
-            return await QqLabWindowChecks.MockOriginal(uri, ct);
-        }
-        BeginFreeListenCheck(new NeteaseListenProbe(net, netSong, Delayed), true);
-        Wait(() => entered.Task.IsCompleted && _freeListenRuns[ne].Checking, "test in-flight cancellation");
-        var pending = _freeListenRuns[ne];
-        _api.CurrentUser.VipType = 11;
-        RefreshFreeListenAccounts();
+        replies.Block.TrySetResult();
         Wait(() => pending.Done, "stop after becoming a member");
         Require(_freeListenRuns.Count == 0 && !FreeListenCard.IsVisible && !FreeListenBadge.IsVisible &&
             !ToastBanner.IsVisible, "late response does not leak across accounts");
@@ -312,6 +550,6 @@ public partial class MainWindow
         Require(QualOptPremium.Visibility == Visibility.Collapsed && Equals(OptMarkMaster.Content, "母带"),
             "NetEase vinyl has no QQ stereo row");
         Hide();
-        Console.WriteLine($"PASS {checks} QQ exclusion, NetEase scope, prompt, timers, mixed membership, quality and cancellation checks");
+        Console.WriteLine($"PASS {checks} per-platform scope, prompt, timers, mixed membership, quality and cancellation checks");
     }
 }

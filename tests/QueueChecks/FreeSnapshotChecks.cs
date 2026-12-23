@@ -64,9 +64,9 @@ internal static class FreeSnapshotChecks
                 { Bytes: 3200411, DurationMs: 200000, Extension: ".mp3" },
             "Netease fallback finds a full original when only a higher tier exists");
         reply.Item = NeteaseListeningChecks.Audio(128002, trial: new { start = 0, end = 30 });
-        string? previewReason = null;
+        SongAccessIssue? previewReason = null;
         Require(await api.GetFreeSnapshotAssetAsync(neteaseSong, default,
-                    reason => previewReason = reason) == null && previewReason == "平台只返回试听",
+                    reason => previewReason = reason) == null && previewReason == SongAccessIssue.Trial,
             "Netease trial is never offered to the snapshot store");
         reply.Item = NeteaseListeningChecks.Audio(128002);
         api.CurrentUser.VipType = 10;
@@ -105,8 +105,8 @@ internal static class FreeSnapshotChecks
                     () => true, null, default, 2);
             }
             catch (IOException) { refused = true; }
-            await blocked.PruneAsync(1);
-            blocked.Clear();
+            await blocked.PruneAsync(1, new(owner, "guest"));
+            blocked.ClearFor(new(owner, "guest"));
             Require(refused && File.ReadAllBytes(saved).SequenceEqual(expected), reason + " preserves existing files");
         }
 
@@ -128,15 +128,304 @@ internal static class FreeSnapshotChecks
         Require(!invalid.IsAvailable, "an invalid cache directory must not block startup");
     }
 
+    private static async Task VerifyQqSnapshot(string root, string temp)
+    {
+        var api = new QqListenChecks.Api { Code = 0 };
+        using var client = QqListenChecks.Client(api);
+        var track = QqListenChecks.Song();
+        track.DurationMs = 52245;
+        var data = new QqListenChecks.Cdn { Content = QqListenChecks.Movie(52) };
+        using var cdn = new HttpClient(data);
+        QqListenProbe Probe() => new(client, track, cdn);
+        var owner = Probe().CacheOwner;
+        Require(owner == FreeSnapshotStore.ScopeOwner(MusicSource.QQ, client.AccountId),
+            "QQ snapshots share the stable account-scoped snapshot owner");
+        var audio = SilentMp3().Concat(SilentMp3()).ToArray();
+        int downloads = 0;
+        Task<HttpResponseMessage> Fetch(Uri uri, CancellationToken _)
+        {
+            downloads++;
+            Require(uri.Scheme == "https", "QQ buffer only accepts validated HTTPS media");
+            return Respond(audio);
+        }
+
+        using (var shared = new FreeSnapshotStore(root, temp))
+        {
+            var result = await Probe().BufferAsync(shared, 16, () => true, default, Fetch);
+            Require(result?.Status == FreeSnapshotSaveStatus.Added && shared.Usage.Count == 1,
+                "store licensed QQ audio in the shared snapshot store");
+            var path = await shared.FindAsync(track, owner, default);
+            Require(path != null && !File.ReadAllBytes(path).AsSpan().StartsWith(audio.AsSpan(0, 256)),
+                "no raw media in the persistent QQ snapshot");
+            Require((await Probe().BufferAsync(shared, 16, () => true, default, Fetch))?.Status ==
+                FreeSnapshotSaveStatus.Existing && downloads == 1, "same track and owner use one file");
+            Require(shared.ListOffline(new OfflineOwners("guest", owner)).Any(t =>
+                    t.Source == MusicSource.QQ && t.OfflineOnly && t.ExternalId == track.ExternalId),
+                "QQ snapshots appear in the same offline list as NetEase");
+
+            string? playable = shared.Materialize(track, owner, default);
+            try
+            {
+                Require(playable != null && File.ReadAllBytes(playable).SequenceEqual(audio),
+                    "QQ snapshot materializes from local storage");
+            }
+            finally { if (playable != null) File.Delete(playable); }
+
+            // Once captured, playback is purely local: an expired QQ grant, preview,
+            // network failure or account session change must not invalidate the snapshot.
+            api.Code = 104003;
+            data.Content = QqListenChecks.Movie(30);
+            string? expired = shared.Materialize(track, owner, default);
+            try
+            {
+                Require(expired != null && File.ReadAllBytes(expired).SequenceEqual(audio),
+                    "expired QQ entitlement still plays the saved snapshot");
+            }
+            finally { if (expired != null) File.Delete(expired); }
+            data.Content = QqListenChecks.Movie(52);
+            api.Code = 0;
+        }
+        using (var reopened = new FreeSnapshotStore(root, temp))
+        {
+            api.Code = 104003;
+            string? offline = reopened.Materialize(track, owner, default);
+            try
+            {
+                Require(offline != null && File.ReadAllBytes(offline).SequenceEqual(audio) &&
+                        reopened.ListOffline(new OfflineOwners("guest", owner)).Any(t => t.Source == MusicSource.QQ),
+                    "QQ snapshot survives restart and remains playable offline after entitlement expiry");
+            }
+            finally { if (offline != null) File.Delete(offline); }
+            api.Code = 0;
+            Require(await reopened.FindAsync(track, FreeSnapshotStore.ScopeOwner(MusicSource.QQ, "other"), default) == null &&
+                    reopened.ListOffline(new OfflineOwners("guest", FreeSnapshotStore.ScopeOwner(MusicSource.QQ, "other"))).Count == 0,
+                "other QQ account cannot read the snapshot");
+            var qqOnly = new OfflineOwners("guest", owner);
+            Require(reopened.HasOfflineBadge(track, qqOnly) &&
+                !reopened.HasOfflineBadge(track, new(owner, "guest")), "QQ badge owner after restart");
+            Require(reopened.UsageFor(qqOnly).Count == 1 &&
+                reopened.UsageFor(new(owner, "guest")).Count == 0, "QQ counts are scoped to platform and owner");
+            Require(reopened.ClearFor(new(owner, "guest")) == 0 && reopened.Usage.Count == 1,
+                "a Netease-only clear leaves QQ intact");
+            Require(reopened.ClearFor(qqOnly) == 0, "QQ own clear succeeds");
+            Require(reopened.Usage.Count == 0 && downloads == 1, "clear shared snapshot catalog after test");
+        }
+    }
+
+    private static async Task VerifyReasons()
+    {
+        var qq = new QqListenChecks.Api();
+        using var client = QqListenChecks.Client(qq);
+        var song = QqListenChecks.Song();
+        song.DurationMs = 52245;
+        async Task<SongAccessIssue> QqReason()
+        {
+            SongAccessIssue? issue = null;
+            var result = await client.GetFreeSnapshotAssetAsync(song, () => true, default,
+                unavailable: why => issue = why);
+            Require(result == null && issue != null, "denial never produces an asset");
+            return issue!;
+        }
+        var denied = await QqReason();
+        Require(denied.Title == "未授权" && denied.Detail.Contains("104003"), "generic denial is not a takedown");
+        qq.Code = -1314;
+        Require((await QqReason()).Title == "版权受限", "rights limitation");
+        qq.Code = 104003;
+        qq.Reason = "该歌曲已下架，sensitive text";
+        var removed = await QqReason();
+        Require(removed.Title == "已下架" && !removed.Detail.Contains("sensitive"), "explicit status, no raw text");
+        qq.Reason = "可能已下架或会员限制";
+        Require((await QqReason()).Title == "未授权", "uncertain response is not proof");
+        qq.Reason = "需单独购买";
+        Require((await QqReason()).Title == "需另购", "explicit purchase");
+        qq.WrongSong = true;
+        Require((await QqReason()).Title != "需另购", "ignore other song");
+        qq.WrongSong = false;
+        qq.Detail = new { mid = song.ExternalId, action = new { msg = "因版权原因暂不可播放" } };
+        Require(await client.ReadCatalogueIssueAsync(song.ExternalId, default) == SongAccessIssue.Rights,
+            "catalogue action evidence");
+        qq.Detail = new { mid = "other", reason = "歌曲已下架" };
+        Require(await client.ReadCatalogueIssueAsync(song.ExternalId, default) == null, "unrelated catalogue record");
+        qq.Detail = new { mid = song.ExternalId, pay = new { pay_play = 1, price_album = 200 } };
+        Require((await client.ReadCatalogueIssueAsync(song.ExternalId, default))?.Title == "有付费选项",
+            "a price alone does not prove an extra charge");
+        var reply = new NeteaseListeningChecks.Reply();
+        using var api = new NeteaseApiClient(reply);
+        api.CurrentUser.UserId = 333;
+        api.CurrentUser.MembershipKnown = true;
+        api.CurrentUser.VipType = 0;
+        var ne = Song(71);
+        ne.DurationMs = 200000;
+        async Task<SongAccessIssue> Why(object value)
+        {
+            reply.Item = value;
+            SongAccessIssue? issue = null;
+            var result = await api.GetFreeSnapshotAssetAsync(ne, default, why => issue = why);
+            Require(result == null && issue != null, "no Netease URL");
+            return issue!;
+        }
+        Require((await Why(new { id = 71, code = 404 })).Title == "未获音源", "404 is ambiguous");
+        Require((await Why(new { id = 71, code = 404, msg = "该歌曲已下架" })).Title == "已下架",
+            "matched message survives bitrate fallbacks");
+        Require((await Why(new { id = 72, code = 404, msg = "该歌曲已下架" })).Title == "原因未明",
+            "ignore wrong song id");
+        Require((await Why(new { id = 71, code = 200, fee = 4 })).Title == "付费专辑",
+            "paid album, no assumption about purchase state");
+        Require((await Why(new { id = 71, code = 200, fee = 1 })).Title == "原因未明",
+            "VIP flag alone is not a purchase requirement");
+        Require((await Why(new { id = 71, code = 403, message = "您所在的地区暂时无法使用" })).Title == "地区受限",
+            "territory");
+        var resolution = await api.ResolveTrackUrlAsync(ne, AudioQuality.Standard, true, default);
+        Require(resolution.Url == null && resolution.Issue?.Title == "地区受限", "playback preserves the same reason");
+        var metadata = System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            songs = new[] { new { id = 72, fee = 4 } }, privileges = new[] { new { id = 71, st = -1 } }
+        });
+        Require(NeteaseApiClient.CatalogueIssue(metadata, 71)?.Title == "暂不可播", "gray does not mean deleted");
+        Console.WriteLine("PASS per-song playback, catalogue and cache reasons for both providers");
+    }
+
+    private static async Task SeparateProviders(string root, string temp)
+    {
+        using var store = new FreeSnapshotStore(root, temp);
+        var ne = MusicSource.Netease;
+        var qq = MusicSource.QQ;
+        string first = FreeSnapshotStore.ScopeOwner(ne, "first");
+        string second = FreeSnapshotStore.ScopeOwner(ne, "second");
+        string qOwner = FreeSnapshotStore.ScopeOwner(qq, "first");
+        var neScope = OfflineOwners.Only(ne, first);
+        var neOther = OfflineOwners.Only(ne, second);
+        var qqScope = OfflineOwners.Only(qq, qOwner);
+        var qqSong = QqListenChecks.Song();
+        qqSong.DurationMs = 52245;
+        var audio = SilentMp3().Concat(SilentMp3()).ToArray();
+        var asset = new FreeSnapshotAsset(new Uri("https://example.invalid/test.mp3"), ".mp3", audio.Length, 52245);
+        async Task Add(TrackItem item, string owner, int mb)
+        {
+            item.DurationMs = 52245;
+            var saved = await store.SaveAsync(item, owner, asset, (_, _) => Respond(audio),
+                () => true, null, default, mb);
+            Require(saved.Status == FreeSnapshotSaveStatus.Added, "separate provider save");
+        }
+        await Add(qqSong, qOwner, 1);
+        await Add(Song(121), second, 1);
+        await Add(Song(121), first, 1);
+        await Add(Song(122), first, 1);
+        Require(store.Usage.Count == 3 && store.Usage.Bytes == audio.Length * 3L &&
+            store.UsageFor(neScope).Count == 1 && store.UsageFor(qqScope).Count == 1 &&
+            store.UsageFor(neOther).Count == 1, "per-provider and per-account eviction");
+        Require(store.ListOffline(neScope).Single().Id == 122 && store.ListOffline(qqScope).Single().Source == qq,
+            "filtered list never mixes accounts");
+        await Add(Song(123), first, 4);
+        Require((await store.PruneAsync(1, neScope)).Count == 1 && store.UsageFor(qqScope).Count == 1 &&
+            store.UsageFor(neOther).Count == 1, "lowering a single limit");
+        store.FlushIndex();
+        using var reopened = new FreeSnapshotStore(root, temp);
+        Require(reopened.UsageFor(new(first, qOwner)).Bytes == 2L * audio.Length &&
+            reopened.UsageFor(qqScope).Count == 1 && reopened.HeadersRead == 0, "scoped totals after reopening");
+        Require(reopened.ClearFor(qqScope) == 0 && reopened.UsageFor(neScope).Count == 1 &&
+            reopened.UsageFor(neOther).Count == 1 && reopened.UsageFor(qqScope).Count == 0, "only QQ clear");
+        Require(reopened.ClearFor(neScope) == 0 && reopened.UsageFor(neOther).Count == 1,
+            "only current Netease clear");
+        var legacy = new AppSettings { FreeSnapshotAuto = false, FreeSnapshotLimitMb = 5120 };
+        Require(!legacy.SnapshotAuto(qq) && !legacy.SnapshotAuto(ne) &&
+            legacy.SnapshotLimit(ne) == 5120 && legacy.SnapshotLimit(qq) == 5120, "legacy inheritance");
+        legacy.QqSnapshotAuto = true;
+        legacy.NeteaseSnapshotMb = 1024;
+        Require(legacy.SnapshotAuto(qq) && !legacy.SnapshotAuto(ne) && legacy.SnapshotLimit(ne) == 1024 &&
+            legacy.SnapshotLimit(qq) == 5120, "independent switches and size");
+        Console.WriteLine("PASS platform-scoped usage, limits, eviction, catalogue, clear, legacy settings and restart");
+    }
+
+    private static async Task VerifyIndex(string root, string temp)
+    {
+        var owner = FreeSnapshotStore.ScopeOwner(MusicSource.Netease, "synthetic-A");
+        var current = new OfflineOwners(owner, "guest");
+        var other = new OfflineOwners(FreeSnapshotStore.ScopeOwner(MusicSource.Netease, "synthetic-B"), "guest");
+        var audio = SilentMp3().Concat(SilentMp3()).ToArray();
+        var asset = new FreeSnapshotAsset(new Uri("https://example.invalid/test.mp3"), ".mp3", audio.Length, 52245);
+        var songs = Enumerable.Range(1, 12).Select(id =>
+        {
+            var song = Song(id);
+            song.DurationMs = 52245;
+            return song;
+        }).ToList();
+        string path;
+        var transfers = new CacheTransfers();
+        using (var store = new FreeSnapshotStore(root, temp))
+        {
+            int changes = 0;
+            store.IndexChanged += () => Interlocked.Increment(ref changes);
+            await transfers.RunAsync(songs, false, async (song, ct) =>
+            {
+                var result = await store.SaveAsync(song, owner, asset, async (_, token) =>
+                {
+                    if (store.HasOfflineBadge(song, current)) throw new InvalidOperationException("premature badge");
+                    await Task.Delay(40, token);
+                    return await Respond(audio);
+                }, () => true, null, ct, 16, pruneAfterSave: false, transfers: transfers);
+                if (result.Status != FreeSnapshotSaveStatus.Added) throw new InvalidOperationException("parallel save");
+            }, default);
+            Require(store.Usage.Count == songs.Count && store.Usage.Bytes == (long)audio.Length * songs.Count && changes == songs.Count &&
+                transfers.ReserveDisk(0) == 0, "each publish notifies once and releases its reservation");
+            Require(songs.All(s => store.HasOfflineBadge(s, current)) &&
+                !songs.Any(s => store.HasOfflineBadge(s, other)) &&
+                !songs.Any(s => store.HasOfflineBadge(s, new("guest", "guest"))), "badge scope");
+            path = (await store.FindAsync(songs[0], owner))!;
+            store.FlushIndex();
+        }
+        var index = Path.Combine(root, FreeSnapshotStore.IndexName);
+        Require(File.Exists(index) && !System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(index)).Contains(owner),
+            "index protected");
+        using (var warm = new FreeSnapshotStore(root, temp, backgroundIndex: true))
+        {
+            await warm.Ready;
+            Require(warm.HeadersRead == 0 && warm.Usage.Count == songs.Count, "warm start uses cached headers");
+            var hits = Enumerable.Range(0, 1000).Select(i => songs[i % songs.Count]).ToList();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var missing = warm.Missing(hits, owner, default);
+            clock.Stop();
+            Require(missing.Count == 0 && warm.Missing(songs, other.Netease, default).Count == songs.Count,
+                "account isolated bulk lookup");
+            Console.WriteLine($"PASS warm index: {songs.Count} files, {warm.HeadersRead} header reads, 1000 hit lookups {clock.Elapsed.TotalMilliseconds:F2}ms");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-1));
+        }
+        using (var changed = new FreeSnapshotStore(root, temp))
+            Require(changed.HeadersRead == 1 && changed.Usage.Count == songs.Count, "single changed header");
+        File.Delete(path);
+        using (var deleted = new FreeSnapshotStore(root, temp))
+            Require(deleted.HeadersRead == 0 && !deleted.HasOfflineBadge(songs[0], current) &&
+                deleted.Missing(songs, owner, default).SequenceEqual(songs.Take(1)), "missing file after restart");
+        File.WriteAllBytes(index, [1, 2, 3]);
+        using var rebuilt = new FreeSnapshotStore(root, temp);
+        Require(rebuilt.HeadersRead == songs.Count - 1 && rebuilt.HasOfflineBadge(songs[1], current),
+            "broken index restores from intact files");
+        string bad = (await rebuilt.FindAsync(songs[1], owner))!;
+        using (var stream = File.OpenWrite(bad)) stream.SetLength(8);
+        Require(rebuilt.Materialize(songs[1], owner) == null && !rebuilt.HasOfflineBadge(songs[1], current),
+            "bad audio never plays and loses its badge");
+        rebuilt.WatchFiles();
+        File.Delete((await rebuilt.FindAsync(songs[2], owner))!);
+        for (int i = 0; i < 150 && rebuilt.HasOfflineBadge(songs[2], current); i++) await Task.Delay(20);
+        Require(!rebuilt.HasOfflineBadge(songs[2], current), "external deletion clears a visible badge");
+        Require(rebuilt.ClearFor(current) == 0 && rebuilt.Usage.Bytes == 0 && !songs.Any(s => rebuilt.HasOfflineBadge(s, current)),
+            "clear removes badges");
+    }
+
     internal static async Task Run()
     {
         await ResolverChecks();
+        await VerifyReasons();
         string root = Path.Combine(Path.GetTempPath(), "PureTune-snapshots-" + Guid.NewGuid().ToString("N"));
         string temp = Path.Combine(root, "temp");
         try
         {
+            await VerifyQqSnapshot(root, temp);
+            await VerifyIndex(Path.Combine(root, "index-checks"), temp);
+            await SeparateProviders(Path.Combine(root, "separate"), temp);
             using var store = new FreeSnapshotStore(root, temp);
             var song = Song(77);
+            song.CoverUrl = "https://p4.music.126.net/demo/77.jpg";
             string owner = FreeSnapshotStore.ScopeOwner(MusicSource.Netease, "account-A");
             string otherOwner = FreeSnapshotStore.ScopeOwner(MusicSource.Netease, "account-B");
             byte[] audio = SilentMp3();
@@ -148,14 +437,6 @@ internal static class FreeSnapshotChecks
                 ++calls;
                 return Respond(audio);
             }
-            var qqSong = QqListenChecks.Song();
-            var qqOwner = FreeSnapshotStore.ScopeOwner(MusicSource.QQ, "account-A");
-            Require(!ListenProbe.CanCheck(qqSong) && await store.FindAsync(qqSong, qqOwner, default) == null &&
-                store.Materialize(qqSong, qqOwner, default) == null, "QQ is outside the snapshot catalog");
-            bool refused = false;
-            try { await store.SaveAsync(qqSong, qqOwner, asset, Fetch, () => true, null, default, 2); }
-            catch (InvalidDataException) { refused = true; }
-            Require(refused && calls == 0, "QQ snapshot rejected before transfer");
             var progress = new List<int>();
             var saved = await store.SaveAsync(song, owner, asset, Fetch, () => true,
                 new SyncProgress(progress), default, 2, pruneAfterSave: false);
@@ -175,11 +456,15 @@ internal static class FreeSnapshotChecks
             var offline = store.ListOffline(new(owner, "guest"));
             Require(offline.Count == 1 && offline[0] is { OfflineOnly: true, Source: MusicSource.Netease, Id: 77, Fee: 1 } &&
                     offline[0].Name == song.Name && offline[0].Artists == song.Artists &&
-                    offline[0].Album == song.Album, "offline catalog preserves restricted-track metadata");
+                    offline[0].Album == song.Album && offline[0].CoverUrl == song.CoverUrl,
+                "offline catalog preserves restricted-track metadata");
+            store.FlushIndex();
 
             using (var reopened = new FreeSnapshotStore(root, temp))
             {
                 Require(await reopened.FindAsync(song, owner, default) != null, "survive restart");
+                Require(reopened.ListOffline(new(owner, "guest")).Single(t => t.Id == 77).CoverUrl == song.CoverUrl,
+                    "protected index restores cover after restart");
                 string? materialized = reopened.Materialize(song, owner, default);
                 try
                 {
@@ -255,7 +540,7 @@ internal static class FreeSnapshotChecks
                         File.Exists(oldPlayable), "no 24-hour expiry or timestamp-based denial");
                 if (oldStore.Materialize(second, owner, default) is { } cleanup) File.Delete(cleanup);
             }
-            store.Clear();
+            store.ClearFor(new(owner, "guest"));
             Require(store.Usage.Count == 0 && !Directory.EnumerateFiles(root, "ptfree-*").Any() &&
                     File.Exists(keep), "explicit clear removes only owned snapshots");
             var freeSong = Song(79, "Free Song");
@@ -270,7 +555,26 @@ internal static class FreeSnapshotChecks
             Require(driftSaved.Status == FreeSnapshotSaveStatus.Added &&
                     store.ListOffline(new(owner, "guest")).Any(t => t.Id == 80),
                 "media-declared full duration validates a track with stale catalogue duration");
-            store.Clear();
+            var current = new OfflineOwners(owner, "guest");
+            var other = new OfflineOwners(otherOwner, "guest");
+            Require((await store.SaveAsync(freeSong, otherOwner, asset, Fetch, () => true, null, default, 16)).Status ==
+                FreeSnapshotSaveStatus.Added, "same song stored separately for second account");
+            string unrelated = Path.Combine(root, "ptfree-unrecognised.part");
+            File.WriteAllText(unrelated, "keep");
+            Require(store.UsageFor(current).Count == 2 && store.UsageFor(other).Count == 1 &&
+                store.UsageFor(other).Bytes == audio.Length && store.UsageFor(default).Count == 0,
+                "only the selected account contributes to cache usage");
+            Require(store.ClearFor(new("guest", "guest")) == 0 && store.Usage.Count == 3,
+                "logged-out clear never affects signed-in caches");
+            string locked = (await store.FindAsync(freeSong, owner, default))!;
+            using (var held = File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Require(store.ClearFor(current) == 1 && store.UsageFor(current).Count == 1,
+                    "a locked file is reported and remains indexed for retry");
+            Require(store.ClearFor(current) == 0 && store.ClearFor(current) == 0 &&
+                store.UsageFor(current).Count == 0 && store.Usage.Count == 1 &&
+                await store.FindAsync(freeSong, otherOwner, default) != null && File.ReadAllText(unrelated) == "keep",
+                "retry and repeated clear spare another account and unrecognised files");
+            store.ClearFor(other);
             Console.WriteLine($"PASS {_checks} free snapshots, encryption at rest, tamper rejection, quota and policy checks");
         }
         finally

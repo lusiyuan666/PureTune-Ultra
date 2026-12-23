@@ -83,11 +83,28 @@ public partial class MainWindow
         PlaceSongMenu(anchor, placement);
     }
 
+    private void UpdateCacheReasonAction(TrackItem track, bool collectOnly)
+    {
+        CacheSongAction.ToolTip = GetCacheIssue(track) is { } issue
+            ? $"上次未缓存 · {issue.Title}。{issue.Detail} 点击重新尝试。"
+            : "缓存标准音质，已保存的免费离线缓存会在歌名旁显示圆勾";
+        if (!collectOnly && GetCacheIssue(track) is { } failure)
+        {
+            CacheReasonAction.Content = $"{failure.Title} · 查看原因";
+            CacheReasonAction.ToolTip = failure.Detail;
+            CacheReasonAction.Visibility = Visibility.Visible;
+        }
+        else CacheReasonAction.Visibility = Visibility.Collapsed;
+    }
+
     private void SetSongMenuTrack(TrackItem track, bool collectOnly)
     {
+        _cacheReasonRequest++;
+        CacheReasonAction.IsEnabled = true;
         SongMenuTrack.DataContext = track;
-        QqAccessAction.Content = "网易云免费听";
-        QqAccessAction.ToolTip = track.Source == MusicSource.Netease ? FreeListenHelp : null;
+        UpdateCacheReasonAction(track, collectOnly);
+        QqAccessAction.Content = track.Source == MusicSource.QQ ? "QQ 免费听" : "网易云免费听";
+        QqAccessAction.ToolTip = FreeListenHelp(track.Source);
         QqAccessAction.Visibility = !collectOnly && CanOfferFreeListen(track)
             ? Visibility.Visible : Visibility.Collapsed;
         bool save = !collectOnly && PublicSongFile.Supported(track);

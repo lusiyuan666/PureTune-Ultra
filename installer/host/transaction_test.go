@@ -221,3 +221,95 @@ func TestInAppRollbackWithOpenData(t *testing.T) {
 		t.Fatal(last, err)
 	}
 }
+
+// An interrupted manual upgrade leaves the live data in place and a partial
+// .pt-backup-* under the transaction. Retry must copy the *current* files.
+func TestRetryInterruptedInPlaceBackup(t *testing.T) {
+	o := fixture(t)
+	runInstall(t, o)
+	d := o.actualData()
+	put(t, join(d, "settings.json"), "before")
+	j := journal{Stamp: stamp, SrcData: d, DestData: d, Keep: true, Data: true, InPlace: true}
+	if err := snapshot(o, &j); err != nil {
+		t.Fatal(err)
+	}
+	work := join(o.dir, journalName)
+	put(t, join(work, "started"), "")
+	tmp, err := os.MkdirTemp(work, ".pt-backup-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, join(tmp, ".pt-copy-123"), "partial")
+	put(t, join(tmp, "settings.json"), "before")
+	put(t, join(d, "settings.json"), "updated after exit")
+	for i := 0; i < 80; i++ {
+		put(t, join(d, fmt.Sprintf("track-%d", i)), strings.Repeat("a", i*200+1))
+	}
+	stamp = "20261223-174011.123"
+	o.keep = true
+	runInstall(t, o)
+	complete := backupName(d, stamp)
+	if exists(work) || exists(backupName(d, j.Stamp)) || exists(join(complete, ".pt-copy-123")) {
+		t.Fatal("published incomplete data")
+	}
+	if read(t, join(d, "settings.json")) != "updated after exit" || read(t, join(complete, "settings.json")) != "updated after exit" {
+		t.Fatal("stale data")
+	}
+	for i := 0; i < 80; i++ {
+		key := fmt.Sprintf("track-%d", i)
+		if read(t, join(complete, key)) != strings.Repeat("a", i*200+1) {
+			t.Fatal("bad backup", i)
+		}
+	}
+	log := read(t, join(o.dir, "Logs", "install-"+stamp+".log"))
+	if !strings.Contains(log, "上次未完成") || !strings.Contains(log, "正在备份用户数据") || !strings.Contains(log, "安装完成") {
+		t.Fatal("missing diagnostics")
+	}
+}
+
+func TestBackupAbortRestoresState(t *testing.T) {
+	o := fixture(t)
+	runInstall(t, o)
+	data := o.actualData()
+	put(t, join(data, "settings.json"), strings.Repeat("abc", 400000))
+	prev := read(t, join(o.dir, "version.json"))
+	stamp = "20261223-174012.123"
+	err := doInstall(o, func(n int, msg string) {
+		if msg == "正在备份用户数据" {
+			panic("test injected failure")
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "安装中断") || strings.Contains(err.Error(), "test injected") {
+		t.Fatal(err)
+	}
+	if exists(join(o.dir, journalName)) || exists(backupName(data, stamp)) || read(t, join(o.dir, "version.json")) != prev || read(t, join(data, "settings.json")) != strings.Repeat("abc", 400000) {
+		t.Fatal("recovery failed")
+	}
+	runInstall(t, o)
+}
+
+func TestBackupChangedLength(t *testing.T) {
+	d := t.TempDir()
+	src, dst := join(d, "live"), join(d, "backup")
+	put(t, src, "1234")
+	put(t, dst, "original")
+	for _, length := range []int64{3, 5} {
+		if copyBuffered(src, dst, nil, make([]byte, 2), length) == nil || read(t, dst) != "original" {
+			t.Fatal("partial copy published")
+		}
+	}
+}
+
+func TestChineseLicenseAndNotices(t *testing.T) {
+	old := licenseOriginal
+	defer func() { licenseOriginal = old }()
+	licenseOriginal = "MIT License\nQRC\r\nOFL\nBASSOPUS\nGo"
+	for _, text := range []string{"免费安装", "版权声明", "MIT", "非商业", "Un4seen", "原文"} {
+		if !strings.Contains(licenseText(false), text) {
+			t.Fatal(text)
+		}
+	}
+	if licenseText(true) != "MIT License\r\nQRC\r\nOFL\r\nBASSOPUS\r\nGo" {
+		t.Fatal("original notices changed")
+	}
+}

@@ -16,10 +16,28 @@ public class AppSettings
     public bool ReportQqListening { get; set; } = true;
     public bool ReportNeteaseListening { get; set; } = true;
     public FreeListenScope NeteaseFreeListenScope { get; set; } = FreeListenScope.Platform;
+    public FreeListenScope QqFreeListenScope { get; set; } = FreeListenScope.Platform;
     public bool ShowFreeListenCountdown { get; set; } = true;
     public bool NeteaseAutoOfflineCache { get; set; } = true;
+    public bool QqAutoOfflineCache { get; set; } = true;
+    public bool KeepSignedIn { get; set; } = true;
     public bool FreeSnapshotAuto { get; set; } = true;
     public int FreeSnapshotLimitMb { get; set; } = FreeSnapshotStore.DefaultLimitMb;
+
+    // Missing per-platform values inherit the user's original choice on upgrade.
+    public bool? NeteaseSnapshotAuto { get; set; }
+    public bool? QqSnapshotAuto { get; set; }
+    public int? NeteaseSnapshotMb { get; set; }
+    public int? QqSnapshotMb { get; set; }
+    internal bool SnapshotAuto(MusicSource source) =>
+        (source == MusicSource.QQ ? QqSnapshotAuto : NeteaseSnapshotAuto) ?? FreeSnapshotAuto;
+    internal int SnapshotLimit(MusicSource source)
+    {
+        int? selected = source == MusicSource.QQ ? QqSnapshotMb : NeteaseSnapshotMb;
+        return selected is >= 256 and <= FreeSnapshotStore.MaximumLimitMb
+            ? selected.Value : FreeSnapshotStore.Limit(FreeSnapshotLimitMb);
+    }
+
     public HashSet<string> SourceLocks { get; set; } = [];
     public Dictionary<string, DateTime> RecentSync { get; set; } = [];
     public bool SmartSourceFallback { get; set; } = true;
@@ -42,6 +60,10 @@ public class AppSettings
     public string WatchedMusicFolder { get; set; } = "";
     public string BufferDirectory { get; set; } = "";
     public string MusicDownloadDirectory { get; set; } = "";
+    public string CacheMode { get; set; } = "Adaptive";
+    public int CacheProvider { get; set; } = 4;
+    public int CacheTotal { get; set; } = 8;
+    public int CacheBackground { get; set; } = 4;
     public int SongCacheLimitMb { get; set; } = 2048;
     public bool StartInBackground { get; set; }
     public MusicSource ActiveSource { get; set; } = MusicSource.Netease;
@@ -252,12 +274,17 @@ public static class AppSettingsService
     {
         try
         {
-            if (File.Exists(SettingsPath))
+            // Windows can refuse to replace an open destination. Coordinate the short
+            // file read with the atomic rename, leaving parsing outside the write lock.
+            string? json;
+            lock (_saveLock)
+                json = File.Exists(SettingsPath) ? File.ReadAllText(SettingsPath) : null;
+            if (json != null)
             {
-                var json = File.ReadAllText(SettingsPath);
                 using var doc = JsonDocument.Parse(json);
                 var settings = doc.RootElement.Deserialize<AppSettings>() ?? new AppSettings();
                 if (!Enum.IsDefined(settings.NeteaseFreeListenScope)) settings.NeteaseFreeListenScope = FreeListenScope.Off;
+                if (!Enum.IsDefined(settings.QqFreeListenScope)) settings.QqFreeListenScope = FreeListenScope.Off;
                 settings.SongCacheLimitMb = SongFileStore.Limit(settings.SongCacheLimitMb);
                 if (settings.FreeSnapshotLimitMb is < 256 or > FreeSnapshotStore.MaximumLimitMb)
                     settings.FreeSnapshotLimitMb = FreeSnapshotStore.DefaultLimitMb;
