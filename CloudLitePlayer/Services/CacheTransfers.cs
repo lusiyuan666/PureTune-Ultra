@@ -253,13 +253,15 @@ internal sealed class CacheTransfers(int intervalMs = 120)
             {
                 ct.ThrowIfCancellationRequested();
                 bool background = isBackground();
-                bool paused = run?.Paused == true;
                 bool pressure = Buffering?.Invoke() == true;
                 bool game = background && Gaming?.Invoke() == true;
                 Task changed;
                 long wait;
                 lock (_sync)
                 {
+                    // Pair the pause observation with the wake signal under the same lock.
+                    // A resume racing with the pressure check must not be lost before we wait.
+                    bool paused = run?.Paused == true;
                     long now = Environment.TickCount64;
                     if (_mode == "Adaptive" && (_sampleAt == 0 || now - _sampleAt >= 5000))
                     {

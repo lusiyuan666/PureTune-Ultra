@@ -1823,6 +1823,12 @@ public partial class MainWindow
         foreach(var g in new[]{"Off","Standard","High"})
         {
             ChangeLook(normal with { Mode=m,Glass=g,Background=bg, Accent="Cover", Blur=80, Rim=130, Tint="Cover" });
+            var accentColor = ((System.Windows.Media.SolidColorBrush)FindResource("ThemeAccentBrush")).Color;
+            foreach (var key in new[] { "ThemePlayingFill", "ThemePlayingEdge", "ThemeCardHoverEdge" })
+            {
+                var tint = ((System.Windows.Media.SolidColorBrush)FindResource(key)).Color;
+                AssertLook((tint.R, tint.G, tint.B) == (accentColor.R, accentColor.G, accentColor.B), "track tint " + key);
+            }
             AssertLook((ShellAmbientSurfaceHost.Visibility==Visibility.Visible)==(bg!="Solid"),"glass coupled to background");
             AssertLook((ShellDitherLayer.Visibility==Visibility.Visible)==(bg!="Solid"),"shell dither "+bg);
             AssertLook((Visibility)FindResource("GlassDitherVisibility")== (g=="Off"? Visibility.Collapsed : Visibility.Visible), "glass dither "+g);
@@ -2351,6 +2357,19 @@ public partial class MainWindow
         CacheModePicker.SelectedIndex = 2;
         AssertLook(_cacheTransfers.Limits.Total == 8 && _settings.CacheMode == "Adaptive", "return to adaptive");
         Console.WriteLine("PASS adaptive cache, 16/32 confirmation, cancel and restore");
+        var progressFixture = new CacheRun();
+        progressFixture.Finish(new TrackItem { Source = MusicSource.QQ, Id = 1 }, SongCacheResult.Existing);
+        _publicReports[MusicSource.QQ] = CacheReport.Public(MusicSource.QQ, 1, progressFixture, false);
+        RenderCacheStrip();
+        Click(CacheOpenProgress);
+        Pump(400);
+        AssertLook(CacheActivity.IsVisible && CacheHeadline.Text.Contains("1/1"), "cache progress after settings closes");
+        Click(CacheDismiss);
+        AssertLook(!CacheActivity.IsVisible, "dismiss cache progress");
+        _publicReports.Clear();
+        RenderCacheStrip();
+        SettingsBtn_Click(SettingsBtn,new RoutedEventArgs()); Pump(480);
+        Console.WriteLine("PASS opening cache progress from settings and dismissing it");
         var originalPresentation = PresentationMode.SelectedIndex;
         PresentationMode.SelectedIndex = 2;
         AssertLook(_settings.WindowPresentation == "Layered" &&

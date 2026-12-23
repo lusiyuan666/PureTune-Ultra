@@ -98,18 +98,34 @@ internal sealed partial class FreeSnapshotStore
         FlushIndex();
     }
 
-    internal void RememberArtwork(TrackItem song, string owner)
+    // Run off the dispatcher. A catalog can recover hundreds of missing covers at once.
+    internal void RememberArtwork(IReadOnlyList<TrackItem> songs, OfflineOwners owners)
     {
-        if (!song.OfflineOnly || string.IsNullOrEmpty(song.CoverUrl) || owner == "guest") return;
-        var key = CacheKey(song, owner);
-        lock (_indexLock)
+        bool updated = false;
+        foreach (var song in songs)
         {
-            if (!_index.TryGetValue(key, out var entry) || entry.CoverUrl.Length != 0) return;
-            var url = OfflineArtwork.ForTrack(song);
-            if (url.Length == 0) return;
-            entry.CoverUrl = url;
-            _dirty = true;
+            if (!song.OfflineOnly || string.IsNullOrEmpty(song.CoverUrl)) continue;
+            var owner = owners.For(song.Source);
+            if (string.IsNullOrEmpty(owner) || owner == "guest") continue;
+            var key = CacheKey(song, owner);
+            lock (_indexLock)
+            {
+                if (!_index.TryGetValue(key, out var entry) || entry.CoverUrl.Length != 0) continue;
+                var url = OfflineArtwork.ForTrack(song);
+                if (url.Length == 0) continue;
+                entry.CoverUrl = url;
+                _dirty = updated = true;
+            }
         }
+        // There may be no later cache job to checkpoint recovered metadata.
+        if (updated) FlushIndex();
+    }
+
+    internal string KnownArtwork(TrackItem song, string owner)
+    {
+        if (!song.OfflineOnly || string.IsNullOrEmpty(owner) || owner == "guest") return "";
+        string key = CacheKey(song, owner);
+        lock (_indexLock) return _index.TryGetValue(key, out var entry) ? entry.CoverUrl : "";
     }
 
     internal void FlushIndex()

@@ -5838,11 +5838,16 @@ public partial class MainWindow : Window
                     BigCoverImage.Source = thumb;
             }
             bmp = await _imageCache.GetImageAsync(track.CoverUrl, 400, ct);
-            if (bmp == null && track.OfflineOnly) bmp = thumb;
-            if (track.IsLocal && bmp == null) { placeholder = true; bmp = GetLocalMusicArtwork(); }
+            if (bmp == null && track.OfflineOnly && !string.IsNullOrEmpty(track.CoverUrl))
+                bmp = thumb ?? await _imageCache.ReadOfflinePreviewAsync(track.CoverUrl, ct, skipFull: true);
         }
         if (ct.IsCancellationRequested || generation != _artworkGeneration)
             return;
+        if (bmp == null && (track.IsLocal || track.OfflineOnly))
+        {
+            placeholder = true;
+            bmp = GetLocalMusicArtwork();
+        }
 
         if (bmp != null) _ = PushSmtcThumbnailAsync(bmp, ct);
         // 媒体键仍使用当前曲目的缩略图，后台不生成大图、模糊层或预取下一首。
@@ -7160,6 +7165,9 @@ public partial class MainWindow : Window
         res["ThemeAccentInk"] = Luma(accent) > .22 ? Brushes.Black : Brushes.White;
         res["ThemeAccentBrush"] = FreezeBrush(accent);
         res["ThemeAccentSoftBrush"] = FreezeBrush(Color.FromArgb(isLight ? (byte)20 : (byte)36, accent.R, accent.G, accent.B));
+        res["ThemePlayingFill"] = FreezeBrush(Color.FromArgb(0x26, accent.R, accent.G, accent.B));
+        res["ThemePlayingEdge"] = FreezeBrush(Color.FromArgb(0x4C, accent.R, accent.G, accent.B));
+        res["ThemeCardHoverEdge"] = FreezeBrush(Color.FromArgb(0x66, accent.R, accent.G, accent.B));
 
         if (isLight)
         {
@@ -9809,6 +9817,7 @@ public partial class MainWindow : Window
         // The backdrop stays up while the card fades, but the old controls must
         // not receive a second click or keep listening for a global shortcut.
         SettingsCard.IsHitTestVisible = false;
+        _clearConfirmation.Clear();
         if (_catalogVisible) HideOfflineList();
         CancelHotkeyRecording();
         ++_deviceQuery;

@@ -1,27 +1,27 @@
 # PureTune Ultra
 
-> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.58 正式版**
+> Windows 原生桌面音乐播放器 · .NET 10 WPF · BASS · **v1.2.59 正式版**
 >
 > 原作 [i-han9 / PureTune](https://github.com/i-han9/PureTune)　·　Ultra 维护 [@lusiyuan666](https://github.com/lusiyuan666)
 
 把 **QQ 音乐、网易云音乐和本地文件** 放进同一张歌单，按喜欢的顺序连着听。跨平台添加的歌曲只留在这台电脑上，原平台的歌单不会因此改变。
 
-[**下载 Windows x64 正式版**](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v1.2.58) · [界面预览](#界面预览) · [相比原版](#相比原版) · [更新说明](#更新说明) · [问题修复](#问题修复) · [从源码构建](#从源码构建)
+[**下载 Windows x64 正式版**](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v1.2.59) · [界面预览](#界面预览) · [相比原版](#相比原版) · [更新说明](#更新说明) · [问题修复](#问题修复) · [从源码构建](#从源码构建)
 
 ## 界面预览
 
-以下图片由 v1.2.58 的实际界面生成，使用默认头像和演示数据。点击任意图片可查看高清原图。
+以下是 v1.2.59 的实际界面，示例歌曲为周杰伦《七里香》。账号、歌单、评论和缓存状态均为演示数据。点击图片可查看高清原图。
 
-<a href="docs/screenshots/ultra-home.png?raw=true"><img src="docs/screenshots/preview/home.jpg" alt="首页的每日推荐、两排精选歌单和悬浮播放栏" width="100%"></a>
+<a href="docs/screenshots/ultra-home.png?raw=true"><img src="docs/screenshots/preview/home.jpg" alt="首页每日推荐、精选歌单和正在播放周杰伦《七里香》的悬浮播放栏" width="100%"></a>
 
 ### 沉浸歌词
 
-按 `F11` 进入全屏。左侧封面可以切换成待播清单或歌曲评论，右侧歌词继续跟唱。
+按 `F11` 进入全屏。左侧封面可以切换成待播清单或歌曲评论，右侧歌词继续跟唱。点击封面可切换到[专注封面模式](docs/screenshots/cover-focus.jpg)。
 
 <table>
   <tr>
     <td width="66%" align="center" valign="middle">
-      <a href="docs/screenshots/ultra-lyrics.png?raw=true"><img src="docs/screenshots/preview/lyrics.jpg" alt="《送别》沉浸歌词，左侧封面和播放控制，右侧逐字高亮" width="100%"></a>
+      <a href="docs/screenshots/ultra-lyrics.png?raw=true"><img src="docs/screenshots/preview/lyrics.jpg" alt="《七里香》沉浸歌词，左侧封面和播放控制，右侧逐字高亮" width="100%"></a>
     </td>
     <td width="34%" align="center" valign="middle">
       <a href="docs/screenshots/ultra-queue.jpg?raw=true"><img src="docs/screenshots/preview/queue.jpg" alt="待播清单在封面位置展开，右侧仍显示当前歌词" width="100%"></a><br>
@@ -39,7 +39,7 @@
       <strong>混合歌单</strong>　一键筛选本机附加的歌曲
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/ultra-search.jpg?raw=true"><img src="docs/screenshots/preview/search.jpg" alt="搜索五月天，在 QQ 音乐和网易云音乐之间切换结果" width="100%"></a><br>
+      <a href="docs/screenshots/ultra-search.jpg?raw=true"><img src="docs/screenshots/preview/search.jpg" alt="搜索周杰伦，在 QQ 音乐和网易云音乐之间切换结果" width="100%"></a><br>
       <strong>双平台搜索</strong>　同一个关键词，分开看两边的结果
     </td>
   </tr>
@@ -67,7 +67,7 @@
 
 ### 下载与缓存
 
-在「偏好设置 → 下载与缓存」点 **查看缓存**，选一首歌即可从这里开始播放。歌名和歌手靠左，右侧保留标记和时长的位置。缓存速度可以单独调节，不用改变界面动画设置。
+在「偏好设置 → 下载与缓存」点 **查看缓存**，选一首歌即可从这里开始播放。「普通缓存」显示这类文件的数量和占用，「全部离线歌曲」还包括当前账号的快照，按歌曲去重。缓存速度可以单独调节，不用改变界面动画设置。
 
 <table>
   <tr>
@@ -84,15 +84,15 @@
 
 ## 相比原版
 
-本次对比固定使用  [原作 PureTune v1.2.4](https://github.com/i-han9/PureTune/releases/tag/v1.2.4) 和 [PureTune Ultra v1.2.58](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v1.2.58)。
+本次对比固定使用  [原作 PureTune v1.2.4](https://github.com/i-han9/PureTune/releases/tag/v1.2.4) 和 [PureTune Ultra v1.2.59](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v1.2.59)。
 
 两版都支持双平台登录、本地音乐、逐字歌词、桌面歌词、设备切换和一键更新。原作 v1.2.4 还改进了歌词滚动和多屏节能，增加了高透水晶玻璃和 QQ 私人雷达心动模式。
 
 ### 一张歌单里听三个来源
 
-以图中的 **「海风与晴天」** 为例，QQ 音乐歌单有 10 首歌。在 Ultra 里再加 3 首网易云歌曲和 1 首本地歌曲，就能连续播放 14 首。点「仅看跨平台」可以单独找出这 4 首，回到 QQ 音乐仍是原来的 10 首。
+以图中的 **「夏天的风」** 为例，QQ 音乐歌单有 10 首歌。在 Ultra 里再加 3 首网易云歌曲和 1 首本地歌曲，就能连续播放 14 首。点「仅看跨平台」可以单独找出这 4 首，回到 QQ 音乐仍是原来的 10 首。
 
-| 使用场景 | 原版 v1.2.4 | Ultra v1.2.58 |
+| 使用场景 | 原版 v1.2.4 | Ultra v1.2.59 |
 | :--- | :--- | :--- |
 | 双平台搜索 | 在当前平台搜索歌曲和歌手 | 输入一次关键词，在结果页切换 QQ 和网易云。切回来时保留已加载的结果和滚动位置。 |
 | 跨平台添加 | 在歌曲所属平台的个人歌单间添加、移动和移除 | 可把 QQ 的歌放进网易云个人歌单，反过来也可以。本地文件也能加入，附加项带来源图标，只在本机保存。 |
@@ -106,7 +106,7 @@
 
 ### 播放与歌词
 
-| 使用场景 | 原版 v1.2.4 | Ultra v1.2.58 |
+| 使用场景 | 原版 v1.2.4 | Ultra v1.2.59 |
 | :--- | :--- | :--- |
 | 原曲播不了 | 根据当前平台能提供的音质回退 | 可开启「智能音源补全」，按歌名、歌手、时长等在另一平台匹配同一录音。也可为单曲锁定原音源，歌单保持原样。 |
 | QQ 音质 | 可选臻品母带、臻品全景声、SQ 等档位，显示实际音质 | 单独列出「臻品音质」，与臻品母带、臻品全景声分别可选。菜单同时标明首选和实际播放档位。全景声音源目前混合为立体声输出。 |
@@ -119,7 +119,7 @@
 
 ### 外观、性能与更新
 
-| 使用场景 | 原版 v1.2.4 | Ultra v1.2.58 |
+| 使用场景 | 原版 v1.2.4 | Ultra v1.2.59 |
 | :--- | :--- | :--- |
 | 自定义皮肤 | 6 套预设、三档玻璃、透明度调节和高透水晶开关 | 主页与歌词页可分别选深浅、背景与动效。可调整歌词高亮、玻璃模糊和边缘高光，预览后保存或导出搭配。 |
 | 字体与导航 | 支持高分屏适配、歌词字号调节和收起侧栏 | 可选内置思源黑体、系统字体，或导入 TTF、OTF、TTC。侧栏常用入口可逐个显示或隐藏。 |
@@ -133,29 +133,29 @@
 
 链接固定到这次对照的版本。原作保留了 WASAPI 独占相关代码，在 v1.2.4 的主窗口和播放引擎中未找到对应的开关调用。上表按用户可操作的功能区分。
 
-| 范围 | 原作 v1.2.4 | Ultra v1.2.58 |
+| 范围 | 原作 v1.2.4 | Ultra v1.2.59 |
 | :--- | :--- | :--- |
-| 检索与补全 | [当前平台搜索](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L4844-L4886) | [结果切换](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.xaml.cs) · [跨平台候选](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.xaml.cs) · [录音匹配](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/Services/RecordingMatcher.cs) |
-| 歌单与顺序 | [歌单编辑](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.PlaylistEditing.cs#L15-L65) · [队列拖动](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.RowOrdering.cs#L175-L194) | [跨平台曲目](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.CrossPlaylists.cs) · [同步条件](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.RowOrdering.cs) · [本机歌单](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.DeviceLists.cs) |
-| 本地与备份 | [本地音乐](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/LocalMusicService.cs) | [曲库分类](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.LocalCatalog.cs) · [文件夹监听](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.LibraryTools.cs) · [恢复时核对](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/Services/CrossPlaylistBackup.cs) |
-| 最近播放 | [本机记录](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L2948-L3001) · [网易云收听](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L11764-L11805) | [云端记录](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.Recent.cs) · [分平台同步](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.Listening.cs) |
-| 歌词与评论 | [封面与队列](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.ImmersiveQueue.cs) · [副歌](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L7105-L7130) | [匹配歌词](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.LocalLyrics.cs) · [副歌参考](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.xaml.cs) · [评论面板](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.Comments.cs) |
-| 音质与输出 | [音质菜单](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L8423-L8460) · [设备切换](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/BassGaplessEngine.cs#L290-L332) · [独占相关代码](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/BassOutput.cs) | [音质状态](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.xaml.cs) · [独占开关](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.ImmersiveQueue.cs) · [暂停释放](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/Services/BassGaplessEngine.cs) |
-| 外观与性能 | [玻璃设置](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml#L4281-L4348) · [全屏判断](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L9229-L9298) | [搭配管理](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.Appearance.cs) · [字体](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.Fonts.cs) · [模式切换](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.Performance.cs) |
-| 双平台免费听 | [试听判断](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/NeteaseApiClient.cs#L2147-L2156) | [生效提示](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.FreeListening.cs) · [开关与倒计时](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.xaml) |
-| 离线与升级 | [缓冲说明](https://github.com/i-han9/PureTune/blob/v1.2.4/README.md#L60-L62) · [更新服务](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/AppUpdateService.cs) | [批量缓存](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/MainWindow.OfflineCache.cs) · [通道](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/Services/UpdateFeed.cs) · [安装包校验](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.58/CloudLitePlayer/Services/UpdatePackage.cs) |
+| 检索与补全 | [当前平台搜索](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L4844-L4886) | [结果切换](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.xaml.cs) · [跨平台候选](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.xaml.cs) · [录音匹配](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/Services/RecordingMatcher.cs) |
+| 歌单与顺序 | [歌单编辑](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.PlaylistEditing.cs#L15-L65) · [队列拖动](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.RowOrdering.cs#L175-L194) | [跨平台曲目](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.CrossPlaylists.cs) · [同步条件](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.RowOrdering.cs) · [本机歌单](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.DeviceLists.cs) |
+| 本地与备份 | [本地音乐](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/LocalMusicService.cs) | [曲库分类](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.LocalCatalog.cs) · [文件夹监听](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.LibraryTools.cs) · [恢复时核对](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/Services/CrossPlaylistBackup.cs) |
+| 最近播放 | [本机记录](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L2948-L3001) · [网易云收听](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L11764-L11805) | [云端记录](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.Recent.cs) · [分平台同步](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.Listening.cs) |
+| 歌词与评论 | [封面与队列](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.ImmersiveQueue.cs) · [副歌](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L7105-L7130) | [匹配歌词](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.LocalLyrics.cs) · [副歌参考](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.xaml.cs) · [评论面板](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.Comments.cs) |
+| 音质与输出 | [音质菜单](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L8423-L8460) · [设备切换](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/BassGaplessEngine.cs#L290-L332) · [独占相关代码](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/BassOutput.cs) | [音质状态](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.xaml.cs) · [独占开关](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.ImmersiveQueue.cs) · [暂停释放](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/Services/BassGaplessEngine.cs) |
+| 外观与性能 | [玻璃设置](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml#L4281-L4348) · [全屏判断](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/MainWindow.xaml.cs#L9229-L9298) | [搭配管理](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.Appearance.cs) · [字体](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.Fonts.cs) · [模式切换](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.Performance.cs) |
+| 双平台免费听 | [试听判断](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/NeteaseApiClient.cs#L2147-L2156) | [生效提示](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.FreeListening.cs) · [开关与倒计时](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.xaml) |
+| 离线与升级 | [缓冲说明](https://github.com/i-han9/PureTune/blob/v1.2.4/README.md#L60-L62) · [更新服务](https://github.com/i-han9/PureTune/blob/v1.2.4/CloudLitePlayer/Services/AppUpdateService.cs) | [批量缓存](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/MainWindow.OfflineCache.cs) · [通道](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/Services/UpdateFeed.cs) · [安装包校验](https://github.com/lusiyuan666/PureTune-Ultra/blob/v1.2.59/CloudLitePlayer/Services/UpdatePackage.cs) |
 
 </details>
 
 ## 更新说明
 
-**v1.2.58 正式版**　本次正式版汇总了 1.2.54 之后的更新。建议先使用默认的「智能自适应」，需要手动调速时再打开「偏好设置 → 下载与缓存 → 缓存性能」。
+**v1.2.59 正式版**　这次主要修复离线封面、缓存暂停后无法继续，以及自定义皮肤下的高亮颜色。
 
-- **缓存性能**　新增节省资源、标准、智能自适应、高速缓存和自定义。总并发、单平台和后台自动任务可以分别设置。选择 16 或 32 并发需要确认，可能增加带宽、磁盘和内存占用，也可能触发平台限流。
-- **离线列表**　修复从「查看缓存」点歌后播放栏和歌词页缺少封面的问题。旧记录优先从当前账号的本地歌单补图。歌名、歌手靠左，长标题自动省略，缓存标记和时长靠右对齐。
-- **双平台管理**　QQ 音乐和网易云音乐可分别设置免费听提醒、自动缓存和空间上限，按账号查看和清理。会员和身份未确认的账号不会收到对应平台的领取提醒。歌曲可用范围以平台实际返回为准。已缓存的快照有圆形勾标记，未成功时可右键查看原因。
-- **重启和登录**　复用本地索引，减少重复读取。可在「账号与音源管理」开启自动保持登录，断网恢复或唤醒后重新检查账号状态。
-- **安装更新**　改进覆盖安装时的数据备份和出错恢复，安装许可页增加中文说明。使用 Windows x64 安装包，在原目录选择保留数据升级。
+- **离线封面**　识别网易云带等号的封面地址。旧歌单只有 QQ 专辑编号时也能补图，已修复的快照封面按账号保存，重启后可复用。
+- **图片加载**　离线时可复用更多尺寸的缩略图。遇到损坏的文件或图床返回的错误页，会尝试重新取图。没有可用图片时，离线歌曲显示音符占位图。
+- **暂停和继续**　修复刚暂停就点「继续」时，缓存任务可能一直停在等待状态的问题。
+- **缓存管理**　分别显示普通缓存数量和全部离线歌曲数量。关闭设置会取消尚未完成的快照清理确认。
+- **皮肤**　正在播放的歌曲行、推荐卡片悬停边框跟随当前主题色。
 
 使用同一账号在官方 App 领取免费时长后，播放器依据原曲播放权限判断是否生效。提醒范围可选仅本平台、全局或关闭。只有可靠的剩余时长才显示倒计时。[缓存设置与文件说明](docs/FreeSnapshotCache.md)
 
@@ -173,6 +173,14 @@
 
 <details>
 <summary>展开近期版本变化</summary>
+
+**v1.2.58**　本次正式版汇总了 1.2.54 之后的更新。建议先使用默认的「智能自适应」，需要手动调速时再打开「偏好设置 → 下载与缓存 → 缓存性能」。
+
+- **缓存性能**　新增节省资源、标准、智能自适应、高速缓存和自定义。总并发、单平台和后台自动任务可以分别设置。选择 16 或 32 并发需要确认，可能增加带宽、磁盘和内存占用，也可能触发平台限流。
+- **离线列表**　修复从「查看缓存」点歌后播放栏和歌词页缺少封面的问题。旧记录优先从当前账号的本地歌单补图。歌名、歌手靠左，长标题自动省略，缓存标记和时长靠右对齐。
+- **双平台管理**　QQ 音乐和网易云音乐可分别设置免费听提醒、自动缓存和空间上限，按账号查看和清理。会员和身份未确认的账号不会收到对应平台的领取提醒。歌曲可用范围以平台实际返回为准。已缓存的快照有圆形勾标记，未成功时可右键查看原因。
+- **重启和登录**　复用本地索引，减少重复读取。可在「账号与音源管理」开启自动保持登录，断网恢复或唤醒后重新检查账号状态。
+- **安装更新**　改进覆盖安装时的数据备份和出错恢复，安装许可页增加中文说明。使用 Windows x64 安装包，在原目录选择保留数据升级。
 
 **v1.2.53**　切歌后立即点进度条，播放器会等到选定位置再出声。快速改点时以最后一次为准。QQ 的「臻品母带」和「臻品音质」也可以分别选择了。
 

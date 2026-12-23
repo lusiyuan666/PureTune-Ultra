@@ -259,7 +259,7 @@ internal static class SongFileChecks
             Require(!saved.Existed && again.Existed && saved.Path == again.Path && saved.Path != occupied &&
                 File.ReadAllText(occupied) == "preserve" && File.ReadAllBytes(saved.Path).SequenceEqual(bytes),
                 "never overwrite an existing file or duplicate identical downloads");
-            song.CoverUrl = "https://p3.music.126.net/demo/7.jpg";
+            song.CoverUrl = "https://p3.music.126.net/A-b_cd==/7.jpg";
             var cached = await Save(true);
             int before = calls;
             Require((await Save(true)).Existed && calls == before &&
@@ -285,6 +285,19 @@ internal static class SongFileChecks
             File.WriteAllText(Path.Combine(dir, scope + "_pl.json"), JsonSerializer.Serialize(new[] { song }));
             OfflineArtwork.Restore([legacy], dir, MusicSource.Netease, scope, default);
             Require(legacy.CoverUrl == song.CoverUrl, "legacy offline list resolves exact scoped song");
+            string qqScope = LocalCacheService.LibraryScope(MusicSource.QQ, "sample-A")!;
+            var qqLegacy = new TrackItem { Id = -88, Source = MusicSource.QQ, OfflineOnly = true, ExternalId = "q88" };
+            File.WriteAllText(Path.Combine(dir, qqScope + "_pl.json"), JsonSerializer.Serialize(new[]
+            {
+                new { Source = MusicSource.QQ, ExternalId = "q89", ExternalAlbumId = "wrong" },
+                new { Source = MusicSource.QQ, ExternalId = "q88", ExternalAlbumId = "demo123" }
+            }));
+            OfflineArtwork.Restore([qqLegacy], dir, MusicSource.QQ, qqScope, default);
+            Require(qqLegacy.CoverUrl == OfflineArtwork.QqAlbum("demo123"), "recover QQ cover from exact song's album id");
+            Require(OfflineArtwork.PublicCover(MusicSource.Netease, song.CoverUrl + "?param=400y400") == song.CoverUrl &&
+                OfflineArtwork.PublicCover(MusicSource.Netease, "https://p4.music.126.net/a=b/7.jpg") == "" &&
+                OfflineArtwork.PublicCover(MusicSource.Netease, "https://p4.music.126.net.foo.com/demo==/7.jpg") == "",
+                "keep padded NetEase artwork paths, reject embedded parameters and unrelated hosts");
             Require(OfflineArtwork.PublicCover(MusicSource.Netease, song.CoverUrl + "?token=private") == "" &&
                 OfflineArtwork.PublicCover(MusicSource.QQ, song.CoverUrl) == "" &&
                 OfflineArtwork.PublicCover(MusicSource.Netease, "file:///c:/example.jpg") == "" &&

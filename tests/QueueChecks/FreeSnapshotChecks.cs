@@ -381,6 +381,18 @@ internal static class FreeSnapshotChecks
         {
             await warm.Ready;
             Require(warm.HeadersRead == 0 && warm.Usage.Count == songs.Count, "warm start uses cached headers");
+            var recovered = warm.ListOffline(current).Single(t => t.Id == songs[1].Id);
+            recovered.CoverUrl = "https://p3.music.126.net/Demo==/album.jpg";
+            warm.RememberArtwork([recovered], other);
+            Require(warm.KnownArtwork(recovered, owner) == "", "foreign catalog cannot annotate this entry");
+            warm.RememberArtwork([recovered], current);
+            using (var again = new FreeSnapshotStore(root, temp))
+            {
+                Require(again.KnownArtwork(recovered, owner) == recovered.CoverUrl &&
+                    again.KnownArtwork(recovered, other.Netease) == "" &&
+                    again.ListOffline(current).Single(t => t.Id == recovered.Id).CoverUrl == recovered.CoverUrl,
+                    "recovered cover persists without a subsequent save and stays account-scoped");
+            }
             var hits = Enumerable.Range(0, 1000).Select(i => songs[i % songs.Count]).ToList();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var missing = warm.Missing(hits, owner, default);

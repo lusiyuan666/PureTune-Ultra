@@ -153,7 +153,7 @@ public partial class MainWindow
             cached.DataContext = song;
             Check(true, "row reused");
             other.DurationMs = 52245;
-            other.CoverUrl = "https://p3.music.126.net/Demo/300.jpg";
+            other.CoverUrl = "https://p3.music.126.net/DemoCover==/300.jpg";
             var secondSave = _freeSnapshots.SaveAsync(other, owners.Netease, asset, (_, _) =>
                 Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(audio) }),
                 () => true, null, default, 16);
@@ -165,7 +165,8 @@ public partial class MainWindow
             Snapshot(FreeSnapshotPanel, Path.Combine(dir, "snapshot-both.png"));
             ShowOfflineList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, ShowOfflineList));
             for (int i = 0; OfflineList.Items.Count != 2 && i < 200; i++) pump(15);
-            if (OfflineList.Items.Count != 2) throw new InvalidOperationException("Combined offline catalog");
+            if (OfflineList.Items.Count != 2 || SnapshotListTitle.Text != "全部离线歌曲（2 首）")
+                throw new InvalidOperationException("Combined offline catalog count");
             var pair = OfflineList.Items.Cast<TrackItem>().ToList();
             if (pair.Single(t => t.Source == MusicSource.QQ).CoverUrl != song.CoverUrl ||
                 pair.Single(t => t.Source == MusicSource.Netease).CoverUrl != other.CoverUrl)
@@ -198,6 +199,11 @@ public partial class MainWindow
             if (Math.Abs(starts[0] - starts[1]) > 0.5 || starts[0] is < 15 or > 42)
                 throw new InvalidOperationException("Offline row alignment");
             Snapshot(OfflineList, Path.Combine(dir, "offline-list.png"));
+            var artworkSample = File.ReadAllBytes(Path.Combine(dir, "offline-badge.png"));
+            var verifyFiles = VerifyCoverFilesAsync(dir, artworkSample);
+            for (int i = 0; !verifyFiles.IsCompleted && i < 200; ++i) pump(15);
+            if (!verifyFiles.IsCompleted) throw new TimeoutException("Verify cover files");
+            verifyFiles.GetAwaiter().GetResult();
             foreach (var track in pair)
             {
                 var url = track.CoverUrl + (track.Source == MusicSource.Netease ? "?param=400y400" : "");
@@ -212,28 +218,97 @@ public partial class MainWindow
                 if (MiniCoverImage.Source == null || BigCoverImage.Source == null)
                     throw new InvalidOperationException("Missing offline cover on " + track.Source);
             }
+            var noArt = new TrackItem { Id = 0, Source = MusicSource.QQ, OfflineOnly = true, Name = "No album" };
+            var fallback = LoadArtworkAndAmbientAsync(noArt, default);
+            for (int i = 0; !fallback.IsCompleted && i < 200; i++) pump(15);
+            if (!fallback.IsCompleted) throw new TimeoutException("Missing cover fallback");
+            fallback.GetAwaiter().GetResult();
+            if (!ReferenceEquals(MiniCoverImage.Source, GetLocalMusicArtwork()) ||
+                !ReferenceEquals(BigCoverImage.Source, GetLocalMusicArtwork()))
+                throw new InvalidOperationException("Offline track without album must replace previous artwork");
             HideOfflineList();
             SettingsOverlay.Visibility = Visibility.Collapsed;
             _isSettingsOpen = false;
             Console.WriteLine($"PASS offline covers for QQ and Netease, aligned titles at {starts[0]}");
+            SettingsOverlay.Visibility = Visibility.Visible;
+            _isSettingsOpen = true;
             QqSnapshotView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqSnapshotView));
             for (int i = 0; OfflineList.Items.Count != 1 && i < 200; i++) pump(15);
-            if (OfflineList.Items.Count != 1 || OfflineList.Items[0] is not TrackItem { Source: MusicSource.QQ })
+            if (OfflineList.Items.Count != 1 || OfflineList.Items[0] is not TrackItem { Source: MusicSource.QQ } ||
+                !SnapshotListTitle.Text.Contains("权益期快照（1 首）"))
                 throw new InvalidOperationException("Filtered QQ list");
             QqSnapshotClear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqSnapshotClear));
             pump(60);
             if (!_freeSnapshots.HasOfflineBadge(song, owners) || !_freeSnapshots.HasOfflineBadge(other, owners))
                 throw new InvalidOperationException("First clear click must not remove any files");
+            CloseSettingsPanel();
+            pump(240);
+            SettingsOverlay.Visibility = Visibility.Visible;
+            _isSettingsOpen = true;
+            QqSnapshotClear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqSnapshotClear));
+            pump(80);
+            if (!_freeSnapshots.HasOfflineBadge(song, owners) || !_freeSnapshots.HasOfflineBadge(other, owners))
+                throw new InvalidOperationException("Closing settings must cancel the previous clear confirmation");
             QqSnapshotClear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, QqSnapshotClear));
             for (int i = 0; _clearingFreeSnapshots.Count > 0 && i < 200; i++) pump(15);
             if (_freeSnapshots.HasOfflineBadge(song, owners) || !_freeSnapshots.HasOfflineBadge(other, owners))
                 throw new InvalidOperationException("Clearing QQ must leave Netease intact");
             _freeSnapshots.ClearFor(OfflineOwners.Only(MusicSource.Netease, owners.Netease));
             Check(false, "clear");
-            Console.WriteLine("PASS platform controls, filtered list and two-click clear");
+            CloseSettingsPanel();
+            pump(220);
+            Console.WriteLine("PASS platform controls, filtered count, two-click clear and cancellation on close");
             Console.WriteLine("PASS offline badge: visible rows, clear, account switch and recycled rows");
         }
         finally { MainContentContainer.Children.Remove(rows); }
+    }
+
+    private sealed class ArtworkFixture(byte[] image) : HttpMessageHandler
+    {
+        internal int Requests;
+        internal bool ErrorsOnly;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            ++Requests;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(ErrorsOnly || Requests == 1 ? "<html>Not a cover</html>"u8.ToArray() : image)
+            });
+        }
+    }
+
+    private static async Task VerifyCoverFilesAsync(string dir, byte[] image)
+    {
+        const string url = "https://p3.music.126.net/DemoCover==/300.jpg";
+        string folder = Path.Combine(dir, "cover-checks");
+        string Key(int size)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes($"{url}?param={size}y{size}#{size}");
+            return Path.Combine(folder, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)
+                .AsSpan(0, 10)).ToLowerInvariant() + ".jpg");
+        }
+
+        var handler = new ArtworkFixture(image);
+        using (var cache = new ImageCacheService(folder, handler))
+        {
+            File.WriteAllBytes(Key(80), image);
+            if ((await cache.ReadOfflinePreviewAsync(url, default))?.PixelWidth != 80)
+                throw new InvalidOperationException("Missing 80px disk preview");
+            File.WriteAllBytes(Key(400), [1, 2]);
+            if (await cache.GetImageAsync(url, 400) == null || handler.Requests != 2 ||
+                !File.ReadAllBytes(Key(400)).SequenceEqual(image))
+                throw new InvalidOperationException("Corrupt artwork should fall back to the next CDN");
+            handler.ErrorsOnly = true;
+            if (await cache.GetImageAsync(url, 240) != null || File.Exists(Key(240)) ||
+                Directory.EnumerateFiles(folder, "*.tmp").Any())
+                throw new InvalidOperationException("A failed cover must not persist");
+        }
+
+        var offline = new ArtworkFixture(image) { ErrorsOnly = true };
+        using var reopened = new ImageCacheService(folder, offline);
+        if (await reopened.GetImageAsync(url, 400) == null || offline.Requests != 0)
+            throw new InvalidOperationException("Repaired image did not survive restart");
+        Console.WriteLine("PASS offline previews, corrupt image repair, invalid HTTP 200 and restart");
     }
 
     internal void VerifyFreeListeningUi(string dir, Action<int> pump)

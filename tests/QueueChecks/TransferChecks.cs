@@ -121,6 +121,24 @@ internal static class TransferChecks
         transfers.Wake();
         await blocked.WaitAsync(TimeSpan.FromSeconds(3));
         Require(complete == 24 && peak == 12, "resume and game restore");
+        var race = new CacheTransfers(0);
+        var pausedRun = new CacheRun();
+        pausedRun.SetPaused(true);
+        int resumed = 0;
+        race.Buffering = () =>
+        {
+            if (pausedRun.Paused)
+            {
+                pausedRun.SetPaused(false);
+                race.Wake();
+            }
+            return false;
+        };
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+            await race.RunAsync([ne[0]], false, (_, _) => { resumed++; return Task.CompletedTask; },
+                timeout.Token, pausedRun);
+        Require(resumed == 1, "resume while deciding whether to wait cannot strand a transfer");
+
         int ticks = 0;
         var paced = new CacheTransfers(120);
         paced.Configure("Custom", 1, 1, 1);

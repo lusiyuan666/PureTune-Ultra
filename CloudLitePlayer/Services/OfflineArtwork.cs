@@ -30,7 +30,7 @@ internal static class OfflineArtwork
             MusicSource.QQ => uri.Host == "y.gtimg.cn" &&
                 Regex.IsMatch(uri.AbsolutePath, @"^/music/photo_new/T002(?:R\d+x\d+)?M000[A-Za-z0-9]+\.jpg$"),
             MusicSource.Netease => Regex.IsMatch(uri.Host, @"^p\d+\.music\.126\.net$") &&
-                Regex.IsMatch(uri.AbsolutePath, @"^/[\w./~-]+\.(?:jpg|jpeg|png|webp)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+                Regex.IsMatch(uri.AbsolutePath, @"^(?:/[\w.~-]+={0,2})*/[\w.~-]+\.(?:jpg|jpeg|png|webp)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
             _ => false
         };
         return allowed ? $"https://{uri.Host}{uri.AbsolutePath}" : "";
@@ -38,7 +38,7 @@ internal static class OfflineArtwork
 
     // Old catalogues contain no pictures. Look up native IDs only within this account.
     // This runs on the catalogue worker, never per row or per scroll.
-    private sealed record ArtRow(MusicSource Source, long Id, string? ExternalId, string? CoverUrl);
+    private sealed record ArtRow(MusicSource Source, long Id, string? ExternalId, string? CoverUrl, string? ExternalAlbumId);
 
     private static string Identity(MusicSource source, long id, string? mid) =>
         source == MusicSource.QQ ? mid ?? "" : id > 0 ? id.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
@@ -69,6 +69,7 @@ internal static class OfflineArtwork
                         string key = Identity(source, row.Id, row.ExternalId);
                         if (key.Length == 0 || !needed.Contains(key)) continue;
                         var url = PublicCover(source, row.CoverUrl);
+                        if (url.Length == 0 && source == MusicSource.QQ) url = QqAlbum(row.ExternalAlbumId);
                         if (url.Length == 0) continue;
                         bool filled = false;
                         foreach (var track in needed[key])

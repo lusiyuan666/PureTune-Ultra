@@ -55,11 +55,11 @@ public partial class MainWindow
             if (_isReallyExiting) return;
             _hasSongCache = usage.Count > 0;
             SongCacheLabel.Text = usage.Count > 0
-                ? $"已缓存 {usage.Count} 首 · {usage.Bytes / 1048576d:0.0} MB"
-                : "暂无播放缓存";
+                ? $"普通缓存 {usage.Count} 首 · {usage.Bytes / 1048576d:0.0} MB"
+                : "暂无普通缓存";
             if (_catalogVisible) await RefreshOfflineListAsync();
             if (limit == 0 && usage.Count > 0) SongCacheLabel.Text += " · 使用中的文件稍后清理";
-            if (clear) ShowToast(usage.Count > 0 ? "已保留正在使用的缓存，下次切歌后可清理" : "已清理播放缓存，下载文件已保留");
+            if (clear) ShowToast(usage.Count > 0 ? "已保留正在使用的缓存，下次切歌后可清理" : "已清理普通缓存，快照和下载文件已保留");
         }
         catch (Exception) { SongCacheLabel.Text = "缓存目录暂时不可用"; }
         finally { _cacheMaintenance.Release(); }
@@ -314,10 +314,19 @@ public partial class MainWindow
 
     private async Task ResolveOfflineArtworkAsync(TrackItem track, int generation, CancellationToken ct)
     {
-        if (!string.IsNullOrEmpty(track.CoverUrl) || !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
-            return;
+        if (!string.IsNullOrEmpty(track.CoverUrl)) return;
         var owner = SnapshotOwners().For(track.Source);
         var publicOwner = SongOwners().For(track.Source);
+        // An older saved queue may still have an empty cover after the catalog was repaired.
+        if (!_freeSnapshots.Ready.IsCompleted)
+        {
+            await _freeSnapshots.Ready;
+            if (ct.IsCancellationRequested || generation != _artworkGeneration || _isReallyExiting ||
+                owner != SnapshotOwners().For(track.Source) || publicOwner != SongOwners().For(track.Source)) return;
+        }
+        var known = _freeSnapshots.KnownArtwork(track, owner);
+        if (known.Length > 0) { track.CoverUrl = known; return; }
+        if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()) return;
         using var lookup = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lookup.CancelAfter(TimeSpan.FromSeconds(4));
         try
@@ -333,7 +342,8 @@ public partial class MainWindow
                 _isReallyExiting || owner != SnapshotOwners().For(track.Source) ||
                 publicOwner != SongOwners().For(track.Source)) return;
             track.CoverUrl = cover;
-            _freeSnapshots.RememberArtwork(track, owner);
+            var scope = OfflineOwners.Only(track.Source, owner);
+            _ = Task.Run(() => _freeSnapshots.RememberArtwork([track], scope));
         }
         catch (Exception) { /* Missing artwork must never interrupt local audio. */ }
     }
@@ -348,6 +358,8 @@ public partial class MainWindow
             LocalCacheService.LibraryScope(MusicSource.QQ, Account(MusicSource.QQ)) ?? "");
         try
         {
+            await _freeSnapshots.Ready;
+            if (_isReallyExiting || request != _catalogRequest || !_catalogVisible) return;
             var list = await Task.Run(() =>
             {
                 var token = _updateLifetime.Token;
@@ -362,14 +374,16 @@ public partial class MainWindow
                 if (merged.Any(t => string.IsNullOrEmpty(t.CoverUrl)))
                 {
                     LocalCacheService.RestoreOfflineArtwork(merged, scopes, token);
-                    foreach (var t in merged) _freeSnapshots.RememberArtwork(t, snapshotOwners.For(t.Source));
+                    _freeSnapshots.RememberArtwork(merged, snapshotOwners);
                 }
                 return merged;
             }, _updateLifetime.Token);
             if (_isReallyExiting || request != _catalogRequest || SongOwners() != owners ||
                 SnapshotOwners() != snapshotOwners || !_catalogVisible) return;
-            SnapshotListTitle.Visibility = source != null ? Visibility.Visible : Visibility.Collapsed;
-            SnapshotListTitle.Text = source is { } platform ? $"{SnapshotBrand(platform)} · 权益期快照（{list.Count} 首）" : "";
+            SnapshotListTitle.Visibility = source != null || list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            SnapshotListTitle.Text = source is { } platform
+                ? $"{SnapshotBrand(platform)} · 权益期快照（{list.Count} 首）"
+                : $"全部离线歌曲（{list.Count} 首）";
             OfflineList.ItemsSource = list;
             OfflineList.Visibility = list.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             OfflineEmpty.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

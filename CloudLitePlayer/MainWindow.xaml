@@ -590,7 +590,7 @@
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter Property="Opacity" Value="1.0"/>
-                    <Setter Property="BorderBrush" Value="#66FF375F"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardHoverEdge}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -623,8 +623,8 @@
                                 <Setter TargetName="RowBd" Property="Background" Value="{DynamicResource ThemeAccentSoftBrush}"/>
                             </MultiDataTrigger>
                             <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                <Setter TargetName="RowBd" Property="Background" Value="#26FF375F"/>
-                                <Setter TargetName="RowBd" Property="BorderBrush" Value="#4CFF375F"/>
+                                <Setter TargetName="RowBd" Property="Background" Value="{DynamicResource ThemePlayingFill}"/>
+                                <Setter TargetName="RowBd" Property="BorderBrush" Value="{DynamicResource ThemePlayingEdge}"/>
                             </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -5966,10 +5966,10 @@
                                             <Button Content="20 GB" Tag="20480" Margin="1" Padding="5,4" FontSize="11.5" Style="{StaticResource IconButtonStyle}" Click="SongCacheLimit_Click"/>
                                         </UniformGrid>
                                     </Border>
-                                    <TextBlock Text="支持自定义 0.25–100 GB，磁盘预留 1 GB。缓存保留 24 小时，标准音质优先从本机播放。清理缓存会保留下载文件。"
+                                    <TextBlock Text="可设置 0.25–100 GB，磁盘预留 1 GB。普通缓存保留 24 小时。清理普通缓存会保留下载文件和权益期快照。"
                                                FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,5,0,7" LineHeight="17"/>
                                     <DockPanel>
-                                        <Button x:Name="ClearSongCache" DockPanel.Dock="Right" Content="清理播放缓存" Click="ClearSongCache_Click"
+                                        <Button x:Name="ClearSongCache" DockPanel.Dock="Right" Content="清理普通缓存" Click="ClearSongCache_Click"
                                                 Style="{StaticResource IconButtonStyle}" Background="{DynamicResource ThemeSurfaceBrush}" Padding="11,5"
                                                 Foreground="{DynamicResource ThemeTextPrimary}" FontSize="11.5"/>
                                         <TextBlock x:Name="SongCacheLabel" Text="正在检查缓存…" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource ThemeTextSecondary}"/>

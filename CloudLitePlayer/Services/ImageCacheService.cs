@@ -47,19 +47,20 @@ public sealed class ImageCacheService : IDisposable
     private readonly SemaphoreSlim _decodeGate = new(3, 3);
     private readonly object _lock = new();
 
-    public ImageCacheService()
-    {
-        _diskCacheDir = Path.Combine(AppPaths.DataDirectory, "covers");
-        Directory.CreateDirectory(_diskCacheDir);
-
-        var handler = new SocketsHttpHandler
+    public ImageCacheService() : this(Path.Combine(AppPaths.DataDirectory, "covers"),
+        new ReadFallback(new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(3),
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45),
             MaxConnectionsPerServer = 6,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-        };
-        _http = new HttpClient(new ReadFallback(handler, art: true))
+        }, art: true)) { }
+
+    internal ImageCacheService(string directory, HttpMessageHandler handler)
+    {
+        _diskCacheDir = directory;
+        Directory.CreateDirectory(_diskCacheDir);
+        _http = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(6)
         };
@@ -140,10 +141,12 @@ public sealed class ImageCacheService : IDisposable
 
     // A previously visible playlist row may have left only a small bitmap on disk.
     // Reuse it even without a connection. Never start network requests for thumbnail sizes.
-    internal Task<BitmapImage?> ReadOfflinePreviewAsync(string url, CancellationToken ct) => Task.Run(async () =>
+    internal Task<BitmapImage?> ReadOfflinePreviewAsync(string url, CancellationToken ct, bool skipFull = false) => Task.Run(async () =>
     {
-        foreach (int size in new[] { 400, 220, 200, 96, 72, 64 })
+        // Include the scaled list and sidebar thumbnails used at common Windows DPIs.
+        foreach (int size in new[] { 400, 320, 256, 240, 220, 200, 192, 176, 160, 144, 128, 120, 112, 104, 96, 88, 80, 72, 64, 56, 48 })
         {
+            if (skipFull && size == MaxDecodeSize) continue;
             ct.ThrowIfCancellationRequested();
             if (TryGetCached(url, size) is { } hit) return hit;
             string key = $"{AppendResizeParam(url, size)}#{size}";
@@ -153,9 +156,7 @@ public sealed class ImageCacheService : IDisposable
             try
             {
                 var bytes = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
-                await _decodeGate.WaitAsync(ct).ConfigureAwait(false);
-                try { return DecodeBitmap(bytes, size); }
-                finally { _decodeGate.Release(); }
+                if (await TryDecodeAsync(bytes, size, ct).ConfigureAwait(false) is { } preview) return preview;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or
                 NotSupportedException or FormatException or ArgumentException) { }
@@ -213,39 +214,20 @@ public sealed class ImageCacheService : IDisposable
     {
         try
         {
-            bool local = LocalArtwork.IsLocal(sizedUrl);
-            byte[]? bytes = null;
-            if (!local)
-            {
-                var diskFile = Path.Combine(_diskCacheDir, $"{HashKey(cacheKey)}.jpg");
-
-                if (File.Exists(diskFile))
-                {
-                    try { bytes = await File.ReadAllBytesAsync(diskFile).ConfigureAwait(false); }
-                    catch { bytes = null; }
-                }
-
-                if (bytes == null || bytes.Length == 0)
-                {
-                    bytes = await DownloadWithRetryAsync(sizedUrl).ConfigureAwait(false);
-                    if (bytes == null || bytes.Length == 0)
-                        return null;
-                    _ = SaveToDiskAsync(diskFile, bytes);
-                }
-            }
-
-            await _decodeGate.WaitAsync().ConfigureAwait(false);
             BitmapImage? bmp;
-            try
+            if (LocalArtwork.IsLocal(sizedUrl))
             {
-                bmp = local ? DecodeLocal(sizedUrl, decodeSize) : DecodeBitmap(bytes!, decodeSize);
-                if (bmp == null) return null;
+                await _decodeGate.WaitAsync().ConfigureAwait(false);
+                try { bmp = DecodeLocal(sizedUrl, decodeSize); }
+                finally { _decodeGate.Release(); }
             }
-            finally
+            else
             {
-                _decodeGate.Release();
+                var path = Path.Combine(_diskCacheDir, $"{HashKey(cacheKey)}.jpg");
+                bmp = await ReadOrFetchAsync(sizedUrl, path, decodeSize).ConfigureAwait(false);
             }
-            // The visible lyrics cover owns its decoded bitmap. Keep only its encoded file after closing.
+            if (bmp == null) return null;
+
             if (decodeSize > MaxDecodeSize)
                 return bmp;
             bool isSmall = decodeSize <= 100;
@@ -312,23 +294,43 @@ public sealed class ImageCacheService : IDisposable
         }
     }
 
-    private async Task<byte[]?> DownloadWithRetryAsync(string sizedUrl)
+    private async Task<BitmapImage?> TryDecodeAsync(byte[] bytes, int size, CancellationToken ct = default)
     {
-        // NetEase CDN nodes (p1-p4.music.126.net) share the same image paths; failover on transient timeout
-        var candidates = BuildCdnCandidates(sizedUrl);
-        foreach (var url in candidates)
+        if (bytes.Length == 0) return null;
+        await _decodeGate.WaitAsync(ct).ConfigureAwait(false);
+        try { return DecodeBitmap(bytes, size); }
+        catch (Exception ex) when (ex is IOException or FormatException or NotSupportedException or
+            ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            return null;
+        }
+        finally { _decodeGate.Release(); }
+    }
+
+    private async Task<BitmapImage?> ReadOrFetchAsync(string sizedUrl, string path, int size)
+    {
+        if (File.Exists(path))
+        {
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
+                if (await TryDecodeAsync(bytes, size).ConfigureAwait(false) is { } hit) return hit;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        // A truncated file or a CDN error page must never become a permanent cache hit.
+        foreach (var url in BuildCdnCandidates(sizedUrl))
         {
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4.5));
-                var data = await _http.GetByteArrayAsync(url, cts.Token);
-                if (data.Length > 0)
-                    return data;
+                var data = await _http.GetByteArrayAsync(url, cts.Token).ConfigureAwait(false);
+                if (await TryDecodeAsync(data, size).ConfigureAwait(false) is not { } image) continue;
+                await SaveToDiskAsync(path, data).ConfigureAwait(false);
+                return image;
             }
-            catch
-            {
-                // Try next CDN node / retry
-            }
+            catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException) { }
         }
         return null;
     }
@@ -451,10 +453,18 @@ public sealed class ImageCacheService : IDisposable
 
     private async Task SaveToDiskAsync(string path, byte[] bytes)
     {
-        try { await File.WriteAllBytesAsync(path, bytes).ConfigureAwait(false);
+        string pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllBytesAsync(pending, bytes).ConfigureAwait(false);
+            File.Move(pending, path, overwrite: true);
             if ((Interlocked.Increment(ref _written) & 15) == 0 || bytes.Length > 2_000_000)
-                _ = Task.Run(PruneDiskCacheIfOversized); }
-        catch { }
+                _ = Task.Run(PruneDiskCacheIfOversized);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(pending); } catch { }
+        }
     }
 
     private static string HashKey(string input)

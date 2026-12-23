@@ -34,6 +34,9 @@
             <SolidColorBrush x:Key="ThemeAccentInk" Color="White"/>
             <SolidColorBrush x:Key="ThemeAccentBrush" Color="#FA2D48"/>
             <SolidColorBrush x:Key="ThemeAccentSoftBrush" Color="#1AFA2D48"/>
+            <SolidColorBrush x:Key="ThemePlayingFill" Color="#26FA2D48"/>
+            <SolidColorBrush x:Key="ThemePlayingEdge" Color="#4CFA2D48"/>
+            <SolidColorBrush x:Key="ThemeCardHoverEdge" Color="#66FA2D48"/>
             <SolidColorBrush x:Key="ThemeSettingsBgBrush" Color="#FCFFFFFF"/>
             <SolidColorBrush x:Key="ThemeSettingsCardBrush" Color="#F5F5F7"/>
             <SolidColorBrush x:Key="ThemeTextPrimary" Color="#F5F5F7"/>
