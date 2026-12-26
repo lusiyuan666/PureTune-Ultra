@@ -204,10 +204,15 @@ public partial class MainWindow
         }
         LoadSample();
         var originalLook = Look;
-        ChangeLook(Look with { LyricsBackdrop = "DominantBlur", Motion = true });
+        ChangeLook(Look with { Background = "Flow", LyricsBackdrop = "DominantBlur", Motion = true, Speed = 100, Strength = 60 });
         Pump(250);
         for (int pass = 0; pass < 2; pass++)
         {
+            bool checkPhase = SystemParameters.ClientAreaAnimation && !_settings.UltraLowMemoryMode;
+            if (checkPhase && pass == 0)
+                _flowX?.Controller?.SeekAlignedToLastTick(TimeSpan.FromSeconds(12), System.Windows.Media.Animation.TimeSeekOrigin.BeginTime);
+            Point home = new(FlowDrift.X, FlowDrift.Y);
+            bool returning = _flowX?.CurrentGlobalSpeed < 0;
             var lights = AmbientBlobsLayer.Lights;
             Point Pose(int index) => new(lights[index].Offset.X, lights[index].Offset.Y);
             var seen = new Point[lights.Length];
@@ -236,6 +241,13 @@ public partial class MainWindow
                 Pump(980);
             }
             finally { System.Windows.Media.CompositionTarget.Rendering -= Observe; }
+            Check(LyricsDitherLayer.Visibility != Visibility.Visible, "duplicate flow grain");
+            Console.WriteLine($"Flow renderer gpu={AmbientBlobsLayer.UsesHardwareLighting}");
+            if (checkPhase)
+                Check(_flowX == null && _flowY == null && _hiddenFlowTime != null &&
+                      Math.Abs(FlowScale.ScaleX - 1.16) < .001 &&
+                      (new Point(FlowDrift.X, FlowDrift.Y) - home).Length < 1,
+                      "home flow jumped while opening lyrics");
             Check(frames >= 5 && peakShift < 5 && peakScale < .03 && Math.Abs(Blob1Translate.X) > 50 &&
                 AmbientBlobsLayer.IsVisible && LyricsItemsControl.OpacityMask != null &&
                 LyricBottomBackdrop.Visual == null && LyricTopBackdrop.Visual == null,
@@ -244,6 +256,13 @@ public partial class MainWindow
             if (pass == 0)
             {
                 CloseLyricsView_Click(this, new RoutedEventArgs());
+                if (checkPhase)
+                {
+                    Check(_hiddenFlowTime == null && _flowX != null && _flowY != null &&
+                          (new Point(FlowDrift.X, FlowDrift.Y) - home).Length < 2 &&
+                          returning == (_flowX.CurrentGlobalSpeed < 0), "home flow phase wasn't restored");
+                    Console.WriteLine("PASS home flow position, direction, scale and single dither");
+                }
                 Pump(400);
                 LoadSample();
             }

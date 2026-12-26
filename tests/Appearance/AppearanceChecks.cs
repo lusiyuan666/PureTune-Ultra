@@ -2247,6 +2247,34 @@ public partial class MainWindow
         CheckEntrance(176, () => OpenLyricsView_Click(this,new RoutedEventArgs()), slideRows: true);
         CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(75);
         CheckEntrance(292, () => OpenLyricsView_Click(this,new RoutedEventArgs()));
+
+        // A distant seek above must be placed immediately. For the same cue or
+        // its successor the visible tail must instead survive a close reversal.
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            _pendingResumeSeconds += 2;
+            UpdateActiveLyric(LyricPlaybackPosition);
+            Pump(85);
+            CloseLyricsView_Click(this, new RoutedEventArgs()); Pump(60);
+            var movingRow = (FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(293);
+            double RowShift() => (movingRow.RenderTransform as TranslateTransform)?.Y ?? 0;
+            double carried = RowShift();
+            OpenLyricsView_Click(this, new RoutedEventArgs());
+            AssertLook(carried > 1 && Math.Abs(RowShift() - carried) < .1,
+                "reversing close snapped the active cue");
+            Pump(85);
+            CloseLyricsView_Click(this, new RoutedEventArgs()); Pump(60);
+            _pendingResumeSeconds += 2;
+            OpenLyricsView_Click(this, new RoutedEventArgs()); Pump(60);
+            var nextRow = (FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(294);
+            AssertLook(_activeLyricIndex == 294 && nextRow.RenderTransform is TranslateTransform { Y: > 1 },
+                "reversing close snapped the next cue");
+            Pump(720);
+            double center = nextRow.TranslatePoint(new Point(), LyricsScrollViewer).Y + nextRow.ActualHeight / 2;
+            AssertLook(Math.Abs(center - LyricsScrollViewer.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight) < 2,
+                "reversing close left the next cue off center");
+            Console.WriteLine($"PASS same and adjacent cue close reversals, retained shift={carried:F2}");
+        }
         CloseLyricsView_Click(this,new RoutedEventArgs()); Pump(340);
 
         // Switch cues on a rendering tick, just as the playback clock does.

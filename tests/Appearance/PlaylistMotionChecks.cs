@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using CloudLitePlayer.Models;
 
@@ -72,6 +73,63 @@ public partial class MainWindow
             HeroInfoTravel.Y == 0 && TracksListBox.Opacity == 1 && HeroInfo.Opacity == 1, "playlist motion after navigation");
         pump(240);
         AssertLook(LoadingOverlay.Visibility == Visibility.Collapsed, "old playlist spinner survived navigation");
-        Console.WriteLine("PASS playlist motion, cached validation, cold load, filter cancellation and rapid navigation");
+        var normalCache = VirtualizingPanel.GetCacheLength(TracksListBox);
+        List<TrackItem> Samples(int start) => Enumerable.Range(start, 100)
+            .Select(id => new TrackItem { Id = id, Name = $"Song {id}", Artists = $"Artist {id}" }).ToList();
+        _activeViewKey = "pl_856";
+        ShowTrackView("Warm A", "");
+        ReplaceCurrentTracks(Samples(1000), animateReveal: true);
+        pump(350);
+        var previousRows = Enumerable.Range(0, 100)
+            .Select(i => TracksListBox.ItemContainerGenerator.ContainerFromIndex(i)).OfType<ListBoxItem>().ToHashSet();
+        AssertLook(previousRows.Count > 1, "no realized rows in playlist fixture");
+        TracksListBox.SelectedIndex = 0;
+        _activeViewKey = "pl_857";
+        ShowTrackView("Warm B", "");
+        AssertLook(TracksListBox.Items.Count == 0 && TracksListBox.SelectedItem == null &&
+            _currentTracks.Count == 0, "old selection accessible during switch");
+        var nextSongs = Samples(2000);
+        ReplaceCurrentTracks(nextSongs, animateReveal: true);
+        UpdateLayout();
+        var head = TracksListBox.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem;
+        AssertLook(head != null && previousRows.Contains(head) && !head.IsSelected &&
+            ReferenceEquals(head.DataContext, nextSongs[0]) && ReferenceEquals(head.Content, nextSongs[0]),
+            "playlist reuse lost container, binding or selection isolation");
+        AssertLook(VirtualizingPanel.GetCacheLength(TracksListBox).CacheAfterViewport < normalCache.CacheAfterViewport,
+            "full offscreen row cache rebuilt during reveal");
+        pump(50);
+        var artist = (TextBlock)TracksListBox.ItemTemplate.FindName("RowArtists", FindDescendant<ContentPresenter>(head!)!);
+        AssertLook(artist.Text == nextSongs[0].Artists && Equals(artist.ToolTip, nextSongs[0].Artists),
+            "artist from the previous playlist survived row reuse");
+        AssertLook(ReferenceEquals(artist.Inlines.FirstInline?.Tag, nextSongs[0].ArtistList[0]),
+            "recycled artist hyperlink retained a previous target");
+        var panel = FindDescendant<Helpers.TrackScrollPanel>(TracksListBox)!;
+        var viewer = panel.ScrollOwner!;
+        var initialCache = VirtualizingPanel.GetCacheLength(TracksListBox);
+        AddWheelScroll(viewer, 110.4, false);
+        pump(105);
+        AssertLook(panel.DisplayedOffset > 0 && panel.DisplayedOffset < 111 &&
+            VirtualizingPanel.GetCacheLength(TracksListBox) == initialCache,
+            "playlist cache expanded during the first wheel impulse");
+        pump(480);
+        AssertLook(!_globalSmoothScrolls.ContainsKey(viewer) &&
+            VirtualizingPanel.GetCacheLength(TracksListBox) == normalCache,
+            "playlist cache did not recover after wheel motion");
+        TracksListBox.ScrollIntoView(nextSongs[75]);
+        pump(380);
+        AssertLook(VirtualizingPanel.GetCacheLength(TracksListBox) == normalCache &&
+            TracksListBox.Items.Cast<TrackItem>().SequenceEqual(nextSongs) &&
+            TracksListBox.ItemContainerGenerator.ContainerFromIndex(75) is ListBoxItem scrolled &&
+            ReferenceEquals(scrolled.DataContext, nextSongs[75]), "playlist cache, scroll position or song order not restored");
+        AddWheelScroll(viewer, -220.8, false);
+        AssertLook(_globalSmoothScrolls.ContainsKey(viewer), "missing pending wheel motion");
+        _activeViewKey = "pl_858";
+        ShowTrackView("Interrupt", "");
+        AssertLook(!_globalSmoothScrolls.ContainsKey(viewer), "previous playlist inertia survived switch");
+        ReplaceCurrentTracks([live], animateReveal: true);
+        _activeViewKey = "daily_recommend";
+        AssertLook(VirtualizingPanel.GetCacheLength(TracksListBox) == normalCache,
+            "playlist prefetch policy leaked into the next page");
+        Console.WriteLine("PASS playlist motion, warm row reuse, selection isolation, cache restoration and rapid navigation");
     }
 }

@@ -266,7 +266,7 @@ public partial class MainWindow
             DetachFlowClocks();
             (FlowDrift.X, FlowDrift.Y) = held;
         }
-        else if (_hiddenFlowTime is { } phase)
+        else if (!_isLyricsViewOpen && !PlaybackVisualsSuspended && _hiddenFlowTime is { } phase)
         {
             _flowKey = null;
             UpdateFlowMotion();
@@ -295,9 +295,10 @@ public partial class MainWindow
 
     private void UpdateFlowMotion()
     {
+        // Opening lyrics only covers the home page. Preserve its scale and both
+        // drift phases through the transition, including artwork changes while hidden.
         bool on = Look.Background is "Flow" or "Diffuse" or "Artwork" && Look.Strength > 0 && Look.Motion &&
-            !_isInLowPowerBackground && !_settings.UltraLowMemoryMode && SystemParameters.ClientAreaAnimation &&
-            !_isLyricsViewOpen;
+            !_settings.UltraLowMemoryMode && SystemParameters.ClientAreaAnimation;
         if (_flowKey == (on, Look.Speed)) return;
         StopFlowMotion();
         _flowKey = (on, Look.Speed);
@@ -312,6 +313,6 @@ public partial class MainWindow
         _flowY = Drift(38, 11).CreateClock();
         FlowDrift.ApplyAnimationClock(TranslateTransform.XProperty, _flowX);
         FlowDrift.ApplyAnimationClock(TranslateTransform.YProperty, _flowY);
-        if (PlaybackVisualsSuspended) SetFlowPaused(true);
+        if (PlaybackVisualsSuspended || _isLyricsViewOpen) SetFlowPaused(true);
     }
 }

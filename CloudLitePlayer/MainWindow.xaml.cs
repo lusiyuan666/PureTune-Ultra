@@ -718,14 +718,18 @@ public partial class MainWindow : Window
     {
         ContentRendered -= AfterInitialLayout;
         QueueViewWarmup();
-        // Initial WPF template expansion leaves short-lived objects in Gen0.
+        // On high-refresh Extreme profiles, some startup template objects
+        // have already survived Gen0. Their first Gen1 pause otherwise lands
+        // in the middle of a long wheel gesture (~21 ms on our fixture).
         // Retire them once at idle, outside playback and interactive animations.
         Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
+            int generation = _settings.Profile == PowerProfile.Extreme ? 1 : 0;
             if (_monitorRefreshHz >= 120 && !_isSilentStartup && IsVisible && !_isReallyExiting &&
                 !_inSizeMove && !_isLyricsViewOpen && !_isSidebarAnimating && !_player.IsPlaying &&
-                GC.CollectionCount(0) == 0 && GC.GetTotalAllocatedBytes(false) >= 12 * 1024 * 1024)
-                GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: false);
+                !_isQueueOpen && !_isSettingsOpen && !PlaybackVisualsSuspended && _globalSmoothScrolls.Count == 0 &&
+                GC.CollectionCount(generation) == 0 && GC.GetTotalAllocatedBytes(false) >= 12 * 1024 * 1024)
+                GC.Collect(generation, GCCollectionMode.Forced, blocking: true, compacting: false);
         }));
     }
 
@@ -4261,6 +4265,7 @@ public partial class MainWindow : Window
 
     private void StopPlaylistSwitch()
     {
+        TracksListBox.FinishPlaylistSwitch();
         EndPlaylistLoading();
         HeroInfo.BeginAnimation(OpacityProperty, null);
         HeroInfoTravel.BeginAnimation(TranslateTransform.YProperty, null);
@@ -4278,8 +4283,12 @@ public partial class MainWindow : Window
 
         // Reading imports and the disk cache can yield. Do not show or play rows
         // belonging to the previous playlist under the new heading in the meantime.
-        _allTracksInView = [];
-        ApplyPlaylistFilter(null);
+        _allTracksInView = _currentTracks = [];
+        _prefetchPage = -1;
+        ++_prefetchEpoch;
+        if (FindDescendant<ScrollViewer>(TracksListBox) is { } oldViewer)
+            CancelWheelScroll(oldViewer);
+        TracksListBox.PreparePlaylistSwitch();
         if (SystemParameters.ClientAreaAnimation && !PlaybackVisualsSuspended)
         {
             HeroInfo.BeginAnimation(OpacityProperty, CatalogMotion(.48, 1, 345, 0));
@@ -4409,10 +4418,11 @@ public partial class MainWindow : Window
         }
         // Match the actual row cache key. Card grids load their own 320px artwork.
         if (BrowsingLocalCards) return;
+        int thumbnail = AsyncImage.ScaleSize(72, 36, VisualTreeHelper.GetDpi(TracksListBox).DpiScaleX);
         foreach (var t in tracks.Take(12))
         {
             if (!string.IsNullOrEmpty(t.CoverUrl))
-                _ = _imageCache.GetImageAsync(t.CoverUrl, 72);
+                _ = _imageCache.GetImageAsync(t.CoverUrl, thumbnail);
         }
     }
 
@@ -6919,6 +6929,23 @@ public partial class MainWindow : Window
         LyricsLayerTranslate.BeginAnimation(TranslateTransform.YProperty, slide);
     }
 
+    // Paint the storyboard's exact first pose even before WPF ticks. Creating
+    // ten clocks only to pause them on this frame competes with page layout.
+    // SyncAmbientClock starts them when the opening completes and playback needs them.
+    private void PrepareLyricsAmbientPose()
+    {
+        if (!_settings.EnableAmbientMotion || _settings.UltraLowMemoryMode ||
+            _hiddenAmbientTime != null || _ambientClock != null ||
+            Resources["AmbientGlowStoryboard"] is not Storyboard clock) return;
+        foreach (var path in clock.Children.OfType<DoubleAnimation>())
+        {
+            if (path.From is not double from || path.BeginTime != TimeSpan.Zero ||
+                FindName(Storyboard.GetTargetName(path)) is not TranslateTransform offset) continue;
+            if (Storyboard.GetTargetProperty(path).Path == nameof(TranslateTransform.X)) offset.X = from;
+            else if (Storyboard.GetTargetProperty(path).Path == nameof(TranslateTransform.Y)) offset.Y = from;
+        }
+    }
+
     private void OpenLyricsView_Click(object sender, RoutedEventArgs e)
     {
         if (_isLyricsViewOpen) return;
@@ -6926,43 +6953,40 @@ public partial class MainWindow : Window
         ClosePlayerFlyouts();
         EndBatchForNavigation();
         _isLyricsViewOpen = true;
-        _initialLyricPlacement = true;
         EndQueueFill();
-        UpdateFlowMotion();
+        SetFlowPaused(true);
         int animGen = ++_lyricsTransitionGeneration;
-        _ = UpgradeLyricsCoverAsync();
+        if (BigCoverImage.Source == null)
+            _ = UpgradeLyricsCoverAsync();
+        else if (!string.IsNullOrEmpty(_lyricsCoverUrl))
+        {
+            // The current artwork can paint immediately. Start the optional
+            // HD lookup (including URI and regex work) behind the first render.
+            int artwork = _artworkGeneration;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (animGen == _lyricsTransitionGeneration && artwork == _artworkGeneration &&
+                    _isLyricsViewOpen && !_isReallyExiting) _ = UpgradeLyricsCoverAsync();
+            });
+        }
         UpdateNavIndicators();
 
         // 先完成歌词绑定与状态同步，避免在进场动画期间触发布局与重绘
         if (!_lyricsBound)
             BindLyricsToVisualTree();
-        UpdateActiveLyric(LyricPlaybackPosition);
+        var position = LyricPlaybackPosition;
+        // During the fade-out playback may have jumped away from the visible cue.
+        // Preserve the moving tail only if the same row or the next one still applies.
+        _initialLyricPlacement |= ImmersiveLyricsLayer.Visibility != Visibility.Visible ||
+            !_lyricFollow.CanContinueAt(LyricsItemsControl, Math.Max(0, FindActiveLyric(position)));
+        UpdateActiveLyric(position);
 
         BigCurrentTimeText.Text = CurrentTimeText.Text;
         BigProgressFill.SetRatio(_currentProgressRatio);
         BigCoverContainer.CacheMode ??= new BitmapCache { RenderAtScale = 1.25 };
 
-        // Establish the first pose before the page becomes visible. Starting the
-        // clock only after the slide displaced lights by up to 142 DIP in one frame.
         PauseAmbientMotion();
-        if (_settings.EnableAmbientMotion && !_settings.UltraLowMemoryMode &&
-            _hiddenAmbientTime == null && Resources["AmbientGlowStoryboard"] is Storyboard clock &&
-            _ambientClock == null)
-        {
-            // Begin is deferred until WPF's next tick. Seed the base transforms
-            // from the same keyframes, even if we paint before the first tick.
-            foreach (var path in clock.Children.OfType<DoubleAnimation>())
-            {
-                string name = Storyboard.GetTargetName(path);
-                if (path.From is not double from || path.BeginTime != TimeSpan.Zero ||
-                    FindName(name) is not TranslateTransform offset) continue;
-                if (Storyboard.GetTargetProperty(path).Path == nameof(TranslateTransform.X)) offset.X = from;
-                else if (Storyboard.GetTargetProperty(path).Path == nameof(TranslateTransform.Y)) offset.Y = from;
-            }
-            _ambientClock = clock;
-            clock.Begin(this, true);
-            clock.Pause(this);
-        }
+        PrepareLyricsAmbientPose();
         if (LyricsVisualizerHost != null)
             LyricsVisualizerHost.Visibility = Visibility.Collapsed;
         AnimateLyricsLayer(animGen, () =>
@@ -7130,6 +7154,7 @@ public partial class MainWindow : Window
         int animGen = ++_lyricsTransitionGeneration;
         ClosePlayerFlyouts();
         _isLyricsViewOpen = false;
+        SetFlowPaused(false);
         UpdateFlowMotion();
         SweepPopup.IsOpen = false;
         LyricTimingPopup.IsOpen = false;
@@ -7137,7 +7162,10 @@ public partial class MainWindow : Window
         CancelLyricCue();
         EndBatchForNavigation();
         _wordClock.Stop();
+        bool leavingBrowse = _browsingLyrics;
+        _initialLyricPlacement |= leavingBrowse || _isCoverFocusMode;
         EndLyricBrowse(recenter: false);
+        if (leavingBrowse) RefreshLyricDepth();
         SetCoverQueue(false, animate: false);
         if (!_isInLowPowerBackground)
             MainShellGrid.Visibility = Visibility.Visible;
@@ -7150,8 +7178,10 @@ public partial class MainWindow : Window
         if (_isCoverFocusMode)
             SetCoverFocusMode(false, animate: false);
         UpdateNavIndicators();
-        InterruptLyricFollow();
-        StopCoverRhythm();
+        // Let the in-flight tail settle. Interrupt() would queue a scroll to
+        // an intermediate offset. Clear it only once the fade is complete.
+        _rhythmTimer?.Stop();
+        _lastRhythmFrame = null;
         _idleHideTimer.Stop();
         SetImmersiveIdleState(false);
         SetImmersiveCursorHidden(false);
@@ -7160,6 +7190,7 @@ public partial class MainWindow : Window
         PauseAmbientMotion();
         AnimateLyricsLayer(animGen, () =>
         {
+            StopCoverRhythm();
             _ambientClock?.Remove(this);
             _ambientClock = null;
             if (_hiddenAmbientTime != null) HoldAmbientOffsets(false);
@@ -8817,6 +8848,9 @@ public partial class MainWindow : Window
         ReloadLyricsIfReleased();
         if (_isLyricsViewOpen)
         {
+            // The page may have finished opening while occluded, before its
+            // first clock existed. In that case there was no phase to restore.
+            if (_ambientClock == null) SyncAmbientClock();
             if (!_lyricsBound && !_lyricsReleased) BindLyricsToVisualTree();
             if (_lyricsBound && _lyrics.Count > 0)
             {
@@ -8914,7 +8948,8 @@ public partial class MainWindow : Window
             if (_settings.AutoBackgroundSaver) _playlistMemoryCache.Clear();
             ReleaseHiddenArtistVisuals();
             _albumBackdrops = null;
-            StopFlowMotion();
+            // SuspendPlaybackVisuals already detached the home drift clocks.
+            // Keep the saved phases for restore, even when lyrics are in front.
             ReleaseLiquidGlassSnapshots();
             BigCoverPrevImage.Source = null;
             BigCoverImage.Source = null;
@@ -10316,7 +10351,7 @@ public partial class MainWindow : Window
         // A newly uncollapsed strip has no layout yet. Wait for its size before sampling.
         if (flow) AlignLyricFeathers();
         else if (_isLyricsViewOpen) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, AlignLyricFeathers);
-        LyricsDitherLayer.Visibility = Look.LyricsBackdrop == "Solid" ? Visibility.Collapsed : Visibility.Visible;
+        LyricsDitherLayer.Visibility = flow || Look.LyricsBackdrop == "Solid" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void FpsPreset_Click(object sender, RoutedEventArgs e)
@@ -11825,12 +11860,17 @@ public partial class MainWindow : Window
         _prefetchPage = page;
         // WPF creates its cache rows at idle. Also cover the next viewport when a continuous drag keeps it busy.
         int start = direction > 0 ? (page + 1) * step : page * step - 1;
+        int thumbnail = AsyncImage.ScaleSize(72, 36, VisualTreeHelper.GetDpi(TracksListBox).DpiScaleX);
         for (int i = 0; i < 3 * step; i++)
         {
+            // Cached tasks often complete synchronously. Let input and
+            // rendering run before checking the next group of covers.
+            if (i > 0 && i % 6 == 0)
+                await Dispatcher.Yield(DispatcherPriority.Background);
             int index = start + i * direction;
             if ((uint)index >= (uint)tracks.Count || epoch != _prefetchEpoch || _isReallyExiting ||
                 !ReferenceEquals(_currentTracks, tracks) || !TracksListBox.IsVisible) return;
-            await _imageCache.GetImageAsync(tracks[index].CoverUrl, 72);
+            await _imageCache.GetImageAsync(tracks[index].CoverUrl, thumbnail);
         }
     }
 
@@ -11902,7 +11942,7 @@ public partial class MainWindow : Window
         if (startRendering)
         {
             if (viewer != SettingsScroll && viewer != SkinScroll &&
-                (page != null || motion.TrackPanel != null) && _settings.TargetFps == 0 && _monitorRefreshHz > 60)
+                page != null && _settings.TargetFps == 0 && _monitorRefreshHz > 60)
                 _ = PaceWheelScrollAsync(_wheelGeneration, _monitorRefreshHz);
             else
                 CompositionTarget.Rendering += OnGlobalSmoothScrollRendering;
@@ -11923,7 +11963,9 @@ public partial class MainWindow : Window
         {
             if (viewer.IsVisible)
             {
-                double next = frame.HasValue && (viewer == SettingsScroll || viewer == SkinScroll)
+                // Recycled song rows advance on the same display clock as WPF,
+                // without a worker/UI round trip on each refresh.
+                double next = frame.HasValue && (viewer == SettingsScroll || viewer == SkinScroll || motion.TrackPanel != null)
                     ? motion.OffsetAtFrame(frame.Value, now, EffectiveAnimationFps)
                     : motion.OffsetAt(now);
                 if (motion.Horizontal)

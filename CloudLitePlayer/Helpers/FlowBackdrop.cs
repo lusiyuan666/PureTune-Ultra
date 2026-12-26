@@ -1,3 +1,5 @@
+using System.Windows.Interop;
+using CloudLitePlayer.Effects;
 using System.Numerics;
 using System.Windows;
 using System.Windows.Media;
@@ -6,13 +8,16 @@ using CloudLitePlayer.Services;
 
 namespace CloudLitePlayer.Helpers;
 
-/// <summary>One opaque colour field. The kernel is separable, so each light needs
-/// width + height exponential evaluations, independent of the monitor's resolution.</summary>
+/// <summary>One high-precision lighting field with a separable software fallback.</summary>
 public sealed class FlowBackdrop : FrameworkElement
 {
-    // Keep the same 1160 x 740 design coordinates as the motion paths. Even the
-    // narrowest light has over 30 samples per sigma. Text and final grain stay native.
-    internal const int Columns = 290, Rows = 185;
+    // The CPU path and tests use a bounded grid in the original 1160 x 740 space.
+    internal const int Columns = 580, Rows = 370;
+    private FlowLightingEffect? _lighting;
+    private bool _shaderFailed;
+    private ImageBrush? _grain;
+    private DpiScale _grainDpi;
+
     internal sealed class Light(double x, double y, double sigma)
     {
         internal readonly TranslateTransform Offset = new();
@@ -21,6 +26,9 @@ public sealed class FlowBackdrop : FrameworkElement
 
         internal void EaseTo(double target, double factor) => Scale += (target - Scale) * factor;
         private readonly float[] _horizontal = new float[Columns], _vertical = new float[Rows];
+
+        internal void Apply(FlowLightingEffect shader, int index) =>
+            shader.SetSpot(index, x + Offset.X, y + Offset.Y, sigma * Scale);
 
         internal void Prepare()
         {
@@ -33,7 +41,7 @@ public sealed class FlowBackdrop : FrameworkElement
         {
             for (int i = 0; i < axis.Length; i++)
             {
-                double d = (i * 4 + 2 - center) / sigma;
+                double d = (i * 2 + 1 - center) / sigma;
                 axis[i] = (float)Math.Exp(-0.5 * d * d);
             }
         }
@@ -48,7 +56,7 @@ public sealed class FlowBackdrop : FrameworkElement
         new(480, 560, 153), new(630, 170, 140)
     ];
     internal readonly SolidColorBrush BaseTone = new(Colors.Black);
-    private readonly int[] _pixels = new int[Columns * Rows];
+    private int[]? _pixels;
     private WriteableBitmap? _surface;
 
     public FlowBackdrop()
@@ -80,17 +88,22 @@ public sealed class FlowBackdrop : FrameworkElement
 
     private static Vector3 Rgb(Color color) => new(color.R, color.G, color.B);
 
+    private static Vector3 Delta(Light spot, Vector3 baseColor, float lightMix) =>
+        (Rgb(spot.Tint.Color) - baseColor) * (spot.Tint.Color.A / 255f * .51f * (1 - lightMix * .64f));
+
+    private static float LightMix(Vector3 tone) => Math.Clamp((tone.X + tone.Y + tone.Z - 384) / 381, 0, 1);
+
     internal ReadOnlySpan<int> PaintField()
     {
+        _pixels ??= new int[Columns * Rows];
         foreach (var light in Lights) light.Prepare();
         var first = Lights[0]; var second = Lights[1];
         var third = Lights[2]; var fourth = Lights[3];
         var baseColor = Rgb(BaseTone.Color);
         // Bake the light veil and the dark scrim before the only 8-bit conversion.
-        float lightMix = Math.Clamp((baseColor.X + baseColor.Y + baseColor.Z - 384) / 381, 0, 1);
-        float opacity = 0.51f * (1 - lightMix * .64f);
-        Vector3 Delta(Light spot) => (Rgb(spot.Tint.Color) - baseColor) * (spot.Tint.Color.A / 255f * opacity);
-        var a = Delta(first); var b = Delta(second); var c = Delta(third); var d = Delta(fourth);
+        float lightMix = LightMix(baseColor);
+        var a = Delta(first, baseColor, lightMix); var b = Delta(second, baseColor, lightMix);
+        var c = Delta(third, baseColor, lightMix); var d = Delta(fourth, baseColor, lightMix);
         for (int y = 0, i = 0; y < Rows; y++)
         {
             var ra = a * first.Row(y); var rb = b * second.Row(y);
@@ -102,7 +115,7 @@ public sealed class FlowBackdrop : FrameworkElement
             {
                 var glow = ra * first.Column(x) + rb * second.Column(x)
                          + rc * third.Column(x) + rd * fourth.Column(x);
-                var color = bg + glow * (1 - shade) + new Vector3(BackdropDither.Threshold(x, y));
+                var color = bg + glow * (1 - shade) + new Vector3(.5f);
                 color = Vector3.Clamp(color, Vector3.Zero, new Vector3(255));
                 _pixels[i++] = ((int)color.X << 16) | ((int)color.Y << 8) | (int)color.Z;
             }
@@ -110,9 +123,57 @@ public sealed class FlowBackdrop : FrameworkElement
         return _pixels;
     }
 
+    internal bool UsesHardwareLighting => Effect is FlowLightingEffect;
+
+    private bool TryLightOnGpu(DpiScale dpi)
+    {
+        if (_shaderFailed || SystemParameters.IsRemoteSession || RenderCapability.Tier < 0x20000 ||
+            RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly ||
+            !RenderCapability.IsPixelShaderVersionSupported(3, 0) ||
+            PresentationSource.FromVisual(this)?.CompositionTarget is not HwndTarget { RenderMode: RenderMode.Default })
+            return false;
+
+        if (_lighting == null)
+        {
+            try { _lighting = new FlowLightingEffect(); }
+            catch (Exception ex) when (ex is System.IO.IOException or InvalidOperationException or
+                                       NotSupportedException or System.Runtime.InteropServices.COMException)
+            {
+                _shaderFailed = true;
+                DiagnosticLogger.Info("Flow", "Software lighting: " + ex.GetType().Name);
+                return false;
+            }
+        }
+
+        Vector3 tone = Rgb(BaseTone.Color);
+        var mix = LightMix(tone);
+        _lighting.SetSize(RenderSize, dpi);
+        _lighting.SetColor(0, tone);
+        for (int i = 0; i < Lights.Length; i++)
+        {
+            Lights[i].Apply(_lighting, i);
+            _lighting.SetColor(i + 1, Delta(Lights[i], tone, mix));
+        }
+        if (Effect != _lighting) Effect = _lighting;
+        return true;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        InvalidateVisual();
+    }
+
     protected override void OnRender(DrawingContext context)
     {
         if (!IsVisible || RenderSize.Width <= 0 || RenderSize.Height <= 0) return;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        if (TryLightOnGpu(dpi))
+        {
+            context.DrawRectangle(BaseTone, null, new Rect(RenderSize));
+            return;
+        }
+        if (Effect != null) Effect = null;
         _surface ??= new WriteableBitmap(Columns, Rows, 96, 96, PixelFormats.Bgr32, null);
         // Coalesce changes from all eight axes. Never wait for a previous GPU upload.
         if (_surface.TryLock(new Duration(TimeSpan.Zero)))
@@ -120,12 +181,21 @@ public sealed class FlowBackdrop : FrameworkElement
             try
             {
                 PaintField();
-                _surface.WritePixels(new Int32Rect(0, 0, Columns, Rows), _pixels, Columns * 4, 0);
+                _surface.WritePixels(new Int32Rect(0, 0, Columns, Rows), _pixels!, Columns * 4, 0);
             }
             finally { _surface.Unlock(); }
         }
         double s = Math.Max(RenderSize.Width / Columns, RenderSize.Height / Rows);
         context.DrawImage(_surface, new Rect((RenderSize.Width - Columns * s) / 2,
             (RenderSize.Height - Rows * s) / 2, Columns * s, Rows * s));
+        // Dither once after scaling. Never magnify the noise pattern with the field.
+        if (_grain == null || _grainDpi.DpiScaleX != dpi.DpiScaleX || _grainDpi.DpiScaleY != dpi.DpiScaleY)
+        {
+            _grain = BackdropDither.ScreenBrush(dpi);
+            _grainDpi = dpi;
+        }
+        context.PushOpacity(.006);
+        context.DrawRectangle(_grain, null, new Rect(RenderSize));
+        context.Pop();
     }
 }

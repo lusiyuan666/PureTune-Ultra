@@ -67,11 +67,16 @@ public sealed class TrackScrollPanel : VirtualizingStackPanel, IScrollInfo
             _scrollTrack = track;
             thumb.RenderTransform = _thumb;
         }
+        if (!settle && ScrollOwner?.TemplatedParent is SongListBox list)
+            list.DeferPlaylistWarmup();
         _displayedOffset = settle ? null : offset;
         double translation = _arrangedOffset - offset;
         // Rebase before the motion can outrun the prefetched rows. Apply the
         // new translation and the new row layout together in ArrangeOverride.
-        if (settle || Math.Abs(translation) >= ViewportHeight / 4)
+        // Long sweeps otherwise recycle several artwork/text templates in
+        // one frame. Rebase about one song at a time on the main list.
+        double threshold = PlayerInset > 0 ? Math.Min(60, ViewportHeight * .25) : ViewportHeight * .25;
+        if (settle || Math.Abs(translation) >= threshold)
         {
             SetVerticalOffset(offset);
             InvalidateArrange();

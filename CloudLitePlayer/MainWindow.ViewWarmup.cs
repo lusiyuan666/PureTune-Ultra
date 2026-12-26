@@ -17,7 +17,7 @@ public partial class MainWindow
         if (_viewWarmup == null)
         {
             _viewWarmup = new DispatcherTimer(DispatcherPriority.ApplicationIdle)
-                { Interval = TimeSpan.FromMilliseconds(730) };
+                { Interval = TimeSpan.FromMilliseconds(240) };
             _viewWarmup.Tick += WarmNextView;
         }
         if (!_viewWarmup.IsEnabled) _viewWarmup.Start();
@@ -26,6 +26,9 @@ public partial class MainWindow
     private void WarmNextView(object? sender, EventArgs e)
     {
         _viewWarmup?.Stop();
+        // Only the first idle window is shorter. A busy shell, later track
+        // changes and preferences keep the original debounce.
+        if (_viewWarmup != null) _viewWarmup.Interval = TimeSpan.FromMilliseconds(730);
         if (_settings.UltraLowMemoryMode || _isReallyExiting || !IsVisible || PlaybackVisualsSuspended ||
             _isLyricsViewOpen || _isSettingsOpen || _isQueueOpen) return;
         if (_inSizeMove || _isSidebarAnimating || _globalSmoothScrolls.Count != 0 ||
@@ -39,6 +42,7 @@ public partial class MainWindow
         {
             layer = ImmersiveLyricsLayer;
             _lyricsLayoutReady = true;
+            PrepareLyricsAmbientPose();
             if (!_lyricsBound && _lyrics.Count > 0) BindLyricsToVisualTree();
         }
         else if (!_preferencesLayoutReady)

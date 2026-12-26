@@ -53,7 +53,7 @@ internal sealed class WheelScrollMotion(bool horizontal, double initialOffset, T
         _lastTickSeconds = now;
         if (elapsed <= 0 || elapsed >= 0.1)
             _frameSeconds = _requestedSeconds = now;
-        else if (preferencePanel && refreshHz >= 90)
+        else if ((preferencePanel || TrackPanel != null) && refreshHz >= 90)
         {
             // A missed refresh in the steep part of the curve used to double the
             // next displacement. Recover one lost interval over four frames. Keep

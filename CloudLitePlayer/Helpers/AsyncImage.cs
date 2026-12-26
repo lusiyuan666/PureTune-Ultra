@@ -260,7 +260,7 @@ public static class AsyncImage
         {
             img.BeginAnimation(UIElement.OpacityProperty, null);
             img.Opacity = 1.0;
-            Paint(img, cached);
+            if (!ReferenceEquals(Current(img), cached)) Paint(img, cached);
             return;
         }
 
@@ -302,7 +302,8 @@ public static class AsyncImage
         if (_lastCommitFrame == frame) return;
         _lastCommitFrame = frame;
         int committed = 0;
-        while (PendingCommits.Count > 0 && committed < MaxCommitsPerFrame)
+        int remainingChecks = MaxCommitsPerFrame * 4;
+        while (PendingCommits.Count > 0 && committed < MaxCommitsPerFrame && remainingChecks-- > 0)
         {
             var (img, url, size, bmp) = PendingCommits.Dequeue();
 

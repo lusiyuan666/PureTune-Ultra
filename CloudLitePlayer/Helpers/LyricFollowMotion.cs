@@ -26,6 +26,12 @@ internal sealed class LyricFollowMotion
     private int _anchorIndex = -1;
     private int _corrections;
 
+    // Only a live row can carry its in-flight translation across a close reversal.
+    // A seek or a recycled row needs placement before the page becomes visible again.
+    internal bool CanContinueAt(ItemsControl items, int index) =>
+        (index == _anchorIndex || index == _anchorIndex + 1) && _anchor is { IsVisible: true } &&
+        items.ItemContainerGenerator.ContainerFromIndex(_anchorIndex) == _anchor;
+
     // The pixel extent is an estimate until wrapped translations near a seek have been measured.
     // Correct the layout offset without re-starting the per-line animation or fighting a user scroll.
     internal void CorrectEstimate(ItemsControl items, ScrollViewer viewer)

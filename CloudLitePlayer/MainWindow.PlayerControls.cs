@@ -53,9 +53,20 @@ public partial class MainWindow
     private void SetArtistNames(TextBlock label, TrackItem? track)
     {
         var names = label.Inlines;
+        bool player = label == MiniArtistText;
+        // Most recycled rows show one linked artist. Keep the styled Run
+        // and its handler, but always replace its click target, even for a
+        // name shared by two different artists.
+        if (!player && track?.ArtistList is [{ } only] && !string.IsNullOrWhiteSpace(only.Name) &&
+            names.FirstInline is Run { Tag: ArtistRef, NextInline: null } existing)
+        {
+            existing.Tag = only;
+            var text = only.Name.ReplaceLineEndings(" ");
+            if (existing.Text != text) existing.Text = text;
+            return;
+        }
         names.Clear();
         if (track == null) return;
-        bool player = label == MiniArtistText;
         var link = player ? null : (Style)FindResource("ListArtistLink");
         foreach (var artist in track.ArtistList)
         {
