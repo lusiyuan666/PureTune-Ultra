@@ -143,6 +143,14 @@ public partial class MainWindow
         Check(HdrHighlights.Extra(reference with { Enabled = false }, 100) == 0 &&
               HdrHighlights.Extra(reference with { Peak = 400 }, 150) == 0 &&
               HdrHighlights.Extra(reference, 150) == 6.25f, "Incorrect SDR or peak limit");
+        Check(HdrHighlights.LyricExtra(reference with { Enabled = false }, 100) == 0 &&
+            HdrHighlights.LyricExtra(reference with { Peak = 410 }, 100) == 0 &&
+            HdrHighlights.LyricExtra(reference, -5) == 0 &&
+            HdrHighlights.LyricExtra(reference, 45) == 2.8125f &&
+            HdrHighlights.LyricExtra(reference, 150) == 6.25f, "Incorrect lyric headroom");
+        var wideRange = new HdrDisplay(true, 280, 1015, "");
+        Check(Math.Abs(280 + 80 * HdrHighlights.LyricExtra(wideRange, 100) - 913.5) < .01 &&
+            HdrHighlights.Extra(wideRange, 150) == 5.25f, "Lyric peak or independent cover gain changed");
         Half[] light = new Half[16];
         HdrHighlights.MapCover([0,0,0,255, 150,150,150,255, 255,255,255,255, 255,255,255,0], light, 3);
         Check(light[8] == (Half)3 && light.Count(v => v != (Half)0) == 3, "Unexpected dark or transparent boost");
@@ -179,7 +187,7 @@ public partial class MainWindow
         Check(_activeLyricIndex == 2 && ImmersiveLyricsLayer.IsVisible && ImmersiveLyricsLayer.Opacity == 1 &&
               _hdrRenderer == null, "Initial SDR layout or current lyric missing");
         var screen = HdrDisplay.Read(new WindowInteropHelper(this).Handle);
-        bool hdr = HdrHighlights.Extra(screen, 45) > 0;
+        bool hdr = HdrHighlights.LyricExtra(screen, 45) > 0;
         Console.WriteLine($"{screen.Status} | Layered={AllowsTransparency}");
         Check(hdr || !requireHdr, "An HDR monitor with available headroom is required.");
         if (!demo) HighlightScene.VerifyPixels = true;
@@ -226,6 +234,11 @@ public partial class MainWindow
             Console.WriteLine($"On={on} Lyric={lyric}/{_hdrRenderer?.HasLyric} Cover={art}/{_hdrRenderer?.HasCover} {HdrStatusText.Text}");
             Check((_hdrRenderer?.HasLyric == true) == (on && hdr && lyric > 0) &&
                   (_hdrRenderer?.HasCover == true) == (on && hdr && art > 0), "Unexpected HDR layers");
+            Check(HdrCompareButton.IsVisible == (on && hdr && (lyric > 0 || art > 0) &&
+                HdrCompareSlot.ActualWidth >= 70), "Incorrect comparison button state");
+            if (on && hdr)
+                Check(HdrStatusText.Text.Contains(lyric == 0 ? "歌词高亮已关闭" : "白色歌词目标峰值"),
+                    "Incorrect lyric status");
             // Wait for both the debounce and the off-thread write.
             var limit = Stopwatch.StartNew();
             while (true)
@@ -266,8 +279,16 @@ public partial class MainWindow
         await Verify(45, 65);
         SettingsOverlay.Visibility = Visibility.Visible;
         await Task.Delay(150);
-        Check(_hdrRenderer == null, "HDR rendered across the settings overlay");
+        Check(_hdrRenderer == null && !HdrCompareButton.IsVisible, "HDR rendered across the settings overlay");
+        if (hdr)
+        {
+            _hdrFailed = true;
+            RefreshHdrHighlights();
+            await Task.Delay(250);
+            Check(HdrStatusText.Text.Contains("高亮图层暂不可用"), "Monitor poll hid the renderer error");
+        }
         SettingsOverlay.Visibility = Visibility.Collapsed;
+        await Verify(0, 0);
         await Verify(0, 150);
         await Verify(100, 0);
         if (hdr) Check(HighlightScene.ArtVerified && HighlightScene.TextVerified,

@@ -457,7 +457,7 @@ public partial class MainWindow : Window
         };
         _idleHideTimer.Tick += (_, _) =>
         {
-            if (_isDraggingSlider || BigVolumeSlider.IsMouseCaptureWithin || LyricsScrollViewer.IsMouseCaptured ||
+            if (_isDraggingSlider || HdrCompareButton.IsPressed || BigVolumeSlider.IsMouseCaptureWithin || LyricsScrollViewer.IsMouseCaptured ||
                 AddToPlaylistPopup.IsOpen || ClearQueuePrompt.IsOpen || _inSizeMove) return;
             _idleHideTimer.Stop();
             if (_isLyricsViewOpen && ShouldAutoHideImmersiveControlsNow)

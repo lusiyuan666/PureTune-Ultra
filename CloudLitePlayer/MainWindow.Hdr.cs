@@ -22,6 +22,7 @@ public partial class MainWindow
     private void WireHdrHighlights()
     {
         Loaded += (_, _) => RefreshHdrHighlights();
+        HdrCompareSlot.SizeChanged += (_, _) => UpdateHdrCompareButton();
         SettingsOverlay.IsVisibleChanged += (_, _) => RefreshHdrHighlights();
         IsVisibleChanged += (_, _) => RefreshHdrHighlights();
         Closed += (_, _) =>
@@ -33,7 +34,10 @@ public partial class MainWindow
 
     private void RefreshHdrHighlights()
     {
-        _hdrFailed = false;
+        // Opening the settings panel must not hide a renderer failure behind
+        // a successful monitor query. Allow a fresh attempt on re-entry.
+        if (!_settings.EnableHdrHighlights || (_isLyricsViewOpen && !SettingsOverlay.IsVisible))
+            _hdrFailed = false;
         StopHdrRendering();
         if (!HdrWanted) return;
         if (_hdrPoll == null)
@@ -65,13 +69,21 @@ public partial class MainWindow
             _hdrDisplay = current;
         }
         _hdrPoll?.Start();
+        UpdateHdrStatus();
         if (_hdrFailed) return;
-        bool room = current.Enabled && current.Peak * .9 > current.PaperWhite;
-        ShowHdrStatus(current.Enabled && !room ? "当前屏幕没有足够的高光余量" : current.Status);
+        bool room = HdrHighlights.LyricExtra(current, 100) > 0;
         if (!room || !_isLyricsViewOpen || SettingsOverlay.IsVisible || _hdrAttached ||
             (_settings.HdrLyricBoost == 0 && _settings.HdrCoverBoost == 0)) return;
         CompositionTarget.Rendering += RenderHdr;
         _hdrAttached = true;
+        UpdateHdrCompareButton();
+    }
+
+    private void UpdateHdrCompareButton()
+    {
+        // The optional button must never displace playback or window controls.
+        HdrCompareButton.Visibility = _hdrAttached && HdrCompareSlot.ActualWidth >= 70
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void StopHdrRendering()
@@ -80,6 +92,7 @@ public partial class MainWindow
         _hdrPoll?.Stop();
         if (_hdrAttached) CompositionTarget.Rendering -= RenderHdr;
         _hdrAttached = false;
+        UpdateHdrCompareButton();
         _hdrText = null;
 
         var old = _hdrRenderer;
@@ -90,12 +103,13 @@ public partial class MainWindow
     private bool HdrOccluded(FrameworkElement target)
     {
         if (!FreeListenCard.IsVisible && !CacheActivity.IsVisible && !SongTransferStrip.IsVisible &&
-            !BatchFloat.IsVisible && !MiniAddCard.IsVisible && !VolumeCard.IsVisible) return false;
+            !BatchFloat.IsVisible && !MiniAddCard.IsVisible && !VolumeCard.IsVisible &&
+            !CacheInviteCard.IsVisible) return false;
         var area = target.TransformToAncestor(this).TransformBounds(new Rect(target.RenderSize));
         bool Overlaps(FrameworkElement other) => other.IsVisible &&
             area.IntersectsWith(other.TransformToAncestor(this).TransformBounds(new Rect(other.RenderSize)));
         return Overlaps(FreeListenCard) || Overlaps(CacheActivity) || Overlaps(SongTransferStrip) ||
-            Overlaps(BatchFloat) || Overlaps(MiniAddCard) || Overlaps(VolumeCard);
+            Overlaps(BatchFloat) || Overlaps(MiniAddCard) || Overlaps(VolumeCard) || Overlaps(CacheInviteCard);
     }
 
     private void RenderHdr(object? sender, EventArgs args)
@@ -112,7 +126,7 @@ public partial class MainWindow
             if (!ImmersiveLyricsLayer.IsVisible || ImmersiveLyricsLayer.Opacity < .999 ||
                 Math.Abs(LyricsLayerTranslate.Y) > .25 ||
                 SettingsOverlay.IsVisible || LoginOverlay.IsVisible || WhatsNewOverlay.IsVisible ||
-                ArtistBioOverlay.IsVisible || RoamPrompt.IsVisible || CacheInviteCard.IsVisible ||
+                ArtistBioOverlay.IsVisible || RoamPrompt.IsVisible || HdrCompareButton.IsPressed ||
                 QueueOverlay.IsVisible || QualityCard.IsVisible || _inSizeMove)
             {
                 _hdrRenderer?.Hide();
@@ -156,8 +170,8 @@ public partial class MainWindow
         {
             _hdrFailed = true;
             StopHdrRendering();
-            System.Diagnostics.Trace.WriteLine($"HDR: {error}");
-            ShowHdrStatus("高亮图层暂不可用，已恢复普通显示。可重新开启重试。");
+            DiagnosticLogger.Warn("HDR", $"Layer unavailable: {error.GetType().Name} (0x{error.HResult:X8})");
+            UpdateHdrStatus();
         }
     }
 }

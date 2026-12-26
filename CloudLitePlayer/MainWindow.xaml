@@ -4221,6 +4221,11 @@
 
             <!-- Floating Top Bar (Also Auto-Hides when Mouse is Idle) -->
             <Grid x:Name="ImmersiveTopBar" Height="48" VerticalAlignment="Top" Margin="18,4,12,0" Opacity="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
                     <Button Content="⌄  收起歌词" VerticalAlignment="Center"
@@ -4272,7 +4277,24 @@
                     <Button x:Name="DesktopLyricsLockBtn" Style="{StaticResource LyricsToolbarButton}" Visibility="Collapsed"
                             Click="DesktopLyricsLockBtn_Click" Content="鼠标穿透 · 关"/>
                 </StackPanel>
-                <Border x:Name="LyricsWindowButtons" HorizontalAlignment="Right" VerticalAlignment="Center"
+                <Grid x:Name="HdrCompareSlot" Grid.Column="1" ClipToBounds="True"
+                      shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button x:Name="HdrCompareButton" Visibility="Collapsed" HorizontalAlignment="Left" Width="56"
+                            ToolTip="按住看普通亮度，松开恢复 HDR 高亮" AutomationProperties.Name="按住对比普通亮度">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource LyricsToolbarButton}">
+                                <Setter Property="Content" Value="HDR"/>
+                                <Style.Triggers>
+                                    <Trigger Property="IsPressed" Value="True">
+                                        <Setter Property="Content" Value="SDR"/>
+                                        <Setter Property="Background" Value="{DynamicResource LyricRail}"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </Grid>
+                <Border x:Name="LyricsWindowButtons" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
                         CornerRadius="15" Padding="4,2"
                         Background="{DynamicResource LyricShade}" BorderBrush="#26FFFFFF" BorderThickness="1"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -5232,7 +5254,7 @@
                                     <Grid Margin="0,0,0,10">
                                         <StackPanel VerticalAlignment="Center" Margin="0,0,62,0">
                                             <TextBlock Text="HDR 高亮（实验性）" FontSize="13" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="需在 Windows 中开启 HDR。普通封面只提升亮部。" TextWrapping="Wrap"
+                                            <TextBlock Text="需在 Windows 中开启 HDR。歌词页按住 HDR 按钮可对比普通亮度。" TextWrapping="Wrap"
                                                        FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
                                         </StackPanel>
                                         <CheckBox x:Name="ChkHdrHighlights" HorizontalAlignment="Right" Style="{StaticResource MinimalToggleSwitchStyle}"
@@ -5242,10 +5264,10 @@
                                         <TextBlock x:Name="HdrStatusText" Text="正在检测当前显示器的 HDR 状态…" TextWrapping="Wrap" Margin="0,0,0,4"
                                                    AutomationProperties.LiveSetting="Polite" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
                                         <DockPanel Margin="0,3">
-                                            <TextBlock Text="当前歌词" Width="90" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <TextBlock Text="{Binding Value, ElementName=HdrLyricBoostSlider, StringFormat='+{0:0}%'}" DockPanel.Dock="Right" TextAlignment="Right"
+                                            <TextBlock Text="歌词高亮强度" Width="90" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="{Binding Value, ElementName=HdrLyricBoostSlider, StringFormat='{}{0:0}%'}" DockPanel.Dock="Right" TextAlignment="Right"
                                                        Width="56" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                            <Slider x:Name="HdrLyricBoostSlider" AutomationProperties.Name="当前歌词亮度提升百分比" Minimum="0" Maximum="100"
+                                            <Slider x:Name="HdrLyricBoostSlider" AutomationProperties.Name="歌词高亮强度百分比" Minimum="0" Maximum="100"
                                                     TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="HdrBoost_Changed" Style="{StaticResource AppleSliderStyle}"/>
                                         </DockPanel>
                                         <DockPanel Margin="0,3">

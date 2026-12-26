@@ -30,11 +30,18 @@ internal sealed class HdrHighlights : IDisposable
         screen.Enabled ? (float)Math.Max(0, Math.Min(screen.PaperWhite * boost / 100,
             0.90 * screen.Peak - screen.PaperWhite) / 80) : 0;
 
+    // A white glyph already contains Windows SDR white. Use the available
+    // highlight range for the slider, keeping headroom for display tone mapping.
+    // Cover controls retain their independent, relative-to-white gain.
+    internal static float LyricExtra(HdrDisplay screen, int strength) =>
+        screen.Enabled ? (float)(Math.Max(0, .90 * screen.Peak - screen.PaperWhite)
+            * Math.Clamp(strength, 0, 100) / (100 * 80)) : 0;
+
     internal HdrHighlights(Window window, IntPtr hwnd, HdrDisplay screen, int lyric, int cover)
     {
         _window = window;
         _dpi = VisualTreeHelper.GetDpi(window).DpiScaleX;
-        _lyricLight = Extra(screen, Math.Clamp(lyric, 0, 100));
+        _lyricLight = LyricExtra(screen, lyric);
         _coverLight = Extra(screen, Math.Clamp(cover, 0, 150));
         _scene = new HighlightScene(hwnd);
     }
