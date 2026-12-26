@@ -135,7 +135,7 @@ func TestLifecycle(t *testing.T) {
 	put(t, cfg, "personal")
 	stamp = "2026" + "1213-120001.010"
 	runInstall(t, o)
-	if read(t, cfg) != "personal" || read(t, join(newest(t, o.dir), "Data", "settings.json")) != "personal" {
+	if read(t, cfg) != "personal" || exists(recoveryRoot(o.dir)) {
 		t.Fatal("repair lost data")
 	}
 	o.clean = true
@@ -238,7 +238,7 @@ func TestInAppRollbackWithOpenData(t *testing.T) {
 }
 
 // An interrupted manual upgrade leaves the live data in place and a partial
-// .pt-backup-* under the transaction. Retry must copy the *current* files.
+// .pt-backup-* under the transaction. Retry must leave current files in place.
 func TestRetryInterruptedInPlaceBackup(t *testing.T) {
 	o := fixture(t)
 	runInstall(t, o)
@@ -263,21 +263,20 @@ func TestRetryInterruptedInPlaceBackup(t *testing.T) {
 	stamp = "20261223-174011.123"
 	o.keep = true
 	runInstall(t, o)
-	complete := join(newest(t, o.dir), "Data")
-	if exists(work) || exists(backupName(d, j.Stamp)) || exists(join(complete, ".pt-copy-123")) {
+	if exists(work) || exists(backupName(d, j.Stamp)) || exists(recoveryRoot(o.dir)) {
 		t.Fatal("published incomplete data")
 	}
-	if read(t, join(d, "settings.json")) != "updated after exit" || read(t, join(complete, "settings.json")) != "updated after exit" {
+	if read(t, join(d, "settings.json")) != "updated after exit" {
 		t.Fatal("stale data")
 	}
 	for i := 0; i < 80; i++ {
 		key := fmt.Sprintf("track-%d", i)
-		if read(t, join(complete, key)) != strings.Repeat("a", i*200+1) {
-			t.Fatal("bad backup", i)
+		if read(t, join(d, key)) != strings.Repeat("a", i*200+1) {
+			t.Fatal("changed original", i)
 		}
 	}
 	log := read(t, join(o.dir, "Logs", "install-"+stamp+".log"))
-	if !strings.Contains(log, "上次未完成") || !strings.Contains(log, "正在备份用户数据") || !strings.Contains(log, "安装完成") {
+	if !strings.Contains(log, "上次未完成") || strings.Contains(log, "正在备份用户数据") || !strings.Contains(log, "安装完成") {
 		t.Fatal("missing diagnostics")
 	}
 }
@@ -289,6 +288,7 @@ func TestBackupAbortRestoresState(t *testing.T) {
 	put(t, join(data, "settings.json"), strings.Repeat("abc", 400000))
 	prev := read(t, join(o.dir, "version.json"))
 	stamp = "20261223-174012.123"
+	o.data = join(filepath.Dir(source), "relocated") // a move still requires a full recovery point
 	err := doInstall(o, func(n int, msg string) {
 		if msg == "正在备份用户数据" {
 			panic("test injected failure")

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
@@ -13,6 +14,31 @@ import (
 	"testing"
 	"time"
 )
+
+// The just-installed player's startup probe has exited, but Windows can briefly
+// retain its image mapping. Stage this QA-only downgrade once and retry only
+// the atomic replacement, never the actual installer invocation.
+func stageLegacyLauncher(t *testing.T, old, target string) {
+	t.Helper()
+	staged := join(filepath.Dir(target), "fixture-"+appExe)
+	if err := copyFile(old, staged, nil); err != nil {
+		t.Fatalf("stage legacy launcher: %v", err)
+	}
+	defer os.Remove(staged)
+	dst := join(target, appExe)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := windows.MoveFileEx(ptr(long(staged)), ptr(long(dst)), windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+		if err == nil {
+			return
+		}
+		locked := err == windows.ERROR_ACCESS_DENIED || err == windows.ERROR_SHARING_VIOLATION || err == windows.ERROR_LOCK_VIOLATION
+		if !locked || !time.Now().Before(deadline) {
+			t.Fatalf("replace QA launcher %s: %v", dst, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 
 // Run explicitly, after build.ps1. Package the production payload in a
 // disposable copy with redirected registry and shell paths. No audio launch.
@@ -106,8 +132,8 @@ func testBundle(t *testing.T, wizard bool) {
 		return
 	}
 	run(0, "/VERYSILENT", "/UPGRADE", "/KEEPDATA", "/INAPP="+strings.TrimSuffix(ver, ".0"))
-	if read(t, cfg) != "test" {
-		t.Fatal("in-app install changed settings")
+	if read(t, cfg) != "test" || exists(recoveryRoot(target)) {
+		t.Fatal("in-app install changed settings or created a recovery point")
 	}
 	// Manual installer: read sharing is allowed, renaming live Data is not.
 	reader, err := os.Open(cfg)
@@ -118,8 +144,8 @@ func testBundle(t *testing.T, wizard bool) {
 		defer reader.Close()
 		run(0, "/UPGRADE")
 	}()
-	if read(t, cfg) != "test" {
-		t.Fatal("manual repair lost open settings")
+	if read(t, cfg) != "test" || exists(recoveryRoot(target)) {
+		t.Fatal("manual repair lost open settings or created a recovery point")
 	}
 	run(1603, "/CLEAN")
 	if read(t, cfg) != "test" {
@@ -145,9 +171,7 @@ func testBundle(t *testing.T, wizard bool) {
 	if dir := os.Getenv("PURETUNE_QA_LAUNCHERS"); dir != "" {
 		// Exercise a real older PE with this isolated uninstaller and registry hive.
 		old := join(dir, "1.2.60.exe")
-		if e := copyFile(old, join(target, appExe), nil); e != nil {
-			t.Fatal(e)
-		}
+		stageLegacyLauncher(t, old, target)
 		m.Version, m.SHA256 = "1.2.60", checksum(old)
 		if e := writeJSON(join(target, "version.json"), m); e != nil {
 			t.Fatal(e)
@@ -168,8 +192,12 @@ func testBundle(t *testing.T, wizard bool) {
 	if read(t, cfg) != "test" {
 		t.Fatal("clean /keepdata lost settings")
 	}
-	// A local deployment and an explicit offline rollback must use the same
-	// two-slot index and may never create an independent directory backup.
+	// Keep existing points untouched during local deployment. Explicit
+	// rollback, if a /CLEAN /KEEPDATA point exists, must still protect data.
+	prior, err := loadCatalog(target)
+	if err != nil || (os.Getenv("PURETUNE_QA_LAUNCHERS") != "" && len(prior.Points) != 1) {
+		t.Fatal("unexpected prior catalog", err)
+	}
 	localName := "PureTune-" + strings.TrimSuffix(ver, ".0") + "-Setup-x64.exe"
 	if err := copyFile(setup, join(base, localName), nil); err != nil {
 		t.Fatal(err)
@@ -182,13 +210,18 @@ func testBundle(t *testing.T, wizard bool) {
 	deploy()
 	deploy("-List")
 	c, e := loadCatalog(target)
-	if e != nil || len(c.Points) != 2 {
+	if e != nil || len(c.Points) != len(prior.Points) || c.Last != prior.Last {
 		t.Fatal("shared local recovery index", e)
 	}
-	put(t, cfg, "before explicit restore")
-	deploy("-Restore", c.Points[1].ID, "-ConfirmRestore")
-	if read(t, cfg) != "test" || read(t, join(newest(t, target), "Data", "settings.json")) != "before explicit restore" {
-		t.Fatal("local rollback")
+	if len(c.Points) > 0 {
+		if c.Points[0] != prior.Points[0] {
+			t.Fatal("local deployment replaced point")
+		}
+		put(t, cfg, "before explicit restore")
+		deploy("-Restore", c.Points[0].ID, "-ConfirmRestore")
+		if read(t, cfg) != "test" || read(t, join(newest(t, target), "Data", "settings.json")) != "before explicit restore" {
+			t.Fatal("local rollback")
+		}
 	}
 	uninstall(true)
 	if read(t, cfg) != "test" {

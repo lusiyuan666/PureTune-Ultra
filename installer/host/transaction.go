@@ -386,9 +386,6 @@ func snapshot(o options, j *journal) error {
 }
 func backupName(d, ts string) string { return d + ".bak-" + ts }
 
-// Stage a copy and publish only a complete backup. The live directory and its
-// open handles stay put throughout an upgrade, including rollback. On the same
-// volume an interrupted copy is automatically cleaned with the transaction.
 func backupError(src string, err error) error {
 	if errors.Is(err, cancel) {
 		return err
@@ -523,6 +520,29 @@ func recoverInstall(d string) error {
 	}
 	return os.RemoveAll(w)
 }
+
+// In-place updates have no recovery manifest. Retain the program and
+// directory consistency checks without opening any library files.
+func checkInPlace(d string, prior metadata, data string) error {
+	recorded := prior.Data
+	if !filepath.IsAbs(recorded) {
+		recorded = join(d, recorded)
+	}
+	if !equal(clean(recorded), data) || !equal(dataDir(d), data) {
+		return fail("原数据目录与安装记录不符，请检查 data.path，未更改程序和数据")
+	}
+	if info, err := os.Stat(data); err != nil || !info.IsDir() {
+		return fail("无法访问原数据目录，请检查磁盘与路径，未更改程序和数据")
+	}
+	if prior.Version == "" || len(prior.SHA256) != 64 || !equal(checksum(join(d, appExe)), prior.SHA256) {
+		return fail("旧版程序与版本记录不符，已保留原文件")
+	}
+	if v := fileVersion(join(d, appExe)); (v == "" && fileVersion(join(source, appExe)) != "") || (v != "" && compare(v, prior.Version) != 0) {
+		return fail("旧版程序版本与安装记录不一致，已保留原文件")
+	}
+	return nil
+}
+
 func doInstall(o options, report func(int, string)) (err error) {
 	// Also guard preflight and recovery failures in the GUI worker. Never log
 	// exception text that might include the contents of a user file.
@@ -694,10 +714,16 @@ func doInstall(o options, report func(int, string)) (err error) {
 	}
 	var total, done uint64
 	var plan *recoveryPlan
-	if prev.Version != "" && j.Keep {
-		if !registered {
-			return fail("旧版本缺少可验证的版本记录，已保留原程序和数据")
+	if prev.Version != "" && j.Keep && !registered {
+		return fail("旧版本缺少可验证的版本记录，已保留原程序和数据")
+	}
+	// Ordinary upgrades and repairs never consult the recovery catalog.
+	// Only operations that replace or move data need a new recovery point.
+	if j.InPlace {
+		if err = checkInPlace(o.dir, prior, j.SrcData); err != nil {
+			return err
 		}
+	} else if prev.Version != "" && j.Keep {
 		if err = step(2, "正在核对已有恢复点"); err != nil {
 			return err
 		}
@@ -741,7 +767,7 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return fail("无法读取安装包中的播放器，请重新打开安装包")
 	}
 	total += uint64(f.Size())
-	if err = step(4, "正在备份程序、快捷方式和注册信息"); err != nil {
+	if err = step(4, "正在准备程序文件"); err != nil {
 		return err
 	}
 	defer func() {
@@ -783,7 +809,11 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if err = atomicFile(join(work, "started"), nil); err != nil {
 		return err
 	}
-	if err = step(7, "正在保护数据与配置"); err != nil {
+	if j.InPlace {
+		if err = step(7, "正在原位更新，保留数据与配置"); err != nil {
+			return err
+		}
+	} else if err = step(7, "正在准备数据目录"); err != nil {
 		return err
 	}
 	progress := func(text string) func(int) {
@@ -957,7 +987,11 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if err = atomicFile(join(work, "done"), nil); err != nil {
 		return err
 	}
-	report(99, "正在登记并核对恢复点")
+	if j.Point != nil {
+		report(99, "正在登记并核对恢复点")
+	} else {
+		report(99, "正在完成安装")
+	}
 	if err = finishCommitted(o.dir, j); err != nil {
 		log("已安装，保留恢复日志，下次继续：" + err.Error())
 	}

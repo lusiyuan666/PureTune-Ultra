@@ -805,7 +805,7 @@ func preflight(o options, j journal, m *recoveryPlan, copyBytes, configBytes uin
 			return e
 		}
 		if free < n {
-			return fail("%s 可用空间不足，备份及安装需要约 %d MB，当前剩余 %d MB", v, n/mib+1, free/mib)
+			return fail("%s 可用空间不足，本次安装需要约 %d MB，当前剩余 %d MB", v, n/mib+1, free/mib)
 		}
 	}
 	return nil

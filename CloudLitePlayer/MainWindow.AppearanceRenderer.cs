@@ -148,8 +148,9 @@ public partial class MainWindow
         if (trackChange && _skinDraft != null) RenderSkinPreview();
         bool solid = Look.LyricsBackdrop == "Solid";
         var baseColor = light ? Colors.White : solid || _lastCoverPalette.DeepBase.A == 0 ? Colors.Black : _lastCoverPalette.DeepBase;
-        AmbientBaseBrush.BeginAnimation(SolidColorBrush.ColorProperty,
-            new ColorAnimation(baseColor, TimeSpan.FromMilliseconds(trackChange ? 800 : 100)));
+        var tint = new ColorAnimation(baseColor, TimeSpan.FromMilliseconds(trackChange ? 800 : 100));
+        AmbientBaseBrush.BeginAnimation(SolidColorBrush.ColorProperty, tint);
+        AmbientBlobsLayer.BaseTone.BeginAnimation(SolidColorBrush.ColorProperty, tint);
         // Both album modes already include the tone veil in the filtered pixels.
         int veil = !solid && light && SelectedBackdrop == null ? 165 : 0;
         LyricVeil.Background = FreezeBrush(WithAlpha(light ? Colors.White : Colors.Black, veil));

@@ -280,15 +280,18 @@ func drawPage() {
 		if previous.Version != "" {
 			cmp := compare(previous.Version, version)
 			if cmp == 0 {
-				radio("upgrade", "修复当前版本，保留数据与配置", x, 242, w, true)
+				radio("upgrade", "修复当前版本，保留数据和设置", x, 242, w, true)
 			} else if cmp > 0 && !opt.allow {
 				text(x, 240, w, 34, 14, accent, "已有更新版本。请退出或使用 /allow-downgrade。")
 			} else {
-				radio("upgrade", "覆盖安装，保留数据与配置（推荐）", x, 232, w, !opt.clean)
+				radio("upgrade", "更新程序，保留数据和设置（推荐）", x, 232, w, !opt.clean)
 				radio("clean", "卸载旧版后全新安装", x, 275, w, opt.clean)
 				if opt.clean {
 					tick("keep", "保留数据和设置", x+11, 315, w-15, opt.keep)
 				}
+			}
+			if hint := updateHint(opt, previous); hint != "" && (cmp <= 0 || opt.allow) {
+				text(x, 319, w, 26, 12, secondary, hint)
 			}
 		} else {
 			text(x, 246, w, 28, 14, secondary, "将安装 PureTune "+version+"，可在下一步更改目录。")
@@ -299,7 +302,7 @@ func drawPage() {
 		text(x, 97, w, 25, 13, secondary, "安装目录")
 		box(x, 127, w-84, 36, 12, white, 0xDED6DB)
 		pill("browse", "浏览", x+w-76, 127, 76, false, true)
-		text(x, 175, w, 24, 13, secondary, "数据目录  ·  随安装位置更新")
+		text(x, 175, w, 24, 13, secondary, "数据目录")
 		label(x, 201, w, 26, 13, 500, ink, opt.actualData(), win.DT_PATH_ELLIPSIS)
 		if onC(opt.actualData()) {
 			text(x, 230, w, 25, 12, 0xB55826, "数据将随安装目录放在 C 盘，建议换到其它分区")
@@ -320,8 +323,8 @@ func drawPage() {
 			box(x, cy+42, v, 10, 5, accent, accent)
 		}
 		text(x, cy+70, w, 26, 14, ink, s)
-		if previous.Version != "" && (!opt.clean || opt.keep) {
-			text(x, cy+106, w, 26, 12, secondary, "升级通过自检后，保留最近两个可用恢复点。")
+		if hint := updateHint(opt, previous); hint != "" {
+			text(x, cy+106, w, 26, 12, secondary, hint)
 		}
 		pill("cancel", "取消安装", ww-160, b, 117, false, n < 99 && !stopping.Load())
 	case 5:
@@ -355,6 +358,14 @@ func drawPage() {
 		text(x, b-53, w, 33, 12, accent, notice)
 	}
 }
+func updateHint(o options, prev install) string {
+	// detect already resolved data.path. Don't read it again on every repaint.
+	if prev.Version == "" || o.clean || (o.data != "" && !equal(o.data, prev.Data)) {
+		return ""
+	}
+	return "歌单、设置和缓存留在原处，本次不创建恢复点。"
+}
+
 func refresh() {
 	previous = detect(opt.dir)
 	checkSummary = "未安装"
@@ -365,7 +376,7 @@ func refresh() {
 		}
 	}
 	avail, e := volume(opt.dir)
-	space = fmt.Sprintf("剩余 %d MB    程序至少 %d MB，另计数据备份", avail/mib, required()/mib+1)
+	space = fmt.Sprintf("剩余 %d MB    程序需要至少 %d MB", avail/mib, required()/mib+1)
 	if e != nil {
 		space = e.Error()
 	}

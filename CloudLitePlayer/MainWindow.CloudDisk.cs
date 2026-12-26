@@ -54,6 +54,7 @@ public partial class MainWindow
         get => _viewName;
         set
         {
+            if (IsPlaylistView && value != _viewName) StopPlaylistSwitch();
             if (_cloudView is { } old)
             {
                 _cloudView = null;

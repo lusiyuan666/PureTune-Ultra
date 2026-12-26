@@ -203,8 +203,56 @@ public partial class MainWindow
             _lyricsBound = false;
         }
         LoadSample();
-        OpenLyricsView_Click(this, new RoutedEventArgs());
-        Pump(1200);
+        var originalLook = Look;
+        ChangeLook(Look with { LyricsBackdrop = "DominantBlur", Motion = true });
+        Pump(250);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var lights = AmbientBlobsLayer.Lights;
+            Point Pose(int index) => new(lights[index].Offset.X, lights[index].Offset.Y);
+            var seen = new Point[lights.Length];
+            double peakShift = 0, peakScale = 0;
+            var scales = new double[lights.Length];
+            int frames = 0;
+            void Observe(object? sender, EventArgs args)
+            {
+                if (!ImmersiveLyricsLayer.IsVisible || ImmersiveLyricsLayer.Opacity < .01) return;
+                for (int i = 0; i < lights.Length; i++)
+                {
+                    if (frames > 0)
+                    {
+                        peakShift = Math.Max(peakShift, (Pose(i) - seen[i]).Length);
+                        peakScale = Math.Max(peakScale, Math.Abs(lights[i].Scale - scales[i]));
+                    }
+                    seen[i] = Pose(i);
+                    scales[i] = lights[i].Scale;
+                }
+                frames++;
+            }
+            System.Windows.Media.CompositionTarget.Rendering += Observe;
+            try
+            {
+                OpenLyricsView_Click(this, new RoutedEventArgs());
+                Pump(980);
+            }
+            finally { System.Windows.Media.CompositionTarget.Rendering -= Observe; }
+            Check(frames >= 5 && peakShift < 5 && peakScale < .03 && Math.Abs(Blob1Translate.X) > 50 &&
+                AmbientBlobsLayer.IsVisible && LyricsItemsControl.OpacityMask != null &&
+                LyricBottomBackdrop.Visual == null && LyricTopBackdrop.Visual == null,
+                $"Flow entry {pass} frames={frames} peak={peakShift} scale={peakScale} x={Blob1Translate.X}");
+            Console.WriteLine($"PASS flow entry {pass+1} frames={frames} peakShift={peakShift:F3} peakScale={peakScale:F4}");
+            if (pass == 0)
+            {
+                CloseLyricsView_Click(this, new RoutedEventArgs());
+                Pump(400);
+                LoadSample();
+            }
+        }
+        ChangeLook(originalLook);
+        Pump(250);
+        Check(!AmbientBlobsLayer.IsVisible && LyricsItemsControl.OpacityMask == null &&
+              LyricTopBackdrop.Visual == ImmersiveBackdropHost && LyricBottomBackdrop.Visual == ImmersiveBackdropHost,
+              $"Album feathers not restored ({Look.LyricsBackdrop}, {LyricTopFeather.RenderSize}, {LyricTopFeather.IsVisible})");
         void Cover(nint win) { ObserveForegroundCover(win); ObserveForegroundCover(win); }
         // CPU is expressed as a percentage of one logical processor. Performance counters are informational.
         void Measure(string phase, int ms)

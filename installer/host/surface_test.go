@@ -11,6 +11,21 @@ import (
 	"unsafe"
 )
 
+func TestInPlaceUpdateHint(t *testing.T) {
+	prev := install{Version: "1.2.60", Data: "D:\\音乐\\Data"}
+	if updateHint(options{}, prev) == "" || updateHint(options{data: prev.Data}, prev) == "" {
+		t.Fatal("missing hint for a normal update")
+	}
+	for _, o := range []options{{clean: true}, {clean: true, keep: true}, {data: "E:\\迁移"}} {
+		if updateHint(o, prev) != "" {
+			t.Fatal("unexpected in-place hint for a reinstall or data migration")
+		}
+	}
+	if updateHint(options{}, install{}) != "" {
+		t.Fatal("unexpected in-place hint on first install")
+	}
+}
+
 // Exercise the actual paint path at physical client sizes without changing
 // Windows display settings, the user's install, or global font smoothing.
 func TestSetupSurface(t *testing.T) {
@@ -31,9 +46,9 @@ func TestSetupSurface(t *testing.T) {
 	}()
 	version, appTitle, edition = "1.2.61", "PureTune Ultra", "ultra"
 	opt = options{dir: "D:\\音乐\\PureTune", desktop: true, menu: true}
-	previous = install{Version: "1.2.60"}
-	checkSummary, space, access, playing = "已安装 1.2.60   →   1.2.61", "剩余 128040 MB    程序至少 116 MB，另计数据备份", "可写", "未运行"
-	progress.percent, progress.text = 64, "正在备份用户数据"
+	previous = install{Version: "1.2.60", Data: join(opt.dir, "Data")}
+	checkSummary, space, access, playing = "已安装 1.2.60   →   1.2.61", "剩余 128040 MB    程序需要至少 116 MB", "可写", "未运行"
+	progress.percent, progress.text = 64, "正在复制播放器"
 	accept = true
 	out := os.Getenv("PURETUNE_PREVIEWS")
 	for _, d := range []int32{96, 120, 144, 168, 192} {

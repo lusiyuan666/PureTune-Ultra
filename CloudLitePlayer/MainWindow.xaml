@@ -492,7 +492,17 @@
             <GradientStop Color="#00FFFFFF" Offset="1"/>
         </RadialGradientBrush>
 
-        <!-- Ambient Fluid Glow Storyboard (Frame rate dynamically controlled by TargetFps setting) -->
+        <LinearGradientBrush x:Key="FlowLyricsFade" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#00FFFFFF" Offset="0"/>
+            <GradientStop Color="#42FFFFFF" Offset="0.055"/>
+            <GradientStop Color="#CEFFFFFF" Offset="0.125"/>
+            <GradientStop Color="#FFFFFFFF" Offset="0.18"/>
+            <GradientStop Color="#FFFFFFFF" Offset="0.78"/>
+            <GradientStop Color="#CEFFFFFF" Offset="0.85"/>
+            <GradientStop Color="#42FFFFFF" Offset="0.94"/>
+            <GradientStop Color="#00FFFFFF" Offset="1"/>
+        </LinearGradientBrush>
+        <!-- The ambient storyboard follows the active display profile. -->
         <Storyboard x:Key="AmbientGlowStoryboard">
             <!-- Independent return times keep shorter axes moving throughout the cycle. -->
             <DoubleAnimation Storyboard.TargetName="Blob1Translate" Storyboard.TargetProperty="X"
@@ -1679,25 +1689,22 @@
 
                             <!-- Bottom Section: Representative Albums -->
                             <TextBlock Text="代表专辑" Style="{DynamicResource HeadingStyle}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,12"/>
-                            <ItemsControl x:Name="ArtistAlbumsGrid">
+                            <ItemsControl x:Name="ArtistAlbumsGrid" Margin="0,0,10,0">
                                 <ItemsControl.RenderTransform>
                                     <TranslateTransform Y="0"/>
                                 </ItemsControl.RenderTransform>
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
-                                        <WrapPanel Orientation="Horizontal"/>
+                                        <helpers:ArtistAlbumsPanel/>
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <StackPanel Width="148" Margin="0,0,16,18" Background="Transparent" Cursor="Hand"
+                                        <StackPanel Margin="0,0,0,18" Background="Transparent" Cursor="Hand"
                                                     PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="AlbumCard_Click"
                                                     MouseEnter="CoverCard_MouseEnter" MouseLeave="CoverCard_MouseLeave"
                                                     Tag="{Binding}">
-                                            <Grid x:Name="CoverStage" Width="148" Height="148" RenderTransformOrigin="0.5,0.5">
-                                                <Grid.Clip>
-                                                    <RectangleGeometry Rect="0,0,148,148" RadiusX="20" RadiusY="20"/>
-                                                </Grid.Clip>
+                                            <helpers:ArtistAlbumCover x:Name="CoverStage" RenderTransformOrigin="0.5,0.5">
                                                 <Border Background="{DynamicResource ThemeSurfaceBrush}">
                                                     <Image helpers:AsyncImage.DecodeSize="200" helpers:AsyncImage.Url="{Binding CoverUrl}"
                                                            Stretch="UniformToFill" RenderOptions.BitmapScalingMode="Linear"/>
@@ -1705,7 +1712,7 @@
                                                 <Border CornerRadius="20" BorderBrush="#28FFFFFF" BorderThickness="1" IsHitTestVisible="False"/>
                                                 <Border x:Name="CoverHoverOverlay" CornerRadius="20" Background="#10FFFFFF"
                                                         BorderBrush="#AAFFFFFF" BorderThickness="1.5" Opacity="0" IsHitTestVisible="False"/>
-                                            </Grid>
+                                            </helpers:ArtistAlbumCover>
                                             <StackPanel Margin="2,9,2,0">
                                                 <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold"
                                                            Foreground="{DynamicResource ThemeTextPrimary}" TextTrimming="CharacterEllipsis"/>
@@ -3520,103 +3527,8 @@
                     </Image>
                 </Grid>
 
-                <Grid RenderOptions.BitmapScalingMode="Linear">
-                    <Grid.CacheMode><BitmapCache RenderAtScale="0.22"/></Grid.CacheMode>
-                    <Viewbox x:Name="AmbientBlobsLayer" Visibility="Collapsed" Stretch="UniformToFill" IsHitTestVisible="False" Opacity="0">
-                        <Canvas Width="1160" Height="740">
-                            <Ellipse Width="820" Height="820" Canvas.Left="-140" Canvas.Top="-180" Opacity="0.58" RenderTransformOrigin="0.5,0.5">
-                                <Ellipse.CacheMode>
-                                    <BitmapCache RenderAtScale="0.25"/>
-                                </Ellipse.CacheMode>
-                                <Ellipse.RenderTransform>
-                                    <TransformGroup>
-                                        <ScaleTransform x:Name="Blob1Scale" ScaleX="1" ScaleY="1"/>
-                                        <TranslateTransform x:Name="Blob1Translate"/>
-                                    </TransformGroup>
-                                </Ellipse.RenderTransform>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush>
-                                        <GradientStop x:Name="Blob1Color" Color="#D84A2D78" Offset="0"/>
-                                        <GradientStop Color="#00000000" Offset="1"/>
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-
-                            <Ellipse Width="760" Height="760" Canvas.Left="440" Canvas.Top="100" Opacity="0.58" RenderTransformOrigin="0.5,0.5">
-                                <Ellipse.CacheMode>
-                                    <BitmapCache RenderAtScale="0.25"/>
-                                </Ellipse.CacheMode>
-                                <Ellipse.RenderTransform>
-                                    <TransformGroup>
-                                        <ScaleTransform x:Name="Blob2Scale" ScaleX="1" ScaleY="1"/>
-                                        <TranslateTransform x:Name="Blob2Translate"/>
-                                    </TransformGroup>
-                                </Ellipse.RenderTransform>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush>
-                                        <GradientStop x:Name="Blob2Color" Color="#C81E4C82" Offset="0"/>
-                                        <GradientStop Color="#00000000" Offset="1"/>
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-
-                            <Ellipse Width="680" Height="680" Canvas.Left="140" Canvas.Top="220" Opacity="0.58" RenderTransformOrigin="0.5,0.5">
-                                <Ellipse.CacheMode>
-                                    <BitmapCache RenderAtScale="0.25"/>
-                                </Ellipse.CacheMode>
-                                <Ellipse.RenderTransform>
-                                    <TransformGroup>
-                                        <ScaleTransform x:Name="Blob3Scale" ScaleX="1" ScaleY="1"/>
-                                        <TranslateTransform x:Name="Blob3Translate"/>
-                                    </TransformGroup>
-                                </Ellipse.RenderTransform>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush>
-                                        <GradientStop x:Name="Blob3Color" Color="#B8882C5C" Offset="0"/>
-                                        <GradientStop Color="#00000000" Offset="1"/>
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-
-                            <Ellipse Width="620" Height="620" Canvas.Left="320" Canvas.Top="-140" Opacity="0.58" RenderTransformOrigin="0.5,0.5">
-                                <Ellipse.CacheMode>
-                                    <BitmapCache RenderAtScale="0.25"/>
-                                </Ellipse.CacheMode>
-                                <Ellipse.RenderTransform>
-                                    <TransformGroup>
-                                        <ScaleTransform x:Name="Blob4Scale" ScaleX="1" ScaleY="1"/>
-                                        <TranslateTransform x:Name="Blob4Translate"/>
-                                    </TransformGroup>
-                                </Ellipse.RenderTransform>
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush>
-                                        <GradientStop x:Name="Blob4Color" Color="#A0FF375F" Offset="0"/>
-                                        <GradientStop Color="#00000000" Offset="1"/>
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
-                        </Canvas>
-                    </Viewbox>
-
-                    <!-- Deep Luxury Dark-Velvet Scrim + Radial Vignette Mask (Prevents dusty/milky washed-out gray on bright covers!) -->
-                    <Border x:Name="LyricsCoverScrimLayer" IsHitTestVisible="False">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#7A07090F" Offset="0"/>
-                                <GradientStop Color="#6607090F" Offset="0.48"/>
-                                <GradientStop Color="#8C07090F" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Border.Background>
-                    </Border>
-                    <Border x:Name="LyricsCoverVignetteLayer" IsHitTestVisible="False">
-                        <Border.Background>
-                            <RadialGradientBrush Center="0.42,0.48" GradientOrigin="0.42,0.48" RadiusX="0.78" RadiusY="0.82">
-                                <GradientStop Color="#0005070C" Offset="0.20"/>
-                                <GradientStop Color="#6605070C" Offset="1"/>
-                            </RadialGradientBrush>
-                        </Border.Background>
-                    </Border>
-                </Grid>
+                <helpers:FlowBackdrop x:Name="AmbientBlobsLayer" ClipToBounds="True" Visibility="Collapsed"
+                                      RenderOptions.BitmapScalingMode="Linear" IsHitTestVisible="False"/>
                 <Border x:Name="LyricVeil" IsHitTestVisible="False"/>
                 <Border x:Name="LyricsDitherLayer" IsHitTestVisible="False" Background="{DynamicResource ScreenDither}" Opacity="0.012" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
             </Grid>
@@ -4270,8 +4182,8 @@
                                 </ItemsControl.ItemTemplate>
                             </helpers:LyricItems>
 
-                    <!-- Reveal the same backdrop over the two feathered strips; the central lyrics draw directly. -->
-                    <Grid Grid.Row="1" IsHitTestVisible="False">
+                    <!-- Filtered album covers use aligned edge strips. Flow feathers the text directly. -->
+                    <Grid x:Name="LyricsBackdropFeathers" Grid.Row="1" IsHitTestVisible="False">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="18*"/>
                             <RowDefinition Height="60*"/>

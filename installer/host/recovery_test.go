@@ -64,6 +64,8 @@ func TestOfflineRollbackAndMigration(t *testing.T) {
 				generation(t, n)
 				if n == 2 {
 					o.data = join(filepath.Dir(source), "独立资料")
+				} else if n == 3 {
+					seedHistoricalPoint(t, o)
 				}
 				runInstall(t, o)
 				if n == 0 {
@@ -141,18 +143,20 @@ func TestFiveUpgrades(t *testing.T) {
 		generation(t, i)
 		var peak int64
 		sample := func() int64 { return logicalSize(t, recoveryRoot(o.dir)) + logicalSize(t, join(o.dir, journalName)) }
-		if e := doInstall(o, func(n int, _ string) {
-			if n >= 80 {
-				peak = max(peak, sample())
-			}
+		if e := doInstall(o, func(_ int, _ string) {
+			peak = max(peak, sample())
 		}); e != nil {
 			t.Fatal(e)
 		}
 		stable := sample()
 		t.Logf("round=%d stable=%d peak=%d bytes (recovery + journal)", i, stable, peak)
-		c, e := loadCatalog(o.dir)
-		if e != nil || len(c.Points) != min(2, i) || exists(join(o.dir, journalName)) || stable > 20*mib || peak > 31*mib {
-			t.Fatal("growth", c, e)
+		// The journal temporarily holds both 1.1 MB program files and
+		// installation metadata. The 8 MiB user cache must stay in place.
+		if !missing(recoveryRoot(o.dir)) || !missing(join(o.dir, journalName)) || stable != 0 || peak > 3*mib {
+			t.Fatal("direct upgrade created a recovery point or copied user data", stable, peak)
+		}
+		if detect(o.dir).Version != version || read(t, join(o.actualData(), "settings.json")) != "settings-fixed" || read(t, join(o.dir, "Config", "theme.json")) != "theme-fixed" {
+			t.Fatal("upgrade did not preserve settings")
 		}
 		if matches, _ := filepath.Glob(join(o.dir, "*.bak-*")); len(matches) != 0 {
 			t.Fatal("old data containers", matches)
@@ -165,12 +169,14 @@ func TestFailedCommitDoesNotRotate(t *testing.T) {
 	runInstall(t, o)
 	sampleLibrary(t, o, "A")
 	generation(t, 1)
+	seedHistoricalPoint(t, o)
 	runInstall(t, o)
 	generation(t, 2)
+	seedHistoricalPoint(t, o)
 	runInstall(t, o)
 	old := checksum(join(o.dir, appExe))
 	generation(t, 3)
-	for _, failure := range []string{"disk", "probe", "corrupt", "concurrent", "migrate", "cancel"} {
+	for _, failure := range []string{"disk", "probe", "corrupt", "concurrent", "migrate", "cancel", "cancel-migration"} {
 		t.Run(failure, func(t *testing.T) {
 			space, probe := freeSpace, startupCheck
 			defer func() { freeSpace, startupCheck = space, probe; stopping.Store(false) }()
@@ -181,7 +187,8 @@ func TestFailedCommitDoesNotRotate(t *testing.T) {
 			if failure == "probe" || failure == "migrate" {
 				startupCheck = func(string) error { return errors.New("probe failed") }
 			}
-			if failure == "migrate" {
+			moving := failure == "migrate" || failure == "corrupt" || failure == "cancel-migration"
+			if moving {
 				opt.data = join(filepath.Dir(source), "changed")
 			}
 			if failure == "concurrent" {
@@ -195,14 +202,14 @@ func TestFailedCommitDoesNotRotate(t *testing.T) {
 				if failure == "corrupt" && n == 97 {
 					put(t, join(o.dir, journalName, "point", "manifest.json"), "{}")
 				}
-				if failure == "cancel" && strings.Contains(msg, "备份用户") {
+				if (failure == "cancel" && n == 89) || (failure == "cancel-migration" && strings.Contains(msg, "备份用户")) {
 					stopping.Store(true)
 				}
 			})
 			if e == nil || checksum(join(o.dir, appExe)) != old || exists(join(o.dir, journalName)) || read(t, join(o.actualData(), "settings.json")) != "settings-A" {
 				t.Fatal("failure recovery", failure, e)
 			}
-			if failure == "migrate" && exists(opt.data) {
+			if moving && exists(opt.data) {
 				t.Fatal("left migration copy")
 			}
 			expectPoints(t, o.dir, "1.2.61", "1.2.62")
@@ -227,6 +234,7 @@ func TestOwnedPruningAndBusyRecovery(t *testing.T) {
 		put(t, join(p, ".pt-backup-old", "unexpected"), "legacy")
 	}
 	generation(t, 1)
+	seedHistoricalPoint(t, o)
 	runInstall(t, o)
 	first := newest(t, o.dir)
 	if exists(join(first, "Data", journalName)) || exists(join(first, "Data", "Data.bak-20261224-111010.123")) || !exists(join(first, "Data", "版本备份", "user-file")) || !exists(join(first, "Data", "Data.bak-personal", "mine.txt")) {
@@ -238,8 +246,10 @@ func TestOwnedPruningAndBusyRecovery(t *testing.T) {
 	}
 	defer held.Close()
 	generation(t, 2)
+	seedHistoricalPoint(t, o)
 	runInstall(t, o)
 	generation(t, 3)
+	seedHistoricalPoint(t, o)
 	runInstall(t, o)
 	if !exists(first) || !exists(join(first, "Config", "theme.json")) {
 		t.Fatal("partial cleanup")
@@ -268,6 +278,47 @@ func TestOwnedPruningAndBusyRecovery(t *testing.T) {
 		t.Fatal("cleanup retry failed")
 	}
 }
+
+// Recreate an interrupted transaction from a version that took a complete
+// snapshot on every upgrade. Normal in-place installs no longer do this.
+func stageLegacyTransaction(t *testing.T, o options) (metadata, catalog, journal) {
+	t.Helper()
+	d := o.dir
+	data := dataDir(d)
+	work := join(d, journalName)
+	var meta metadata
+	if e := readMeta(d, &meta); e != nil {
+		t.Fatal(e)
+	}
+	c, e := beginCatalog(o, meta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	j := journal{Managed: true, InPlace: true, Stamp: stamp, Keep: true, Data: true, SrcData: data, DestData: data}
+	if e = snapshot(o, &j); e != nil {
+		t.Fatal(e)
+	}
+	m, e := planBackup(d, d, data, meta.Version, version, transactionID(), c.Last+1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	put(t, join(work, "started"), "")
+	if e = stagePoint(o, &j, m, func(int) {}); e != nil {
+		t.Fatal(e)
+	}
+	return meta, c, j
+}
+
+// Seed a real, restorable point using only the old transaction format.
+func seedHistoricalPoint(t *testing.T, o options) {
+	t.Helper()
+	_, _, j := stageLegacyTransaction(t, o)
+	put(t, join(o.dir, journalName, "done"), "")
+	if err := finishCommitted(o.dir, j); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCrashReceipts(t *testing.T) {
 	o := fixture(t)
 	generation(t, 0)
@@ -277,26 +328,8 @@ func TestCrashReceipts(t *testing.T) {
 			generation(t, i+1)
 			d := o.dir
 			work := join(d, journalName)
-			var meta metadata
-			if e := readMeta(d, &meta); e != nil {
-				t.Fatal(e)
-			}
-			c, e := beginCatalog(o, meta)
-			if e != nil {
-				t.Fatal(e)
-			}
-			j := journal{Managed: true, InPlace: true, Stamp: stamp, Keep: true, Data: true, SrcData: o.actualData(), DestData: o.actualData()}
-			if e = snapshot(o, &j); e != nil {
-				t.Fatal(e)
-			}
-			m, e := planBackup(d, d, o.actualData(), meta.Version, version, transactionID(), c.Last+1)
-			if e != nil {
-				t.Fatal(e)
-			}
-			put(t, join(work, "started"), "")
-			if e = stagePoint(o, &j, m, func(int) {}); e != nil {
-				t.Fatal(e)
-			}
+			meta, c, j := stageLegacyTransaction(t, o)
+			var e error
 			if phase == "pre" {
 				put(t, join(d, appExe), "broken")
 			} else {
@@ -343,8 +376,16 @@ func TestNoFollow(t *testing.T) {
 		}
 	}
 	defer os.Remove(link)
-	if e := doInstall(o, func(int, string) {}); e == nil {
-		t.Fatal("link followed")
+	// An in-place repair never needs to walk into the nested link.
+	runInstall(t, o)
+	if !missing(recoveryRoot(o.dir)) {
+		t.Fatal("unexpected recovery point")
+	}
+	// A data migration must still reject the link before copying anything.
+	move := o
+	move.data = join(filepath.Dir(source), "relocated")
+	if e := doInstall(move, func(int, string) {}); e == nil || !missing(move.data) {
+		t.Fatal("migration accepted a nested link")
 	}
 	if read(t, join(outside, "owned")) != "preserve" {
 		t.Fatal("external file touched")
@@ -446,6 +487,7 @@ func TestRetireCrashBetweenFileAndIndex(t *testing.T) {
 	runInstall(t, o)
 	sampleLibrary(t, o, "kept")
 	generation(t, 1)
+	seedHistoricalPoint(t, o)
 	runInstall(t, o)
 	first := newest(t, o.dir)
 	h, err := os.Open(join(first, "Data", "settings.json"))
@@ -455,6 +497,7 @@ func TestRetireCrashBetweenFileAndIndex(t *testing.T) {
 	defer h.Close()
 	for i := 2; i <= 3; i++ {
 		generation(t, i)
+		seedHistoricalPoint(t, o)
 		runInstall(t, o)
 	}
 	// Uninstall must fail before touching the live player or settings.
@@ -486,6 +529,7 @@ func TestIncompleteRecoveryRecords(t *testing.T) {
 	for _, damaged := range []string{"empty", "null", "missingInstance", "missingPoints", "missingLast"} {
 		t.Run(damaged, func(t *testing.T) {
 			o := fixture(t)
+			runInstall(t, o)
 			if e := os.MkdirAll(recoveryRoot(o.dir), 0700); e != nil {
 				t.Fatal(e)
 			}
@@ -498,6 +542,11 @@ func TestIncompleteRecoveryRecords(t *testing.T) {
 			put(t, path, data)
 			if _, e := beginCatalog(o, metadata{}); e == nil || read(t, path) != data {
 				t.Fatal("accepted or rewrote an incomplete recovery index")
+			}
+			generation(t, 1)
+			runInstall(t, o)
+			if read(t, path) != data || detect(o.dir).Version != version {
+				t.Fatal("ordinary update rewrote the incomplete recovery index or failed to install")
 			}
 		})
 	}

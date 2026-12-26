@@ -30,6 +30,7 @@ func TestFourReleases(t *testing.T) {
 			o := fixture(t)
 			o.desktop, o.menu = false, false
 			o.data = join(filepath.Dir(source), "测试库")
+			var snapshots []string
 			for i, v := range releases {
 				version = v
 				stamp = fmt.Sprintf("20261224-13140%d.000", i)
@@ -48,7 +49,12 @@ func TestFourReleases(t *testing.T) {
 					}
 					o.log = join(o.data, "Logs", "update-install.log")
 				}
+				if i > 1 {
+					seedHistoricalPoint(t, o)
+					snapshots = append(snapshots, releases[i-1])
+				}
 				runInstall(t, o)
+				expectPoints(t, o.dir, snapshots...)
 				sampleLibrary(t, o, v)
 				// Store no old runtime at all: its exact revision must come from that launcher.
 				if e := remove(join(o.data, "Runtime", "Standard", appExe)); e != nil {
@@ -133,11 +139,17 @@ func TestLegacyImportRetry(t *testing.T) {
 	if c.Importing || c.Points[1].Legacy == "" {
 		t.Fatal(c)
 	}
-	for i := 1; i <= 2; i++ {
+	// Direct updates leave imported snapshots untouched. Explicit moves still
+	// create new points and retire the references without deleting legacy data.
+	generation(t, 1)
+	runInstall(t, o)
+	expectPoints(t, o.dir, "1.2.55", "1.2.56")
+	for i := 2; i <= 3; i++ {
 		generation(t, i)
+		o.data = join(filepath.Dir(source), fmt.Sprintf("relocated-%d", i))
 		runInstall(t, o)
 	}
-	expectPoints(t, o.dir, "1.2.61", "1.2.62")
+	expectPoints(t, o.dir, "1.2.62", "1.2.63")
 	for i, p := range paths {
 		if read(t, join(p, "Data", "settings.json")) != c.Points[i].Version || !exists(join(p, appExe)) {
 			t.Fatal("legacy backup touched")

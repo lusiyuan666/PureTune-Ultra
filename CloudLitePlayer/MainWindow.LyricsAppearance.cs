@@ -20,6 +20,11 @@ public partial class MainWindow
 
     private void AlignLyricFeathers()
     {
+        if (LyricsBackdropFeathers.Visibility != Visibility.Visible)
+        {
+            LyricTopBackdrop.Visual = LyricBottomBackdrop.Visual = null;
+            return;
+        }
         Align(LyricTopFeather, LyricTopBackdrop);
         Align(LyricBottomFeather, LyricBottomBackdrop);
 

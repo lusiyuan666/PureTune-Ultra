@@ -7,7 +7,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,9 +28,7 @@ func checkWindowedUpgrade(t *testing.T, setup, target, log, name, key, cfg strin
 		t.Fatal(err)
 	}
 	old := join(dir, "1.2.60.exe")
-	if err := copyFile(old, join(target, appExe), nil); err != nil {
-		t.Fatal(err)
-	}
+	stageLegacyLauncher(t, old, target)
 	m.Version, m.SHA256 = "1.2.60", checksum(old)
 	if err := writeJSON(join(target, "version.json"), m); err != nil {
 		t.Fatal(err)
@@ -98,9 +95,8 @@ func checkWindowedUpgrade(t *testing.T, setup, target, log, name, key, cfg strin
 			t.Fatal(err)
 		}
 	}
-	if os.Getenv("PURETUNE_QA_RESUME") == "1" {
-		put(t, join(filepath.Dir(setup), "interrupt-once"), "test")
-	}
+	// Even a partially imported legacy catalog must not slow a normal update.
+	before := logicalSize(t, recoveryRoot(target))
 	put(t, log, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
@@ -126,23 +122,26 @@ func checkWindowedUpgrade(t *testing.T, setup, target, log, name, key, cfg strin
 			if read(t, cfg) != "test" || !strings.Contains(read(t, log), "安装完成") {
 				t.Fatal("live data or commit missing")
 			}
-			expectPoints(t, target, "1.2.56", "1.2.60")
+			if logicalSize(t, recoveryRoot(target)) != before || exists(join(target, journalName)) {
+				t.Fatal("direct upgrade changed catalog or left a journal")
+			}
 			for _, p := range paths {
 				if !exists(join(p, appExe)) {
 					t.Fatal("legacy source changed")
 				}
 			}
-			if os.Getenv("PURETUNE_QA_RESUME") == "1" && !strings.Contains(read(t, log), "已登记 1 份") {
-				t.Fatal("partial catalog was not resumed")
+			logs := read(t, log)
+			if strings.Count(logs, "正在安装播放器") != 1 || strings.Contains(logs, "恢复点") || strings.Contains(logs, "备份用户数据") ||
+				!strings.Contains(logs, "正在原位更新") {
+				t.Fatal("upgrade touched the library", logs)
 			}
 			if os.Getenv("PURETUNE_QA_RESUME") == "1" {
-				logs := read(t, log)
-				if strings.Count(logs, "按索引重试一次") != 1 || strings.Count(logs, "正在安装播放器") != 1 ||
-					strings.Contains(logs, "正在读取历史备份（1/2）") {
-					t.Fatal("wrong retry scope", logs)
+				c, e := loadCatalog(target)
+				if e != nil || !c.Importing || c.Last != 1 || len(c.Points) != 1 {
+					t.Fatal("incomplete import changed", e)
 				}
-				t.Log("0xC0000005 forced once, import resumed at 2/2, launcher installed once")
 			}
+			t.Log("successful upgrade without data copies or legacy import")
 			return
 		case <-tick.C:
 			if h == 0 {

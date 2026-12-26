@@ -3,9 +3,7 @@
 package main
 
 import (
-	"encoding/json"
 	"golang.org/x/sys/windows"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,19 +48,6 @@ func init() {
 					os.Exit(1603)
 				}
 				appTitle = qaName
-			}
-			// Test build only. Consume a one-shot flag in our random sandbox
-			// and report the exact last stage seen before a worker interruption.
-			if os.Args[1] == wizardWorker && os.Getenv("PURETUNE_TEST_WIZARD") == "1" &&
-				os.Remove(join(qaRoot, "interrupt-once")) == nil {
-				var b [len("20060102-150405.000")]byte
-				if _, err := io.ReadFull(os.Stdin, b[:]); err != nil {
-					os.Exit(1603)
-				}
-				if err := json.NewEncoder(os.Stdout).Encode(installEvent{Step: 2, Text: "正在核对已有恢复点"}); err != nil {
-					os.Exit(1603)
-				}
-				os.Exit(0xc0000005)
 			}
 			return
 		}

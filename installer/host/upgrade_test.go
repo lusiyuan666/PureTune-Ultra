@@ -55,9 +55,8 @@ func TestManualUpgradeWithOpenData(t *testing.T) {
 			if e != nil || !os.SameFile(before, after) {
 				t.Fatal("directory replaced")
 			}
-			if read(t, join(d, "settings.json")) != "personal" || read(t, join(newest(t, o.dir), "Data", "settings.json")) != "personal" ||
-				read(t, join(c, "ui.json")) != "theme" || read(t, join(newest(t, o.dir), "Config", "ui.json")) != "theme" {
-				t.Fatal("snapshot mismatch")
+			if read(t, join(d, "settings.json")) != "personal" || read(t, join(c, "ui.json")) != "theme" || exists(recoveryRoot(o.dir)) {
+				t.Fatal("in-place update changed user data or created a backup")
 			}
 			var meta metadata
 			if readMeta(o.dir, &meta) != nil || read(t, join(d, ".puretune-owned")) != meta.InstalledAt ||
@@ -68,26 +67,94 @@ func TestManualUpgradeWithOpenData(t *testing.T) {
 	}
 }
 
-func TestBlockedBackupLeavesOriginal(t *testing.T) {
+func TestDirectUpdateWithExclusiveLocks(t *testing.T) {
 	o := fixture(t)
 	runInstall(t, o)
 	d := o.actualData()
-	cfg := join(d, "settings.json")
-	put(t, cfg, "never overwrite")
-	prev := read(t, join(o.dir, "version.json"))
-	stamp = "20261215-203120.261"
-	handle, e := windows.CreateFile(ptr(long(cfg)), windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
-	if e != nil {
-		t.Fatal(e)
+	sampleLibrary(t, o, "untouched")
+	seedHistoricalPoint(t, o)
+	old := newest(t, o.dir)
+	files := []string{join(d, "settings.json"), join(d, "AudioCache", "never-discard.ptsnap"), join(o.dir, "Config", "theme.json"), join(old, "Data", "settings.json")}
+	before := map[string]os.FileInfo{}
+	for _, p := range files {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[p] = info
 	}
-	defer windows.CloseHandle(handle)
-	version = "1.2.19"
-	e = doInstall(o, func(int, string) {})
-	if e == nil || !strings.Contains(e.Error(), "备份") || !errors.Is(e, windows.ERROR_SHARING_VIOLATION) {
-		t.Fatalf("bad failure: %v", e)
+	func() {
+		for _, p := range files {
+			handle, e := windows.CreateFile(ptr(long(p)), windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer windows.CloseHandle(handle)
+		}
+		version = "1.2.62"
+		stamp = "20261215-203120.261"
+		runInstall(t, o)
+		stamp = "20261215-203120.262"
+		runInstall(t, o)
+		if exists(join(o.dir, journalName)) || regstr(registry.CURRENT_USER, arp, "DisplayVersion", 0) != version {
+			t.Fatal("in-place update failed")
+		}
+		// Changing the data location is a different transaction: it must
+		// refuse a blocked backup instead of risking a partial migration.
+		moving := o
+		moving.data = join(filepath.Dir(source), "new-data")
+		err := doInstall(moving, func(int, string) {})
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || exists(moving.data) || exists(join(o.dir, journalName)) {
+			t.Fatal("migration failed to protect locked data", err)
+		}
+	}()
+	for p, info := range before {
+		after, e := os.Stat(p)
+		if e != nil || !os.SameFile(info, after) || !info.ModTime().Equal(after.ModTime()) {
+			t.Fatal("file replaced", p, e)
+		}
 	}
-	if !exists(cfg) || exists(backupName(d, stamp)) || exists(join(o.dir, journalName)) ||
-		read(t, join(o.dir, "version.json")) != prev || regstr(registry.CURRENT_USER, arp, "DisplayVersion", 0) == version {
-		t.Fatal("blocked backup changed installation")
+	if read(t, files[0]) != "settings-untouched" || read(t, files[1]) != "offline-untouched" || read(t, files[2]) != "theme-untouched" || newest(t, o.dir) != old {
+		t.Fatal("changed settings, cache or history")
+	}
+	for _, s := range []string{"20261215-203120.261", "20261215-203120.262"} {
+		log := read(t, join(o.dir, "Logs", "install-"+s+".log"))
+		log = strings.Split(log, "安装完成")[0]
+		if strings.Contains(log, "恢复点") || strings.Contains(log, "备份用户") {
+			t.Fatal(log)
+		}
+	}
+}
+
+func TestDirectUpdateChecksPriorInstallation(t *testing.T) {
+	for _, broken := range []string{"lost-pointer", "missing-data", "program-digest", "metadata"} {
+		t.Run(broken, func(t *testing.T) {
+			o := fixture(t)
+			o.data = join(filepath.Dir(source), "user-data")
+			runInstall(t, o)
+			put(t, join(o.data, "personal"), "unchanged")
+			d := o.data
+			o.data = ""
+			switch broken {
+			case "lost-pointer":
+				if err := os.Remove(join(o.dir, "data.path")); err != nil {
+					t.Fatal(err)
+				}
+			case "missing-data":
+				if err := os.Rename(d, d+".away"); err != nil {
+					t.Fatal(err)
+				}
+				d += ".away"
+			case "program-digest":
+				put(t, join(o.dir, appExe), "changed")
+			case "metadata":
+				put(t, join(o.dir, "version.json"), "{}")
+			}
+			original := checksum(join(o.dir, appExe))
+			version = "1.2.62"
+			if err := doInstall(o, func(int, string) {}); err == nil || exists(join(o.dir, "Data")) || exists(recoveryRoot(o.dir)) || checksum(join(o.dir, appExe)) != original || read(t, join(d, "personal")) != "unchanged" {
+				t.Fatal("invalid original installation accepted", err)
+			}
+		})
 	}
 }

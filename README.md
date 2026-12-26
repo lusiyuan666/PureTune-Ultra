@@ -283,6 +283,8 @@ dotnet run --project CloudLitePlayer/CloudLitePlayer.csproj -c Release
 
 需要生成单文件 EXE 时，请参阅[便携版构建说明](Launcher/README.md)或 [Windows 安装包构建说明](installer/README.md)。[测试清单](installer/TESTS.md)列出了安装、回滚和播放回归检查。
 
+**当前源码构建的安装器**　原目录更新或同版修复时，歌单、设置和缓存留在原处，跳过全库备份和旧恢复点核验。已有恢复点继续保留。更换数据目录、保留数据重装和手动恢复仍先保护当前数据。详见[安装与恢复说明](installer/RECOVERY.md)。
+
 > **升级与分享**　登录信息、设置、队列和缓存默认保存在程序旁的 `Data` 文件夹。升级请保留它，分享时请只发送程序或安装包。
 
 ## 使用说明与致谢

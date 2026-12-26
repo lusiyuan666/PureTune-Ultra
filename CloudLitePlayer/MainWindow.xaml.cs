@@ -249,6 +249,11 @@ public partial class MainWindow : Window
     {
         AsyncImage.CacheService = _imageCache;
         InitializeComponent();
+        // Keep the existing storyboard names and the pause/resume path for individual lights.
+        RegisterName(nameof(Blob1Translate), Blob1Translate);
+        RegisterName(nameof(Blob2Translate), Blob2Translate);
+        RegisterName(nameof(Blob3Translate), Blob3Translate);
+        RegisterName(nameof(Blob4Translate), Blob4Translate);
         InitializeCacheSettings();
         InitializeCacheInvite();
         LyricsItemsControl.ApplyTemplate();
@@ -922,6 +927,19 @@ public partial class MainWindow : Window
 
     private void AnimateTrackListReveal()
     {
+        if (IsPlaylistView)
+        {
+            // The skeleton leaves the list at opacity 0. Restore its base value before
+            // using a FillBehavior.Stop animation, including the reduced-motion path.
+            TracksListBox.Opacity = 1;
+            if (SystemParameters.ClientAreaAnimation && !PlaybackVisualsSuspended)
+            {
+                TracksListBox.BeginAnimation(OpacityProperty, CatalogMotion(0, 1, 410, 32));
+                TracksListTranslate.BeginAnimation(TranslateTransform.YProperty, CatalogMotion(18, 0, 520, 32));
+            }
+            return;
+        }
+
         var dur = TimeSpan.FromMilliseconds(260);
 
         TracksListBox.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = SharedEaseOutQuart });
@@ -1703,7 +1721,7 @@ public partial class MainWindow : Window
     {
         if (NavDiscoverBtn == null) return;
         UpdateLikedSongsShortcut();
-        bool playlist = !_isLyricsViewOpen && _activeViewKey.StartsWith("pl_", StringComparison.Ordinal);
+        bool playlist = !_isLyricsViewOpen && IsPlaylistView;
         foreach (var item in _createdPlaylists.Concat(_favPlaylists))
             item.IsActive = playlist && item.Id == _currentSourcePlaylistId;
         if (!playlist)
@@ -2303,7 +2321,9 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool IsPlaylistView => _activeViewKey.StartsWith("pl_", StringComparison.Ordinal);
     private int _playlistOpenGen;
+    private int _playlistLoadingGen;
 
     private async Task OpenPlaylistAsync(PlaylistItem pl)
     {
@@ -2344,7 +2364,11 @@ public partial class MainWindow : Window
                     if (_imports.Any(row => row.Song.Source != MusicSource.Local)) _ = EnsureSecondaryLikesAsync(Other(pl.Source));
                 }
             }
-            catch (Exception) { ShowToast("跨平台记录读取失败，本次仅显示在线歌单"); }
+            catch (Exception)
+            {
+                if (myGen != _playlistOpenGen || _activeViewKey != cacheKey || Account(pl.Source) != ownerId) return;
+                ShowToast("跨平台记录读取失败，本次仅显示在线歌单");
+            }
         }
 
         var cached = await GetCachedTracksAsync(cacheKey, pl.Source);
@@ -2356,7 +2380,6 @@ public partial class MainWindow : Window
         int loadingGen = 0;
         if (hasCache)
         {
-            // Instant 0ms switch with smooth upward reveal!
             ReplaceCurrentTracks(ComposePlaylist(pl, cached!), animateReveal: true);
             pl.TrackCount = cached!.Count;
             ShowPlaylistSummary(_allTracksInView);
@@ -2370,7 +2393,7 @@ public partial class MainWindow : Window
         else
         {
             BeginTrackListSkeleton();
-            loadingGen = BeginLoading();
+            loadingGen = _playlistLoadingGen = BeginLoading();
         }
 
         try
@@ -2395,7 +2418,7 @@ public partial class MainWindow : Window
 
             if (changed)
             {
-                ReplaceCurrentTracks(ComposePlaylist(pl, tracks), animateReveal: !hasCache);
+                ReplaceCurrentTracks(ComposePlaylist(pl, tracks), animateReveal: !hasCache, backgroundRefresh: hasCache);
                 ShowPlaylistSummary(_allTracksInView);
             }
             else if (!hasCache)
@@ -2410,7 +2433,7 @@ public partial class MainWindow : Window
                 EndTrackListSkeleton(animateReveal: false);
                 if (_imports.Length > 0)
                 {
-                    ReplaceCurrentTracks(ComposePlaylist(pl, []));
+                    ReplaceCurrentTracks(ComposePlaylist(pl, []), animateReveal: true);
                     ViewSubtitleText.Text = "在线歌单暂不可用 · 仅显示本机添加";
                 }
                 ShowToast($"加载歌单失败：{ex.Message}");
@@ -2418,8 +2441,16 @@ public partial class MainWindow : Window
         }
         finally
         {
-            if (loadingGen != 0) EndLoading(loadingGen);
+            if (loadingGen != 0 && loadingGen == _playlistLoadingGen)
+                EndPlaylistLoading();
         }
+    }
+
+    private void EndPlaylistLoading()
+    {
+        if (_playlistLoadingGen == 0) return;
+        EndLoading(_playlistLoadingGen);
+        _playlistLoadingGen = 0;
     }
 
     private async void SingleArtist_Click(object sender, MouseButtonEventArgs e)
@@ -4207,6 +4238,7 @@ public partial class MainWindow : Window
             ViewCategoryBadgeText.Text = _activeViewKey == "local_music" ? "本地音乐 · 离线曲库" : $"{kind} · {srcTag}";
         }
         // 清空过滤框会触发 TextChanged → 140ms 后再整表重建一次，切页时等于白卡一下
+        _filterCts?.Cancel();
         _suppressFilterRebuild = true;
         PlaylistFilterBox.Text = string.Empty;
         _suppressFilterRebuild = false;
@@ -4218,14 +4250,41 @@ public partial class MainWindow : Window
         }
         else HideHeroCover();
 
-        ShowTrackViewResetSkeleton();
-        if (_activeViewKey != "local_music") AnimateContentSwitch(keepCover);
+        if (IsPlaylistView)
+            BeginPlaylistSwitch();
+        else
+        {
+            if (_skeletonActive) EndTrackListSkeleton();
+            if (_activeViewKey != "local_music") AnimateContentSwitch(keepCover);
+        }
     }
 
-    private void ShowTrackViewResetSkeleton()
+    private void StopPlaylistSwitch()
     {
-        if (_skeletonActive)
-            EndTrackListSkeleton(animateReveal: false);
+        EndPlaylistLoading();
+        HeroInfo.BeginAnimation(OpacityProperty, null);
+        HeroInfoTravel.BeginAnimation(TranslateTransform.YProperty, null);
+        EndTrackListSkeleton();
+    }
+
+    private void BeginPlaylistSwitch()
+    {
+        // Never combine a page-wide translation with the row reveal. Leave the cover
+        // and column headings stationary while the new title leads the list.
+        MainContentContainer.BeginAnimation(OpacityProperty, null);
+        ContentSwitchTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+        ResetCatalogReveal();
+        StopPlaylistSwitch();
+
+        // Reading imports and the disk cache can yield. Do not show or play rows
+        // belonging to the previous playlist under the new heading in the meantime.
+        _allTracksInView = [];
+        ApplyPlaylistFilter(null);
+        if (SystemParameters.ClientAreaAnimation && !PlaybackVisualsSuspended)
+        {
+            HeroInfo.BeginAnimation(OpacityProperty, CatalogMotion(.48, 1, 345, 0));
+            HeroInfoTravel.BeginAnimation(TranslateTransform.YProperty, CatalogMotion(12, 0, 435, 0));
+        }
     }
 
     private void AnimateContentSwitch(bool keepCover = false)
@@ -4334,15 +4393,20 @@ public partial class MainWindow : Window
                 : _likedSongIds.Contains(t.Id));
     }
 
-    private void ReplaceCurrentTracks(List<TrackItem> tracks, bool animateReveal = false)
+    private void ReplaceCurrentTracks(List<TrackItem> tracks, bool animateReveal = false, bool backgroundRefresh = false)
     {
         SyncLikedFlags(tracks);
         SyncPlayingFlags(tracks);
         _allTracksInView = tracks;
         AppendTotalDurationToSubtitle(tracks);
         ApplyPlaylistFilter(PlaylistFilterBox.Text);
-        ResetTracksScrollToTop();
-        EndTrackListSkeleton(animateReveal: animateReveal);
+        // The background check can finish before the cached page has settled.
+        // Rebinding rows must not interrupt the reveal or force a second scroll reset.
+        if (!backgroundRefresh || _skeletonActive)
+        {
+            ResetTracksScrollToTop();
+            EndTrackListSkeleton(animateReveal);
+        }
         // Match the actual row cache key. Card grids load their own 320px artwork.
         if (BrowsingLocalCards) return;
         foreach (var t in tracks.Take(12))
@@ -6878,8 +6942,27 @@ public partial class MainWindow : Window
         BigProgressFill.SetRatio(_currentProgressRatio);
         BigCoverContainer.CacheMode ??= new BitmapCache { RenderAtScale = 1.25 };
 
-        // 进场过渡期间暂缓动态背景/频谱海浪/封面律动，整层挂 0.75x GPU 纹理滑入淡入（4K/2K 显存拷贝减半，落定瞬间切回 1:1 原生锐利）
+        // Establish the first pose before the page becomes visible. Starting the
+        // clock only after the slide displaced lights by up to 142 DIP in one frame.
         PauseAmbientMotion();
+        if (_settings.EnableAmbientMotion && !_settings.UltraLowMemoryMode &&
+            _hiddenAmbientTime == null && Resources["AmbientGlowStoryboard"] is Storyboard clock &&
+            _ambientClock == null)
+        {
+            // Begin is deferred until WPF's next tick. Seed the base transforms
+            // from the same keyframes, even if we paint before the first tick.
+            foreach (var path in clock.Children.OfType<DoubleAnimation>())
+            {
+                string name = Storyboard.GetTargetName(path);
+                if (path.From is not double from || path.BeginTime != TimeSpan.Zero ||
+                    FindName(name) is not TranslateTransform offset) continue;
+                if (Storyboard.GetTargetProperty(path).Path == nameof(TranslateTransform.X)) offset.X = from;
+                else if (Storyboard.GetTargetProperty(path).Path == nameof(TranslateTransform.Y)) offset.Y = from;
+            }
+            _ambientClock = clock;
+            clock.Begin(this, true);
+            clock.Pause(this);
+        }
         if (LyricsVisualizerHost != null)
             LyricsVisualizerHost.Visibility = Visibility.Collapsed;
         AnimateLyricsLayer(animGen, () =>
@@ -6894,13 +6977,8 @@ public partial class MainWindow : Window
             if (LyricsVisualizerHost != null)
                 LyricsVisualizerHost.Visibility = _settings.EnableLyricsVisualizer ? Visibility.Visible : Visibility.Collapsed;
 
-            if (_settings.EnableAmbientMotion && !_settings.UltraLowMemoryMode && Resources["AmbientGlowStoryboard"] is Storyboard sb)
-            {
-                _ambientPaused = false;
-                if (PlaybackVisualsSuspended) _hiddenAmbientTime = TimeSpan.Zero;
-                else sb.Begin(this, true);
-                SyncAmbientClock();
-            }
+            if (PlaybackVisualsSuspended) DetachAmbientClock();
+            ResumeAmbientMotion();
             StartCoverRhythm();
         });
 
@@ -7082,7 +7160,8 @@ public partial class MainWindow : Window
         PauseAmbientMotion();
         AnimateLyricsLayer(animGen, () =>
         {
-            if (Resources["AmbientGlowStoryboard"] is Storyboard stopped) stopped.Remove(this);
+            _ambientClock?.Remove(this);
+            _ambientClock = null;
             if (_hiddenAmbientTime != null) HoldAmbientOffsets(false);
             _hiddenAmbientTime = null;
             BigCoverContainer.CacheMode = null;
@@ -7122,10 +7201,10 @@ public partial class MainWindow : Window
         Stop(ShellAmbientStart, Mix(baseTone, first, depth * (light ? .29 : .44)));
         Stop(ShellAmbientMid, Mix(baseTone, last, depth * (light ? .05 : .20)));
         Stop(ShellAmbientEnd, Mix(baseTone, last, depth * (light ? .24 : .11)));
-        Stop(Blob1Color, WithAlpha(cover.Primary, 205));
-        Stop(Blob2Color, WithAlpha(cover.Secondary, 185));
-        Stop(Blob3Color, WithAlpha(cover.Accent, 170));
-        Stop(Blob4Color, Color.FromArgb(155, cover.Accent.R, cover.Primary.G, cover.Secondary.B));
+        Stop(AmbientBlobsLayer.Lights[0].Tint, WithAlpha(cover.Primary, 205));
+        Stop(AmbientBlobsLayer.Lights[1].Tint, WithAlpha(cover.Secondary, 185));
+        Stop(AmbientBlobsLayer.Lights[2].Tint, WithAlpha(cover.Accent, 170));
+        Stop(AmbientBlobsLayer.Lights[3].Tint, Color.FromArgb(155, cover.Accent.R, cover.Primary.G, cover.Secondary.B));
         Stop(BigCoverAuraColor1, WithAlpha(cover.Primary, 215));
         Stop(BigCoverAuraColor2, WithAlpha(cover.Accent, 115));
         var banner = light ? Color.FromRgb(245,245,247) : Look.Graphite ? Color.FromRgb(36,36,39) : Color.FromRgb(20,20,23);
@@ -8398,8 +8477,7 @@ public partial class MainWindow : Window
             if (_isLyricsViewOpen)
             {
                 _rhythmTimer?.Stop();
-                if (!_ambientPaused && Resources["AmbientGlowStoryboard"] is Storyboard motion)
-                    motion.Pause(this);
+                if (!_ambientPaused) _ambientClock?.Pause(this);
             }
         }
         else if (msg == WM_EXITSIZEMOVE)
@@ -8426,7 +8504,13 @@ public partial class MainWindow : Window
     // Paused, repeating WPF clocks still scheduled render work on a hidden
     // 160 Hz window. Hold the rendered values and detach the clock tree until
     // the player is visible again. No per-frame handlers or bitmap snapshots.
+    private Storyboard? _ambientClock;
     private TimeSpan? _hiddenAmbientTime;
+
+    private TranslateTransform Blob1Translate => AmbientBlobsLayer.Lights[0].Offset;
+    private TranslateTransform Blob2Translate => AmbientBlobsLayer.Lights[1].Offset;
+    private TranslateTransform Blob3Translate => AmbientBlobsLayer.Lights[2].Offset;
+    private TranslateTransform Blob4Translate => AmbientBlobsLayer.Lights[3].Offset;
 
     private void HoldAmbientOffsets(bool hold)
     {
@@ -8443,11 +8527,12 @@ public partial class MainWindow : Window
     private void DetachAmbientClock()
     {
         if (!_isLyricsViewOpen || _hiddenAmbientTime != null ||
-            Resources["AmbientGlowStoryboard"] is not Storyboard sb ||
+            _ambientClock is not { } sb ||
             sb.GetCurrentTime(this) is not TimeSpan time) return;
         _hiddenAmbientTime = time;
         HoldAmbientOffsets(true);
         sb.Remove(this);
+        _ambientClock = null;
     }
 
     private void RestoreAmbientClock()
@@ -8457,6 +8542,7 @@ public partial class MainWindow : Window
         _hiddenAmbientTime = null;
         HoldAmbientOffsets(false);
         if (!_isLyricsViewOpen) return;
+        _ambientClock = sb;
         sb.Begin(this, true);
         sb.SeekAlignedToLastTick(this, time, TimeSeekOrigin.BeginTime);
         SyncAmbientClock();
@@ -8464,8 +8550,7 @@ public partial class MainWindow : Window
 
     private void PauseAmbientMotion()
     {
-        if (Resources["AmbientGlowStoryboard"] is Storyboard sb)
-            sb.Pause(this);
+        _ambientClock?.Pause(this);
         _ambientPaused = true;
     }
 
@@ -8484,13 +8569,17 @@ public partial class MainWindow : Window
         if (_ambientPaused || !_settings.EnableAmbientMotion || _settings.UltraLowMemoryMode ||
             !SystemParameters.ClientAreaAnimation || _isInLowPowerBackground || _coverAnimationsSuspended ||
             _resizingWindow || !_player.IsPlaying || Look.LyricsBackdrop == "Solid")
-            sb.Pause(this);
+            _ambientClock?.Pause(this);
         else
         {
             // Motion may have been enabled after the lyrics view was opened.
-            if (sb.GetCurrentState(this) == ClockState.Stopped) sb.Begin(this, true);
-            sb.SetSpeedRatio(this, _backdropMotion.Speed);
-            sb.Resume(this);
+            if (_ambientClock == null)
+            {
+                _ambientClock = sb;
+                sb.Begin(this, true);
+            }
+            _ambientClock.SetSpeedRatio(this, _backdropMotion.Speed);
+            _ambientClock.Resume(this);
         }
     }
 
@@ -10218,19 +10307,15 @@ public partial class MainWindow : Window
             LyricsMeshImage2.Visibility = Visibility.Collapsed;
             LyricsMeshImage2.Opacity = 0.0;
         }
-        if (AmbientBlobsLayer != null)
-        {
-            AmbientBlobsLayer.Visibility = Look.LyricsBackdrop == "DominantBlur" ? Visibility.Visible : Visibility.Collapsed;
-            AmbientBlobsLayer.Opacity = 0.88;
-        }
-        // 流光氛围模式下关闭多余的全屏渐变叠层（色彩、暗角与动态压暗已预烘焙进纹理），仅保留 1:1 原像素微弱防色带噪点层
-        if (LyricsCoverScrimLayer != null)
-        {
-            LyricsCoverScrimLayer.Visibility = !LyricsAreLight && Look.LyricsBackdrop == "DominantBlur" ? Visibility.Visible : Visibility.Collapsed;
-            LyricsCoverScrimLayer.Opacity = 0.42;
-        }
-        if (LyricsCoverVignetteLayer != null)
-            LyricsCoverVignetteLayer.Visibility = Visibility.Collapsed;
+        bool flow = Look.LyricsBackdrop == "DominantBlur";
+        AmbientBlobsLayer.Visibility = flow ? Visibility.Visible : Visibility.Collapsed;
+        AmbientBaseLayer.Visibility = flow ? Visibility.Collapsed : Visibility.Visible;
+        LyricVeil.Visibility = flow ? Visibility.Collapsed : Visibility.Visible;
+        LyricsBackdropFeathers.Visibility = flow ? Visibility.Collapsed : Visibility.Visible;
+        LyricsItemsControl.OpacityMask = flow ? (Brush)Resources["FlowLyricsFade"] : null;
+        // A newly uncollapsed strip has no layout yet. Wait for its size before sampling.
+        if (flow) AlignLyricFeathers();
+        else if (_isLyricsViewOpen) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, AlignLyricFeathers);
         LyricsDitherLayer.Visibility = Look.LyricsBackdrop == "Solid" ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -10631,10 +10716,6 @@ public partial class MainWindow : Window
             Mesh2Scale.ScaleY = s2;
         }
         if (Mesh2Rotate != null) Mesh2Rotate.Angle = isFluid ? 120 : 0;
-        if (Blob1Scale != null) { Blob1Scale.ScaleX = 1.0; Blob1Scale.ScaleY = 1.0; }
-        if (Blob2Scale != null) { Blob2Scale.ScaleX = 1.0; Blob2Scale.ScaleY = 1.0; }
-        if (Blob3Scale != null) { Blob3Scale.ScaleX = 1.0; Blob3Scale.ScaleY = 1.0; }
-        if (Blob4Scale != null) { Blob4Scale.ScaleX = 1.0; Blob4Scale.ScaleY = 1.0; }
     }
 
     private void OnRhythmTick(object? sender, EventArgs e)
@@ -10728,7 +10809,7 @@ public partial class MainWindow : Window
         {
             if (_backdropMotion.Advance(hasFftFrame ? _vizFftBuffer : ReadOnlySpan<float>.Empty, dt) &&
                 _hiddenAmbientTime == null && !_isInLowPowerBackground &&
-                Resources["AmbientGlowStoryboard"] is Storyboard motion &&
+                _ambientClock is { } motion &&
                 motion.GetCurrentState(this) == ClockState.Active)
                 motion.SetSpeedRatio(this, _backdropMotion.Speed);
 
@@ -10750,10 +10831,7 @@ public partial class MainWindow : Window
                 double b2 = 1.0 + energy * 0.12 + 0.06 * Math.Cos(_fluidPhase * 0.52);
                 double b3 = 1.0 + energy * 0.10 + 0.05 * Math.Sin(_fluidPhase * 0.48 + 1.2);
                 double b4 = 1.0 + energy * 0.12 + 0.05 * Math.Cos(_fluidPhase * 0.58 + 2.1);
-                if (Blob1Scale != null) { Blob1Scale.ScaleX = b1; Blob1Scale.ScaleY = b1; }
-                if (Blob2Scale != null) { Blob2Scale.ScaleX = b2; Blob2Scale.ScaleY = b2; }
-                if (Blob3Scale != null) { Blob3Scale.ScaleX = b3; Blob3Scale.ScaleY = b3; }
-                if (Blob4Scale != null) { Blob4Scale.ScaleX = b4; Blob4Scale.ScaleY = b4; }
+                AmbientBlobsLayer.FollowBeat(b1, b2, b3, b4, dt);
             }
         }
 

@@ -6,5 +6,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
     <Compile Include="$(MSBuildThisFileDirectory)AppearanceChecks.cs"/>
+    <Compile Include="$(MSBuildThisFileDirectory)PlaylistMotionChecks.cs"/>
+    <Compile Include="$(MSBuildThisFileDirectory)ArtistAlbumsChecks.cs"/>
   </ItemGroup>
 </Project>

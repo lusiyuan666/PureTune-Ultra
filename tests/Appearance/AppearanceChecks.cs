@@ -1137,6 +1137,8 @@ public partial class MainWindow
         CheckQualityIcon(BigQualityMark, "原音");
         Console.WriteLine("PASS recent local and cloud fixtures, shared HQ/SQ vectors, local fallback, plus menu");
         CheckPlaylistCoverSwitch(pump);
+        CheckPlaylistMotion(pump);
+        CheckArtistAlbums();
         CheckDeviceLayout(pump, click, shot);
         _activeViewKey="daily_recommend";
         UpdateNavIndicators();
@@ -1491,8 +1493,44 @@ public partial class MainWindow
         Console.WriteLine("PASS skin tabs, ink, backdrop separation, cover switch, cancel, apply, migration");
     }
 
+    private static void CheckFlowField()
+    {
+        var field = new Helpers.FlowBackdrop();
+        field.Lights[0].Tint.Color = Color.FromArgb(205, 215, 60, 132);
+        field.Lights[1].Tint.Color = Color.FromArgb(185, 60, 82, 230);
+        field.Lights[2].Tint.Color = Color.FromArgb(170, 238, 143, 73);
+        field.Lights[3].Tint.Color = Color.FromArgb(155, 190, 65, 215);
+        const int width = Helpers.FlowBackdrop.Columns;
+        const int height = Helpers.FlowBackdrop.Rows;
+        foreach (var tone in new[] { Color.FromRgb(16, 12, 23), Colors.White })
+        {
+            field.BaseTone.Color = tone;
+            int[] frame = field.PaintField().ToArray();
+            AssertLook(field.PaintField().SequenceEqual(frame), "stationary flow grain changed");
+            int steepest = 0;
+            for (int i = width; i < width * height; i++)
+            {
+                for (int shift = 0; shift <= 16; shift += 8)
+                {
+                    int level = (frame[i] >> shift) & 255;
+                    steepest = Math.Max(steepest, Math.Abs(level - ((frame[i-width] >> shift) & 255)));
+                    if (i % width != 0)
+                        steepest = Math.Max(steepest, Math.Abs(level - ((frame[i-1] >> shift) & 255)));
+                }
+            }
+            AssertLook(steepest <= 5 && steepest > 0, $"flow field discontinuity {steepest}");
+            field.Lights[0].Offset.X = 116;
+            AssertLook(!field.PaintField().SequenceEqual(frame), "flow not following the storyboard");
+            field.Lights[0].Offset.X = 0;
+            field.FollowBeat(1.1, .96, 1.08, 1.04, .02);
+            AssertLook(!field.PaintField().SequenceEqual(frame), "flow not following the beat");
+            Console.WriteLine($"PASS Gaussian flow tone={tone} peakStep={steepest} stable grain, motion and beat");
+        }
+    }
+
     private void CheckBackdropPipeline(Action<int> pump)
     {
+        CheckFlowField();
         foreach (double scale in new[]{1d, 1.25, 1.5, 1.75, 2d})
         {
             var tile = BackdropDither.ScreenBrush(new DpiScale(scale,scale));
