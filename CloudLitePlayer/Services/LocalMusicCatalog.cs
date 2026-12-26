@@ -20,7 +20,18 @@ internal sealed class LocalGroup(string key, string name, string subtitle, strin
     public bool IsArtist { get; } = artist;
     public string Initial => System.Globalization.StringInfo.GetNextTextElement(Name);
     public string? Art => IsArtist ? _avatar : Songs[0].CoverUrl;
-    public double SlotWidth { get; set; }
+    private static readonly PropertyChangedEventArgs SlotChanged = new(nameof(SlotWidth));
+    private double _slotWidth;
+    public double SlotWidth
+    {
+        get => _slotWidth;
+        set
+        {
+            if (_slotWidth == value) return;
+            _slotWidth = value;
+            PropertyChanged?.Invoke(this, SlotChanged);
+        }
+    }
     private string? _avatar;
     public void SetAvatar(string url)
     {

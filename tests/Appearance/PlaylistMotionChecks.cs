@@ -131,5 +131,158 @@ public partial class MainWindow
         AssertLook(VirtualizingPanel.GetCacheLength(TracksListBox) == normalCache,
             "playlist prefetch policy leaked into the next page");
         Console.WriteLine("PASS playlist motion, warm row reuse, selection isolation, cache restoration and rapid navigation");
+
+        // Search first removes the source, then awaits the songs and artists.
+        // Rapid queries must keep the empty pane inert and stop reusing on timeout.
+        TracksListBox.ReplaceTracks(Samples(2500));
+        TracksListBox.UpdateLayout();
+        pump(120);
+        HashSet<ListBoxItem> SearchContainers() => Enumerable.Range(0, TracksListBox.Items.Count)
+            .Select(i => TracksListBox.ItemContainerGenerator.ContainerFromIndex(i)).OfType<ListBoxItem>().ToHashSet();
+        var searchRows = SearchContainers();
+        TracksListBox.SelectedIndex = 1;
+        TracksListBox.PreparePlaylistSwitch(waitForResults: true);
+        pump(60);
+        TracksListBox.PreparePlaylistSwitch(waitForResults: true);
+        pump(60);
+        AssertLook(TracksListBox.Items.Count == 0 && TracksListBox.SelectedIndex == -1 &&
+            VirtualizingPanel.GetCacheLength(TracksListBox) == normalCache, "pending search retained selection or altered cache");
+        TracksListBox.ReplaceTracks(Samples(2600));
+        TracksListBox.UpdateLayout();
+        AssertLook(SearchContainers().Overlaps(searchRows), "fast search discarded all cleared containers");
+        pump(120);
+        searchRows = SearchContainers();
+        TracksListBox.PreparePlaylistSwitch(waitForResults: true);
+        pump(585);
+        TracksListBox.ReplaceTracks(Samples(2700));
+        TracksListBox.UpdateLayout();
+        AssertLook(!SearchContainers().Overlaps(searchRows), "old search retained containers beyond timeout");
+
+        // Keep the entire source available to the keyboard and scrollbar while
+        // tall displays are still building their first few rows.
+        var songs = Samples(3000);
+        TracksListBox.ReplaceTracks(songs);
+        TracksListBox.StageViewport(1000);
+        viewer.ScrollToTop();
+        UpdateLayout();
+        AssertLook(TracksListBox.Items.Count == songs.Count, "staging truncated ItemsSource");
+        viewer.ScrollToVerticalOffset(480);
+        pump(130);
+        double height = panel.ViewportHeight;
+        AssertLook(panel.DisplayedOffset >= 479 && height > 0 &&
+            Math.Abs(height - panel.ActualHeight + panel.PlayerInset) < 2,
+            "scroll failed to restore the entire viewport");
+        // Check both sides of a layout rebase. Rendering must cover the
+        // viewport even when the direction changes before the next tick.
+        double step = Math.Min(105, height * .24);
+        foreach (double delta in new[] { step, step * 1.5, step * .5, -step, -step * 1.5, 0 })
+        {
+            double offset = 480 + delta;
+            panel.Display(offset, settle: false);
+            UpdateLayout();
+            double covered = 0;
+            foreach (var row in panel.Children.OfType<ListBoxItem>().Where(r => r.IsVisible)
+                .OrderBy(r => r.TransformToAncestor(panel).Transform(new Point()).Y))
+            {
+                if (TracksListBox.ItemContainerGenerator.IndexFromContainer(row) < 0) continue;
+                double top = row.TransformToAncestor(panel).Transform(new Point()).Y;
+                AssertLook(top <= covered + 1, $"wheel left a gap at {covered} (next row at {top})");
+                covered = Math.Max(covered, top + row.ActualHeight);
+                if (covered >= height - 1) break;
+            }
+            AssertLook(covered >= height - 1 && Math.Abs(panel.DisplayedOffset - offset) < 1,
+                $"wheel viewport {covered}/{height} at {panel.DisplayedOffset}/{offset}");
+        }
+        panel.Stop();
+        UpdateLayout();
+        bool collapsed = _isSidebarCollapsed;
+        var originalMode = ScrollViewer.GetVerticalScrollBarVisibility(TracksListBox);
+        var previousWidth = TracksListBox.ActualWidth;
+        SetSidebarCollapsed(!collapsed, animate: true);
+        pump(115);
+        SetSidebarCollapsed(collapsed, animate: true);
+        pump(535);
+        UpdateLayout();
+        AssertLook(!_isSidebarAnimating && !_reservedTrackScrollBar && _resizingCells.Count == 0 &&
+            ScrollViewer.GetVerticalScrollBarVisibility(TracksListBox) == originalMode &&
+            Math.Abs(previousWidth - TracksListBox.ActualWidth) < 1.1, "sidebar reversal left an intermediate track layout");
+        SetSidebarCollapsed(!collapsed, animate: true);
+        pump(75);
+        SetSidebarCollapsed(collapsed, animate: false);
+        UpdateLayout();
+        AssertLook(!_isSidebarAnimating && !_reservedTrackScrollBar && _resizingCells.Count == 0 &&
+            ScrollViewer.GetVerticalScrollBarVisibility(TracksListBox) == originalMode, "instant sidebar reset retained a scrollbar");
+        TracksListBox.StageViewport(1000);
+        TracksListBox.ReplaceTracks(new[] { live });
+        AssertLook(TracksListBox.TakeRevealDeadline() == 0, "filter inherited an old reveal");
+        pump(95);
+        AssertLook(TracksListBox.Items.Count == 1 && TracksListBox.Items[0] == live &&
+            panel.DisplayedOffset == 0, "short filter retained a stale scroll offset");
+
+        // The same display names can be links to different artists.
+        var credits = new TextBlock();
+        var a = new TrackItem { ArtistList = [new() { Name = "A", Id = 11 }, new() { Name = "B", Id = 12 }] };
+        var b = new TrackItem { ArtistList = [new() { Name = "A", Id = 21 }, new() { Name = "C", Id = 22 }] };
+        SetArtistNames(credits, a);
+        var firstLink = credits.Inlines.FirstInline;
+        SetArtistNames(credits, b);
+        string Names() => string.Concat(credits.Inlines.OfType<System.Windows.Documents.Run>().Select(run => run.Text));
+        AssertLook(firstLink == credits.Inlines.FirstInline && Names() == "A / C" &&
+            ReferenceEquals(firstLink?.Tag, b.ArtistList[0]) &&
+            ReferenceEquals(credits.Inlines.LastInline?.Tag, b.ArtistList[1]), "stale collaborator links");
+        SetArtistNames(credits, new TrackItem { ArtistList = [new() { Name = " " }, new() { Name = "D" }] });
+        AssertLook(Names() == "D" && credits.Inlines.Count == 1, "skipped artist left a separator");
+        SetArtistNames(credits, null);
+        AssertLook(credits.Inlines.Count == 0, "links survived an empty DataContext");
+
+        var label = new TextBlock { Text = new string('W', 26), TextTrimming = TextTrimming.CharacterEllipsis };
+        var cell = new Helpers.TrackTextSlot { Child = label };
+        double MeasureCell(double width)
+        {
+            cell.Measure(new Size(width, 32));
+            cell.Arrange(new Rect(0, 0, width, 32));
+            return label.ActualWidth;
+        }
+        double natural = MeasureCell(900);
+        AssertLook(natural > 100 && natural < 890 && MeasureCell(90) <= 90.1 &&
+            Math.Abs(MeasureCell(710) - natural) < 1, "trimmed text failed to expand");
+        cell.Width = 710;
+        cell.Height = 32;
+        cell.Opacity = 0;
+        RootGrid.Children.Add(cell);
+        try
+        {
+            UpdateLayout();
+            label.Text = "A";
+            UpdateLayout();
+            AssertLook(label.ActualWidth < 40, "changing a cell kept the old width");
+        }
+        finally { RootGrid.Children.Remove(cell); }
+
+        // Loading a cover at 150% sends Image.DpiChanged through the window.
+        // It must not rebuild the shared resource or touch other controls.
+        var brush = Resources["ScreenDither"];
+        var cover = new Image { Width = 1, Height = 1, Source = ((ImageBrush)brush).ImageSource };
+        RootGrid.Children.Add(cover);
+        try
+        {
+            UpdateLayout();
+            AssertLook(ReferenceEquals(brush, Resources["ScreenDither"]), "cover invalidated window dither");
+        }
+        finally { RootGrid.Children.Remove(cover); }
+        var bars = new Helpers.PlaybackBars { Fill = Brushes.Red, Playing = true, HorizontalAlignment = HorizontalAlignment.Left };
+        RootGrid.Children.Add(bars);
+        try
+        {
+            UpdateLayout();
+            var initial = bars.DesiredSize;
+            pump(130);
+            bars.Playing = false;
+            UpdateLayout();
+            AssertLook(initial == bars.DesiredSize && Math.Abs(initial.Width - 12.4) < 1 &&
+                Math.Abs(initial.Height - 13) < 1, "playback bars changed the row size");
+        }
+        finally { RootGrid.Children.Remove(bars); }
+        Console.WriteLine("PASS scroll during reveal, filter reset, collaborator links, cell trim, cover DPI and playback bars");
     }
 }

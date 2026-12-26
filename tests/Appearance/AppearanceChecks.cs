@@ -49,7 +49,13 @@ internal static class AppearanceChecks
 public partial class MainWindow
 {
     // Skip production tray, hotkey and SMTC registration in the isolated test host.
-    protected override void OnSourceInitialized(EventArgs e) { }
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        // Match the real window's initial DPI setup without registering OS hooks.
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        ApplyTextDpi(dpi);
+        ApplyAntiBandingDither(dpi);
+    }
     private static void AssertLook(bool ok, string name)
     {
         if (!ok) throw new InvalidOperationException(name);
@@ -1119,12 +1125,43 @@ public partial class MainWindow
             CheckQualityIcon(BigQualityMark, expected);
         }
         _settings.QQQuality=saveQ;
-        click(MiniAddBtn);
-        pump(60);
-        click(MiniCollectBtn);
-        pump(80);
-        AssertLook(AddToPlaylistPopup.IsOpen && !MiniAddCard.IsVisible && ReferenceEquals(song,_editSong),"playlist submenu");
-        AddToPlaylistPopup.IsOpen=false;
+        var sourceBeforePicker = _settings.ActiveSource;
+        var destinations = Enumerable.Range(60001, 120).Select(id => new PlaylistItem
+        {
+            Source = song.Source, Id = id, Name = $"选择歌单 {id}",
+            IsMine = true, ExternalId = id.ToString(), ExternalKind = 1
+        }).ToArray();
+        try
+        {
+            _settings.ActiveSource = song.Source;
+            foreach (var playlist in destinations) _createdPlaylists.Add(playlist);
+            click(MiniAddBtn);
+            pump(80);
+            click(MiniCollectBtn);
+            pump(220);
+            AssertLook(AddToPlaylistPopup.IsOpen && !MiniAddCard.IsVisible && ReferenceEquals(song, _editSong),
+                "playlist submenu");
+            var destinationScroll = FindDescendant<ScrollViewer>(AddToPlaylistList)!;
+            var destinationRows = FindDescendant<VirtualizingStackPanel>(AddToPlaylistList)!;
+            int realized = VisualTreeHelper.GetChildrenCount(destinationRows);
+            AssertLook(AddToPlaylistList.Items.Count >= destinations.Length && realized is > 0 and < 30,
+                $"playlist picker realized {realized} rows for {AddToPlaylistList.Items.Count} destinations");
+            destinationScroll.ScrollToBottom();
+            pump(165);
+            AssertLook(destinationScroll.VerticalOffset > 3000 &&
+                       AddToPlaylistList.ItemContainerGenerator.ContainerFromIndex(AddToPlaylistList.Items.Count - 1)
+                           is FrameworkElement { DataContext: PlaylistItem last } && last == destinations[^1],
+                "playlist picker did not reach the last destination");
+            ShowSongDestinations();
+            pump(165);
+            AssertLook(destinationScroll.VerticalOffset == 0, "stale destination offset");
+        }
+        finally
+        {
+            AddToPlaylistPopup.IsOpen = false;
+            foreach (var playlist in destinations) _createdPlaylists.Remove(playlist);
+            _settings.ActiveSource = sourceBeforePicker;
+        }
         CheckNeteaseGrades(click, pump);
         CheckQualityHandoff(pump);
         _player.SetQueueAndSelect([local],local);
@@ -1138,7 +1175,7 @@ public partial class MainWindow
         Console.WriteLine("PASS recent local and cloud fixtures, shared HQ/SQ vectors, local fallback, plus menu");
         CheckPlaylistCoverSwitch(pump);
         CheckPlaylistMotion(pump);
-        CheckArtistAlbums();
+        CheckArtistAlbums(pump);
         CheckDeviceLayout(pump, click, shot);
         _activeViewKey="daily_recommend";
         UpdateNavIndicators();
@@ -1196,6 +1233,33 @@ public partial class MainWindow
         ForgetAccount(MusicSource.QQ);
         AssertLook(!queueCopy.IsLiked && !PlayerTrackLiked(queueCopy) && MiniLikeLabel.Text == "添加到我喜欢",
             "account logout retained the queue's heart");
+        // Reuse the popup and its virtualizing viewer. Replacing the results
+        // alone used to leave the first page at the old scroll offset.
+        click(QueueBtn);
+        pump(610);
+        click(QueueAddButton);
+        pump(350);
+        var pickScroll = FindDescendant<ScrollViewer>(QueueCandidates)!;
+        AssertLook(pickScroll.ScrollableHeight > 0, "queue picker needs multiple pages");
+        pickScroll.ScrollToBottom();
+        pump(170);
+        AssertLook(pickScroll.VerticalOffset > 0, "queue picker scrolling");
+        QueueFilter.Text = "测试歌曲";
+        pump(155);
+        AssertLook(QueueCandidates.Items.Count > 20 && pickScroll.VerticalOffset == 0,
+            "queue search retained a stale position");
+        pickScroll.ScrollToBottom();
+        pump(155);
+        AddToPlaylistPopup.IsOpen = false;
+        pump(220);
+        if (!_isQueueOpen) { click(QueueBtn); pump(510); }
+        click(QueueAddButton);
+        pump(312);
+        AssertLook(QueueFilter.Text.Length == 0 && QueueCandidates.Items.Count > 20 && pickScroll.VerticalOffset == 0,
+            "reopening queue picker retained a stale position");
+        AddToPlaylistPopup.IsOpen = false;
+        pump(215);
+        if (_isQueueOpen) { click(QueueBtn); pump(522); }
         _player.SetQueueAndSelect(rows,song);
         click(QueueBtn);
         pump(730);
@@ -1950,6 +2014,9 @@ public partial class MainWindow
         {
             ChangeLook(normal with { Mode=m,Glass=g,Background=bg, Accent="Cover", Blur=80, Rim=130, Tint="Cover" });
             var accentColor = ((System.Windows.Media.SolidColorBrush)FindResource("ThemeAccentBrush")).Color;
+            AssertLook(Application.Current.Resources.MergedDictionaries.Count(d => d.Contains("ThemeAccentBrush")) == 1 &&
+                Resources.MergedDictionaries.Count(d => d.Contains("GlassDitherVisibility")) == 1 &&
+                Resources.MergedDictionaries.Count(d => d.Contains("LyricInk")) == 1, "palette replacement leaked dictionaries");
             foreach (var key in new[] { "ThemePlayingFill", "ThemePlayingEdge", "ThemeCardHoverEdge" })
             {
                 var tint = ((System.Windows.Media.SolidColorBrush)FindResource(key)).Color;
@@ -2175,6 +2242,29 @@ public partial class MainWindow
         AssertLook(MainShellGrid.IsVisible && !_isLyricsViewOpen && !ImmersiveLyricsLayer.IsVisible && !VolumeCard.IsVisible,"transition");
         AssertLook(MainShellGrid.CacheMode == null && _lyricsShellCache == null, "release home cache after reversed transitions");
         Console.WriteLine("PASS rapid switching, animated close and home cache release");
+
+        // Simulate a partly prepared queue at exactly the point of lyric entry.
+        // It must neither expand synchronously nor stay height-limited on return.
+        if (FastForeground && !_settings.UltraLowMemoryMode)
+        {
+            _queueWarmup?.Stop();
+            EndQueueFill();
+            QueueOverlay.Visibility = Visibility.Hidden;
+            BeginQueueFill();
+            var pausedFill = _queueFillTimer;
+            OpenLyricsView_Click(this, new RoutedEventArgs());
+            Pump(450);
+            AssertLook(pausedFill != null && !pausedFill.IsEnabled && QueueListBox.MaxHeight == 56 &&
+                _queueFillTimer == pausedFill, "hidden queue expanded during lyric entry");
+            CloseLyricsView_Click(this, new RoutedEventArgs());
+            Pump(340);
+            AssertLook(_lyricsBound && ReferenceEquals(LyricsItemsControl.ItemsSource, _lyrics) &&
+                _initialLyricPlacement && !_wordClock.IsRendering, "warm exit lost the viewport or kept animating");
+            for (int i = 0; i < 40 && _queueFillTimer != null; i++) Pump(50);
+            AssertLook(_queueFillTimer == null && double.IsPositiveInfinity(QueueListBox.MaxHeight),
+                "queue did not complete after closing lyrics");
+            Console.WriteLine("PASS queue preparation pauses on lyric entry and resumes at idle");
+        }
 
         _lyrics = Enumerable.Range(0,350).Select(i => new LyricLine
         {

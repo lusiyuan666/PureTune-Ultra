@@ -258,8 +258,6 @@ public partial class MainWindow
         bool returning = PlaylistConfirmation.Visibility == Visibility.Visible;
         PlaylistConfirmation.Visibility = Visibility.Collapsed;
         SongDestinationSlot.Visibility = Visibility.Visible;
-        PlaylistDestinations.Visibility = Visibility.Visible;
-        PlaylistDestinations.ScrollToHome();
         AddToPlaylistEmptyText.Visibility = AddToPlaylistList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_editSong is { } song) SetupDestinations(false, [song], false);
         if (AddToPlaylistPopup.IsOpen)
@@ -284,7 +282,7 @@ public partial class MainWindow
         CancelDestinationLoad();
         SongDestinationSlot.Visibility = Visibility.Collapsed;
         SongCross.Visibility = Visibility.Collapsed;
-        PlaylistDestinations.Visibility = AddToPlaylistEmptyText.Visibility = Visibility.Collapsed;
+        AddToPlaylistEmptyText.Visibility = Visibility.Collapsed;
         PlaylistConfirmation.Visibility = Visibility.Visible;
         PlaylistConfirmationText.Text = _movingSong
             ? $"确认将《{_editSong.Name}》从{TargetName(_editSource)}移动到「{_editTarget?.Name}」？"

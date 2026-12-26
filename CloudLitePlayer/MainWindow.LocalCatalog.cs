@@ -134,6 +134,8 @@ public partial class MainWindow
             else HideHeroCover();
             ReplaceCurrentTracks(visible);
             UpdateLocalMusicVisibility();
+            if (reveal && page.Offset <= 0 && !PlaybackVisualsSuspended)
+                (page.IsGrid ? LocalCards : TracksListBox).StageViewport(36);
             if (page.Offset > 0 || reveal)
             {
                 await Dispatcher.InvokeAsync(() =>
@@ -267,7 +269,18 @@ public partial class MainWindow
         double space = Math.Max(140, (LocalCards.ActualWidth > 0 ? LocalCards.ActualWidth : TrackListView.ActualWidth) - 18);
         int columns = Math.Clamp((int)(space / 156), 1, 8);
         double slot = Math.Floor(space / columns);
-        if (resizing && columns == _cardColumns && slot == _cardSlot) return;
+        // Within one column count only the slot width changes. Keep the
+        // realized buttons, their focus, image requests and scroll anchor.
+        if (resizing && columns == _cardColumns && LocalCards.ItemsSource is LocalGroup[][] rows)
+        {
+            if (slot != _cardSlot)
+            {
+                _cardSlot = slot;
+                foreach (var row in rows)
+                    foreach (var card in row) card.SlotWidth = slot;
+            }
+            return;
+        }
         _cardColumns = columns;
         _cardSlot = slot;
         string search = LocalMusicCatalog.Key(keyword ?? "");

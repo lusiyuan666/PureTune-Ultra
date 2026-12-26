@@ -293,9 +293,14 @@ internal static class LargeTypeChecks
         w.ChooseLyricsFont.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         for (int i=0;i<100 && w.FontChoiceList.Items.Count==0;i++) await Task.Delay(30);
         Must(w.FontChoiceList.Items.Count>3,"font chooser empty");
+        int totalChoices=w.FontChoiceList.Items.Count;
+        w.FontSearch.Text="no-matching-font-1266";
         w.FontSearch.Text="思源黑体";
-        Must(w.FontChoiceList.Items.Count>0,"search bundled font");
+        for (int i=0;i<50 && w.FontChoiceList.Items.Count==totalChoices;i++) await Task.Delay(30);
+        Must(w.FontChoiceList.Items.Count>0 && w.FontChoiceList.Items.Count<totalChoices,"search final filter");
         w.FontSearch.Text="";
+        for (int i=0;i<50 && w.FontChoiceList.Items.Count!=totalChoices;i++) await Task.Delay(30);
+        Must(w.FontChoiceList.Items.Count==totalChoices,"clear font search");
         Layout((FrameworkElement)w.Content,920,600);
         Must(w.FontChoiceList.ActualWidth>100 && w.FontChoiceList.ActualHeight>0,"font chooser layout");
         var panel = w.FontSettingsSection;

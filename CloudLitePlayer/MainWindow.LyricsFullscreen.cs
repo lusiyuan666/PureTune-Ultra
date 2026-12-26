@@ -43,6 +43,10 @@ public partial class MainWindow
             return;
 
         _beforeLyricsFullscreen = new(bounds, WindowChrome.GetWindowChrome(this), WindowStyle, ResizeMode, MinWidth, MinHeight);
+        // A Hidden shell is still measured. Do not realize another screen
+        // of playlist rows under the opaque fullscreen lyric layer.
+        if (MainShellGrid.Visibility == Visibility.Hidden)
+            MainShellGrid.Visibility = Visibility.Collapsed;
         WindowChrome.SetWindowChrome(this, null);
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -81,6 +85,8 @@ public partial class MainWindow
             }
         }
         PositionWindow(new WindowInteropHelper(this).Handle, bounds);
+        if (MainShellGrid.Visibility == Visibility.Collapsed)
+            MainShellGrid.Visibility = Visibility.Hidden;
         UpdateLyricsFullscreenControls();
     }
 

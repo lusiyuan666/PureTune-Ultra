@@ -54,17 +54,7 @@ public partial class MainWindow
     {
         var names = label.Inlines;
         bool player = label == MiniArtistText;
-        // Most recycled rows show one linked artist. Keep the styled Run
-        // and its handler, but always replace its click target, even for a
-        // name shared by two different artists.
-        if (!player && track?.ArtistList is [{ } only] && !string.IsNullOrWhiteSpace(only.Name) &&
-            names.FirstInline is Run { Tag: ArtistRef, NextInline: null } existing)
-        {
-            existing.Tag = only;
-            var text = only.Name.ReplaceLineEndings(" ");
-            if (existing.Text != text) existing.Text = text;
-            return;
-        }
+        if (!player && track != null && RefreshArtistLinks(names, track)) return;
         names.Clear();
         if (track == null) return;
         var link = player ? null : (Style)FindResource("ListArtistLink");
@@ -83,6 +73,27 @@ public partial class MainWindow
         }
         if (names.Count == 0 && !string.IsNullOrWhiteSpace(track.Artists))
             names.Add(new Run(track.Artists.ReplaceLineEndings(" ")));
+    }
+
+    // A recycled row can receive both DataContextChanged and Loaded. Preserve
+    // each Run and separator when the number of links still matches, even
+    // for collaborations. A display name alone never identifies a link.
+    private static bool RefreshArtistLinks(InlineCollection names, TrackItem track)
+    {
+        if (names.FirstInline is not Run { Tag: ArtistRef } first) return false;
+        var artists = track.ArtistList;
+        if (artists.Count * 2 - 1 != names.Count) return false;
+        Inline? cursor = first;
+        foreach (var artist in artists)
+        {
+            if (artist == null || string.IsNullOrWhiteSpace(artist.Name)) continue;
+            if (cursor is not Run { Tag: ArtistRef } link) return false;
+            link.Tag = artist;
+            var text = artist.Name.ReplaceLineEndings(" ");
+            if (link.Text != text) link.Text = text;
+            cursor = link.NextInline?.NextInline;
+        }
+        return cursor == null;
     }
 
     private TrackItem? _miniAddTrack;

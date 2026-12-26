@@ -540,7 +540,11 @@ public partial class MainWindow
         if (!batch && (!AddToPlaylistPopup.IsOpen || double.IsNaN(SongDestinationSlot.Height)))
             SongDestinationSlot.Height = !allow ? double.NaN :
                 Math.Clamp((_createdPlaylists.Count - (from == null ? 0 : 1)) * 40, 120, 240);
-        (batch ? BatchDestinations : PlaylistDestinations).ScrollToTop();
+        if (host.Template?.FindName("DestinationScroll", host) is ScrollViewer scroll)
+        {
+            CancelWheelScroll(scroll);
+            scroll.ScrollToTop();
+        }
         host.Visibility = Visibility.Visible;
         host.IsEnabled = true;
         if (!_crossDestinations)

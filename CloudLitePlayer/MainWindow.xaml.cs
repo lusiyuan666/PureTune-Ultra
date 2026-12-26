@@ -445,6 +445,9 @@ public partial class MainWindow : Window
         LocationChanged += (_, _) => { if (!_inSizeMove) RefreshCurrentMonitorHz(); };
         DpiChanged += (_, args) =>
         {
+            // Image raises this routed event on its first measure, too. A new cover
+            // must not reconfigure the monitor or invalidate resources on the whole window.
+            if (!ReferenceEquals(args.OriginalSource, this)) return;
             ApplyTextDpi(args.NewDpi);
             AsyncImage.MonitorChanged();
             ApplyAntiBandingDither(args.NewDpi);
@@ -935,23 +938,21 @@ public partial class MainWindow : Window
 
     private void AnimateTrackListReveal()
     {
-        if (IsPlaylistView)
+        // Restore base values even when the skeleton is leaving or motion is off.
+        TracksListBox.Opacity = 1;
+        TracksListTranslate.Y = 0;
+        if (!SystemParameters.ClientAreaAnimation || PlaybackVisualsSuspended)
         {
-            // The skeleton leaves the list at opacity 0. Restore its base value before
-            // using a FillBehavior.Stop animation, including the reduced-motion path.
-            TracksListBox.Opacity = 1;
-            if (SystemParameters.ClientAreaAnimation && !PlaybackVisualsSuspended)
-            {
-                TracksListBox.BeginAnimation(OpacityProperty, CatalogMotion(0, 1, 410, 32));
-                TracksListTranslate.BeginAnimation(TranslateTransform.YProperty, CatalogMotion(18, 0, 520, 32));
-            }
+            TracksListBox.BeginAnimation(OpacityProperty, null);
+            TracksListTranslate.BeginAnimation(TranslateTransform.YProperty, null);
             return;
         }
-
-        var dur = TimeSpan.FromMilliseconds(260);
-
-        TracksListBox.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = SharedEaseOutQuart });
-        TracksListTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14.0, 0.0, dur) { EasingFunction = SharedEaseOutQuart });
+        bool playlist = IsPlaylistView;
+        const int leadInMs = 32;
+        TracksListBox.StageViewport(leadInMs);
+        TracksListBox.BeginAnimation(OpacityProperty, CatalogMotion(0, 1, playlist ? 410 : 320, leadInMs));
+        TracksListTranslate.BeginAnimation(TranslateTransform.YProperty, CatalogMotion(playlist ? 18 : 14, 0, playlist ? 520 : 365, leadInMs));
+        if (playlist) return;
 
         if (SearchArtistsSection.Visibility == Visibility.Visible)
         {
@@ -1614,6 +1615,16 @@ public partial class MainWindow : Window
         set => SetValue(SidebarDetailOpacityProperty, value);
     }
 
+    private readonly HashSet<TrackTextSlot> _resizingCells = [];
+    private bool _reservedTrackScrollBar;
+
+    internal bool DeferTrackTrim(TrackTextSlot cell)
+    {
+        if (!_isSidebarAnimating) return false;
+        _resizingCells.Add(cell);
+        return true;
+    }
+
     private void SetSidebarCollapsed(bool collapsed, bool animate)
     {
         _isSidebarCollapsed = collapsed;
@@ -1652,10 +1663,28 @@ public partial class MainWindow : Window
         _isSidebarAnimating = animate && Math.Abs(from - to) > 0.01;
         SetSidebarLiveGlassActive(NormalizedGlassIntensity == "High");
 
+        // Auto tries the full viewport first, then subtracts the scrollbar
+        // and measures every row again. While the sidebar moves, keep an
+        // already-visible scrollbar. Restore Auto even on a cancelled reversal.
+        if (_isSidebarAnimating && !_reservedTrackScrollBar && TracksListBox.IsVisible &&
+            ScrollViewer.GetVerticalScrollBarVisibility(TracksListBox) == ScrollBarVisibility.Auto &&
+            FindDescendant<ScrollViewer>(TracksListBox)?.ComputedVerticalScrollBarVisibility == Visibility.Visible)
+        {
+            _reservedTrackScrollBar = true;
+            TracksListBox.SetCurrentValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Visible);
+        }
+
         void Finish()
         {
             if (animGen != _sidebarAnimGen) return;
             _isSidebarAnimating = false;
+            if (_reservedTrackScrollBar)
+            {
+                _reservedTrackScrollBar = false;
+                TracksListBox.SetCurrentValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+            }
+            foreach (var cell in _resizingCells) cell.InvalidateMeasure();
+            _resizingCells.Clear();
             SidebarContainer.Width = to;
             SidebarLayoutSpacer.Width = to - WCollapsed;
             SidebarDetailOpacity = targetOpacity;
@@ -3093,11 +3122,23 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ArtistShowMoreAlbums_Click(object sender, RoutedEventArgs e)
+    private async void ArtistShowMoreAlbums_Click(object sender, RoutedEventArgs e)
     {
+        if (ArtistShowMoreAlbumsBtn.Visibility != Visibility.Visible) return;
         ArtistShowMoreAlbumsBtn.Visibility = Visibility.Collapsed;
-        foreach (var al in _currentArtistAllAlbums.Skip(_artistAlbums.Count))
-            _artistAlbums.Add(al);
+        var albums = _currentArtistAllAlbums;
+        // This grid lives inside the profile's ScrollViewer. Each new card
+        // realizes its template immediately. Let input and render run between
+        // small batches, and never append a previous artist's results.
+        while (ReferenceEquals(albums, _currentArtistAllAlbums) &&
+               ArtistProfileView.Visibility == Visibility.Visible && !_isReallyExiting)
+        {
+            int end = Math.Min(albums.Count, _artistAlbums.Count + 8);
+            for (int i = _artistAlbums.Count; i < end; i++) _artistAlbums.Add(albums[i]);
+            if (end == albums.Count) break;
+            await Task.Delay(16);
+            await Dispatcher.Yield(DispatcherPriority.Background);
+        }
     }
 
     private void AnimateArtistSectionIn(UIElement el, int delayMs = 0)
@@ -4079,7 +4120,8 @@ public partial class MainWindow : Window
             return;
         }
         _allTracksInView = _currentTracks = [];
-        TracksListBox.ItemsSource = _currentTracks;
+        if (_settings.UltraLowMemoryMode) TracksListBox.ReplaceTracks(_currentTracks);
+        else TracksListBox.PreparePlaylistSwitch(waitForResults: true);
         BeginTrackListSkeleton(includeArtistStrip: true);
         int loadingGen = BeginLoading("正在搜索...");
         try
@@ -4531,9 +4573,16 @@ public partial class MainWindow : Window
         if (_onlyImports && _openOwner is { } owner && Viewing(owner))
             visible = visible.Where(t => t.IsImported).ToList();
         _currentTracks = visible;
+        // WPF may still realize a collapsed list during ScrollToTop and
+        // UpdateLayout. Card views already have their own ItemsSource.
+        if (BrowsingLocalCards)
+        {
+            TracksListBox.ReplaceTracks(Array.Empty<TrackItem>());
+            return;
+        }
         // 一次 Reset，而不是 Clear+Add 上千次
-        TracksListBox.ItemsSource = _cloudView != null && _allTracksInView == _cloudView.Tracks
-            ? _cloudRows = new ObservableCollection<TrackItem>(visible) : (System.Collections.IEnumerable)visible;
+        TracksListBox.ReplaceTracks(_cloudView != null && _allTracksInView == _cloudView.Tracks
+            ? _cloudRows = new ObservableCollection<TrackItem>(visible) : (System.Collections.IEnumerable)visible);
     }
 
     #endregion
@@ -6965,7 +7014,12 @@ public partial class MainWindow : Window
         _isLyricsViewOpen = true;
         if (IsDesktopLyricsEnabled) CheckDesktopVisibility();
         EnsureHdrScene();
-        EndQueueFill();
+        // Restoring MaxHeight on a partly warmed list forces a complete
+        // queue layout inside the synchronous first lyric placement.
+        // Keep its current viewport until the shell returns or the user
+        // actually opens the queue. Background cleanup still releases it.
+        _queueWarmup?.Stop();
+        _queueFillTimer?.Stop();
         SetFlowPaused(true);
         int animGen = ++_lyricsTransitionGeneration;
         if (BigCoverImage.Source == null)
@@ -7004,7 +7058,7 @@ public partial class MainWindow : Window
         AnimateLyricsLayer(animGen, () =>
         {
             if (!_isInLowPowerBackground)
-                MainShellGrid.Visibility = Visibility.Hidden;
+                MainShellGrid.Visibility = InactiveShellVisibility;
 
             UpdateChorusMarkerPositions();
             if (!_browsingLyrics && _activeLyricIndex >= 0)
@@ -7181,13 +7235,13 @@ public partial class MainWindow : Window
         EndLyricBrowse(recenter: false);
         if (leavingBrowse) RefreshLyricDepth();
         SetCoverQueue(false, animate: false);
-        if (!_isInLowPowerBackground)
-            MainShellGrid.Visibility = Visibility.Visible;
         CurrentTimeText.Text = BigCurrentTimeText.Text;
         MiniProgressFill?.SetRatio(_currentProgressRatio);
-        // 恢复窗口边界可能同步触发合成，先让主页准备好。
+        // Keep the lyrics opaque until the shell can be laid out at its windowed size.
         ExitLyricsFullscreen();
         if (animGen != _lyricsTransitionGeneration) return;
+        if (!_isInLowPowerBackground)
+            MainShellGrid.Visibility = Visibility.Visible;
         ScheduleQueueWarmup();
         if (_isCoverFocusMode)
             SetCoverFocusMode(false, animate: false);
@@ -7212,7 +7266,7 @@ public partial class MainWindow : Window
             BigCoverContainer.CacheMode = null;
             BigCoverPrevImage.Source = null;
             BigCoverImage.Source = MiniCoverImage.Source;
-            DropHiddenLyrics();
+            FinishLyricsExit(leavingBrowse);
             QueueViewWarmup();
         });
     }
@@ -7286,7 +7340,7 @@ public partial class MainWindow : Window
 
     private void ApplyShellTextContrast(bool isLight, Color accent, bool isPureNeutral = true)
     {
-        var res = Application.Current.Resources;
+        var res = new ResourceDictionary();
         res["ThemeAccentInk"] = Luma(accent) > .22 ? Brushes.Black : Brushes.White;
         res["ThemeAccentBrush"] = FreezeBrush(accent);
         res["ThemeAccentSoftBrush"] = FreezeBrush(Color.FromArgb(isLight ? (byte)20 : (byte)36, accent.R, accent.G, accent.B));
@@ -7332,6 +7386,7 @@ public partial class MainWindow : Window
         var secondary = (Brush)res["ThemeTextSecondary"];
         res["TextPrimaryBrush"] = primary;
         res["TextSecondaryBrush"] = secondary;
+        ReplacePalette(Application.Current.Resources, "ThemeAccentBrush", res);
         Foreground = primary;
         UpdateThemeCardHighlights();
         UpdateFadePresetVisuals();
@@ -8948,6 +9003,9 @@ public partial class MainWindow : Window
             && FullyCovers(bounds, cover) ? foreground : IntPtr.Zero;
     }
 
+    // Keep the playlist at its windowed layout even across minimize / tray restore in F11.
+    private Visibility InactiveShellVisibility => IsLyricsFullscreen ? Visibility.Collapsed : Visibility.Hidden;
+
     private void UpdateLowPowerBackgroundState()
     {
         bool shouldSleep = WindowState == WindowState.Minimized || _isHiddenToTray;
@@ -8971,7 +9029,7 @@ public partial class MainWindow : Window
             PauseAmbientMotion();
 
             // 最小化或隐藏时停用实时玻璃采样，遮挡状态不走这条路径。
-            MainShellGrid.Visibility = Visibility.Hidden;
+            MainShellGrid.Visibility = InactiveShellVisibility;
 
             // Preserve the hot playlist when quick switching in Extreme.
             if (_settings.AutoBackgroundSaver) _playlistMemoryCache.Clear();
@@ -8992,7 +9050,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            MainShellGrid.Visibility = _isLyricsViewOpen ? Visibility.Hidden : Visibility.Visible;
+            MainShellGrid.Visibility = _isLyricsViewOpen ? InactiveShellVisibility : Visibility.Visible;
             if (showDesktopLyrics && _desktopLyricsWindow?.IsVisible == true)
                 _desktopLyricsWindow.EnsureTopmostNoActivate();
             UpdateFullscreenProportions();
@@ -9536,19 +9594,21 @@ public partial class MainWindow : Window
         }
         var outline = (Brush)FindResource("ThemeBorderBrush");
         var rim = off ? outline : GlassEdge("GlassRim");
-        Resources["GlassDitherVisibility"] = off || Look.Blur == 0 ? Visibility.Collapsed : Visibility.Visible;
-        Resources["GlassLensEdge"] = rim;
-        Resources["GlassReturnEdge"] = off ? Brushes.Transparent : GlassEdge("GlassReturn");
-        Resources["GlassLensFace"] = off ? FindResource("ThemeHoverBrush")
+        var glass = new ResourceDictionary();
+        glass["GlassDitherVisibility"] = off || Look.Blur == 0 ? Visibility.Collapsed : Visibility.Visible;
+        glass["GlassLensEdge"] = rim;
+        glass["GlassReturnEdge"] = off ? Brushes.Transparent : GlassEdge("GlassReturn");
+        glass["GlassLensFace"] = off ? FindResource("ThemeHoverBrush")
             : FreezeBrush(Color.FromArgb(clear ? (byte)14 : (byte)22, 255, 255, 255));
-        Resources["GlassDetailText"] = FreezeBrush(light ? Color.FromRgb(68, 67, 74) : Color.FromRgb(204, 204, 211));
-        Resources["GlassActionTrack"] = off ? FindResource("ThemeHoverBrush")
+        glass["GlassDetailText"] = FreezeBrush(light ? Color.FromRgb(68, 67, 74) : Color.FromRgb(204, 204, 211));
+        glass["GlassActionTrack"] = off ? FindResource("ThemeHoverBrush")
             : FreezeBrush(light ? Color.FromArgb(10, 0, 0, 0) : Color.FromArgb(12, 255, 255, 255));
-        Resources["RoamTint"] = light ? Tint(96, 125) : Tint(112, 140);
-        Resources["GlassPopupTint"] = light ? Tint(28, 51) : Tint(55, 86);
-        Resources["GlassSettingsGroup"] = off ? FindResource("ThemeSettingsCardBrush") : light ? Tint(36, 62) : Tint(46, 75);
-        Resources["GlassSettingsTile"] = off ? FindResource("ThemeSettingsBgBrush") : light ? Tint(40, 67) : Tint(60, 85);
+        glass["RoamTint"] = light ? Tint(96, 125) : Tint(112, 140);
+        glass["GlassPopupTint"] = light ? Tint(28, 51) : Tint(55, 86);
+        glass["GlassSettingsGroup"] = off ? FindResource("ThemeSettingsCardBrush") : light ? Tint(36, 62) : Tint(46, 75);
+        glass["GlassSettingsTile"] = off ? FindResource("ThemeSettingsBgBrush") : light ? Tint(40, 67) : Tint(60, 85);
 
+        ReplacePalette(Resources, "GlassDitherVisibility", glass);
         SetSidebarLensMaterial(off, clear);
         SetPlayerLiveGlassActive(clear);
         SetSidebarLiveGlassActive(clear);
@@ -11082,7 +11142,7 @@ public partial class MainWindow : Window
             EndQueueFill();
             return;
         }
-        if (!_inSizeMove && _globalSmoothScrolls.Count == 0 && !_isSidebarAnimating)
+        if (!DeferViewWarmup)
             QueueListBox.MaxHeight += 168;
     }
 
@@ -11108,7 +11168,7 @@ public partial class MainWindow : Window
             _queueWarmup.Tick += (_, _) =>
             {
                 _queueWarmup.Stop();
-                if (_inSizeMove || _globalSmoothScrolls.Count != 0 || _isSidebarAnimating)
+                if (DeferViewWarmup)
                     ScheduleQueueWarmup();
                 else
                     PrepareQueueView();
@@ -11124,6 +11184,7 @@ public partial class MainWindow : Window
         if (_isQueueOpen || _isLyricsViewOpen || _isReallyExiting || PlaybackVisualsSuspended ||
             !IsVisible || _settings.UltraLowMemoryMode || QueueOverlay.Visibility == Visibility.Visible)
             return;
+        _queueFillTimer?.Start();
         if (!_queueRowsDirty && QueueListBox.SelectedItem == _player.CurrentTrack &&
             QueueOverlay.Visibility == Visibility.Hidden) return;
         if (QueueListBox.ItemsSource == null && _player.Queue.Count > 6 && _queueFillTimer == null)

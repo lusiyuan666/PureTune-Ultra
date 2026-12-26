@@ -53,9 +53,14 @@ public partial class MainWindow
         QueuePicker.Visibility = Visibility.Visible;
         PlaylistActions.Visibility = SongMenuBody.Visibility = QueueRemoveAction.Visibility = QueueMenuActions.Visibility = Visibility.Collapsed;
         QueuePickerHeader.Text = (after == null ? "添加到队尾" : "插到这首歌之后") + " · 筛选当前页面歌曲";
-        QueueFilter.Clear();
-        FilterQueueCandidates();
-        Dispatcher.BeginInvoke(() => QueueFilter.Focus());
+        // Clear raises TextChanged synchronously. Avoid rebuilding the list twice
+        // when a previous picker left a search term behind.
+        if (QueueFilter.Text.Length == 0) FilterQueueCandidates();
+        else QueueFilter.Clear();
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (AddToPlaylistPopup.IsOpen && QueueFilter.IsVisible) QueueFilter.Focus();
+        });
     }
 
     private void QueueFilter_Changed(object sender, TextChangedEventArgs e)
@@ -71,6 +76,13 @@ public partial class MainWindow
             (text.Length == 0 || t.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ||
              t.Artists.Contains(text, StringComparison.OrdinalIgnoreCase))).ToList();
         QueueCandidates.ItemsSource = choices;
+        // The popup keeps its ListBox between invocations. A filter or a new
+        // source must start at its first result even after scrolling to the end.
+        if (FindDescendant<ScrollViewer>(QueueCandidates) is { } scroll)
+        {
+            CancelWheelScroll(scroll);
+            scroll.ScrollToTop();
+        }
         QueuePickerEmpty.Visibility = choices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

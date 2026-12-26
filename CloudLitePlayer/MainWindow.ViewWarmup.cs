@@ -9,6 +9,12 @@ public partial class MainWindow
     private DispatcherTimer? _viewWarmup;
     private bool _lyricsLayoutReady, _preferencesLayoutReady;
 
+    private bool DeferViewWarmup =>
+        _inSizeMove || _isSidebarAnimating || _globalSmoothScrolls.Count != 0 ||
+        ImmersiveLyricsLayer.Visibility == Visibility.Visible ||
+        ContentSwitchTranslate.Y != 0 ||
+        (TrackListView.IsVisible && (HeroInfoTravel.Y != 0 || TracksListTranslate.Y != 0 || LocalListTravel.Y != 0));
+
     // Realize only the viewport. Do not open the panel, start its animations or query devices/accounts.
     private void QueueViewWarmup()
     {
@@ -31,8 +37,7 @@ public partial class MainWindow
         if (_viewWarmup != null) _viewWarmup.Interval = TimeSpan.FromMilliseconds(730);
         if (_settings.UltraLowMemoryMode || _isReallyExiting || !IsVisible || PlaybackVisualsSuspended ||
             _isLyricsViewOpen || _isSettingsOpen || _isQueueOpen) return;
-        if (_inSizeMove || _isSidebarAnimating || _globalSmoothScrolls.Count != 0 ||
-            ImmersiveLyricsLayer.Visibility == Visibility.Visible || SettingsOverlay.Visibility == Visibility.Visible)
+        if (DeferViewWarmup || SettingsOverlay.Visibility == Visibility.Visible)
         {
             QueueViewWarmup();
             return;
@@ -72,6 +77,23 @@ public partial class MainWindow
             }
             QueueViewWarmup();
         }));
+    }
+
+    private void FinishLyricsExit(bool leavingBrowse)
+    {
+        // Reuse just the virtualized viewport we would otherwise discard and
+        // rebuild at idle. A manually scrolled viewport is no longer centered
+        // on playback, so don't retain it. The next entry always resolves time anew.
+        if (leavingBrowse || !FastForeground || PlaybackVisualsSuspended || !IsVisible ||
+            _settings.UltraLowMemoryMode || _isReallyExiting ||
+            !_lyricsBound || !ReferenceEquals(LyricsItemsControl.ItemsSource, _lyrics))
+        {
+            DropHiddenLyrics();
+            return;
+        }
+        _lyricFollow.Clear();
+        _initialLyricPlacement = true;
+        _lyricsLayoutReady = true;
     }
 
     private void DropHiddenLyrics()

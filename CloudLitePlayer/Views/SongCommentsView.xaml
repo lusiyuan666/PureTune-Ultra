@@ -44,36 +44,49 @@
                 <TextBlock x:Name="Origin" Opacity="0.68" FontSize="11" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
         </DockPanel>
-        <ScrollViewer x:Name="Scroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl x:Name="Rows" Focusable="False">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Margin="2,0,7,0">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <Border Width="26" Height="26" CornerRadius="13" Background="#35888888"
-                                    VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,11,0,0" ClipToBounds="True">
-                                <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12"/>
+        <!-- The two panels share this layout. Keep pixel scrolling for tall,
+             variable-height replies and create only the visible conversations. -->
+        <ItemsControl x:Name="Rows" Grid.Row="1" Focusable="False"
+                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                      VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="0.5">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer x:Name="CommentScroll" CanContentScroll="True"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsPresenter/>
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Grid Margin="2,0,7,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Border Width="26" Height="26" CornerRadius="13" Background="#35888888"
+                                VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,11,0,0" ClipToBounds="True">
+                            <TextBlock Text="{Binding Initial}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="0,9,0,0">
+                            <TextBlock Text="{Binding Author}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" LineHeight="20" Margin="0,3,0,0"/>
+                            <Border Background="#1B888888" Padding="8,5" Margin="0,5,0,0" CornerRadius="6">
+                                <Border.Style>
+                                    <Style TargetType="Border"><Style.Triggers>
+                                        <DataTrigger Binding="{Binding Quote}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    </Style.Triggers></Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                           FontSize="11" LineHeight="16" MaxHeight="48" Opacity="0.74"/>
                             </Border>
-                            <StackPanel Grid.Column="1" Margin="0,9,0,0">
-                                <TextBlock Text="{Binding Author}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" LineHeight="20" Margin="0,3,0,0"/>
-                                <Border Background="#1B888888" Padding="8,5" Margin="0,5,0,0" CornerRadius="6">
-                                    <Border.Style>
-                                        <Style TargetType="Border"><Style.Triggers>
-                                            <DataTrigger Binding="{Binding Quote}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                        </Style.Triggers></Style>
-                                    </Border.Style>
-                                    <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                                               FontSize="11" LineHeight="16" MaxHeight="48" Opacity="0.74"/>
-                                </Border>
-                                <TextBlock Text="{Binding Detail}" FontSize="10.5" Opacity="0.65" Margin="0,6,0,10"/>
-                                <Border Height="1" Background="#24888888"/>
-                            </StackPanel>
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+                            <TextBlock Text="{Binding Detail}" FontSize="10.5" Opacity="0.65" Margin="0,6,0,10"/>
+                            <Border Height="1" Background="#24888888"/>
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
         <StackPanel x:Name="Feedback" Grid.Row="1" VerticalAlignment="Center" Margin="8">
             <TextBlock x:Name="Message" FontSize="12" Opacity="0.8" TextWrapping="Wrap" TextAlignment="Center"/>
             <Button x:Name="Retry" Content="重试" Visibility="Collapsed" Click="Retry_Click" Style="{StaticResource CommentAction}"

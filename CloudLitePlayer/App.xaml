@@ -6,6 +6,31 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Assets/QualityMarks.xaml"/>
+                <ResourceDictionary>
+                    <!-- Dynamic Light / Dark Theme Tokens (Updated live across all 6 designer palettes) -->
+                    <SolidColorBrush x:Key="ThemeAccentInk" Color="White"/>
+                    <SolidColorBrush x:Key="ThemeAccentBrush" Color="#FA2D48"/>
+                    <SolidColorBrush x:Key="ThemeAccentSoftBrush" Color="#1AFA2D48"/>
+                    <SolidColorBrush x:Key="ThemePlayingFill" Color="#26FA2D48"/>
+                    <SolidColorBrush x:Key="ThemePlayingEdge" Color="#4CFA2D48"/>
+                    <SolidColorBrush x:Key="ThemeCardHoverEdge" Color="#66FA2D48"/>
+                    <SolidColorBrush x:Key="ThemeSettingsBgBrush" Color="#FA1C1C1E"/>
+                    <SolidColorBrush x:Key="ThemeSettingsCardBrush" Color="#262629"/>
+                    <SolidColorBrush x:Key="ThemeTextPrimary" Color="#F5F5F7"/>
+                    <SolidColorBrush x:Key="ThemeTextSecondary" Color="#A0A0AE"/>
+                    <SolidColorBrush x:Key="ThemeIconFill" Color="#E6E6EE"/>
+                    <SolidColorBrush x:Key="ThemeSurfaceBrush" Color="#14FFFFFF"/>
+                    <SolidColorBrush x:Key="ThemeBorderBrush" Color="#1CFFFFFF"/>
+                    <SolidColorBrush x:Key="ThemeHoverBrush" Color="#1CFFFFFF"/>
+                    <SolidColorBrush x:Key="ThemeTrackBgBrush" Color="#2CFFFFFF"/>
+                    <SolidColorBrush x:Key="ThemeTrackFillBrush" Color="#F0F0F5"/>
+                    <!-- 滚动条：轨道极淡、滑块足够亮，浅色主题下会换成黑色系（见 ApplyShellTextContrast） -->
+                    <SolidColorBrush x:Key="ThemeScrollTrackBrush" Color="#18FFFFFF"/>
+                    <SolidColorBrush x:Key="ThemeScrollThumbBrush" Color="#5CFFFFFF"/>
+                    <SolidColorBrush x:Key="ThemeScrollThumbHoverBrush" Color="#B3FFFFFF"/>
+                    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F5F5F7"/>
+                    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#A1A1AA"/>
+                </ResourceDictionary>
             </ResourceDictionary.MergedDictionaries>
             <!-- Color Palette (Refined Apple Music / Obsidian Glass Dark) -->
             <Color x:Key="BgWindowColor">#09090D</Color>
@@ -25,32 +50,9 @@
             <SolidColorBrush x:Key="BgHoverBrush" Color="{StaticResource BgHoverColor}"/>
             <SolidColorBrush x:Key="AccentBrush" Color="{StaticResource AccentColor}"/>
             <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource AccentHoverColor}"/>
-            <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}"/>
-            <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}"/>
             <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}"/>
             <SolidColorBrush x:Key="BorderSubtleBrush" Color="{StaticResource BorderSubtleColor}"/>
 
-            <!-- Dynamic Light / Dark Theme Tokens (Updated live across all 6 designer palettes) -->
-            <SolidColorBrush x:Key="ThemeAccentInk" Color="White"/>
-            <SolidColorBrush x:Key="ThemeAccentBrush" Color="#FA2D48"/>
-            <SolidColorBrush x:Key="ThemeAccentSoftBrush" Color="#1AFA2D48"/>
-            <SolidColorBrush x:Key="ThemePlayingFill" Color="#26FA2D48"/>
-            <SolidColorBrush x:Key="ThemePlayingEdge" Color="#4CFA2D48"/>
-            <SolidColorBrush x:Key="ThemeCardHoverEdge" Color="#66FA2D48"/>
-            <SolidColorBrush x:Key="ThemeSettingsBgBrush" Color="#FA1C1C1E"/>
-            <SolidColorBrush x:Key="ThemeSettingsCardBrush" Color="#262629"/>
-            <SolidColorBrush x:Key="ThemeTextPrimary" Color="#F5F5F7"/>
-            <SolidColorBrush x:Key="ThemeTextSecondary" Color="#A0A0AE"/>
-            <SolidColorBrush x:Key="ThemeIconFill" Color="#E6E6EE"/>
-            <SolidColorBrush x:Key="ThemeSurfaceBrush" Color="#14FFFFFF"/>
-            <SolidColorBrush x:Key="ThemeBorderBrush" Color="#1CFFFFFF"/>
-            <SolidColorBrush x:Key="ThemeHoverBrush" Color="#1CFFFFFF"/>
-            <SolidColorBrush x:Key="ThemeTrackBgBrush" Color="#2CFFFFFF"/>
-            <SolidColorBrush x:Key="ThemeTrackFillBrush" Color="#F0F0F5"/>
-            <!-- 滚动条：轨道极淡、滑块足够亮，浅色主题下会换成黑色系（见 ApplyShellTextContrast） -->
-            <SolidColorBrush x:Key="ThemeScrollTrackBrush" Color="#18FFFFFF"/>
-            <SolidColorBrush x:Key="ThemeScrollThumbBrush" Color="#5CFFFFFF"/>
-            <SolidColorBrush x:Key="ThemeScrollThumbHoverBrush" Color="#B3FFFFFF"/>
 
             <!-- Apple Music Style Vector Geometries (24x24 viewbox) -->
             <Geometry x:Key="IconPlayGeometry">M 6.5,4.2 C 6.5,3.0 7.8,2.3 8.8,2.9 L 20.2,10.7 C 21.1,11.3 21.1,12.7 20.2,13.3 L 8.8,21.1 C 7.8,21.7 6.5,21.0 6.5,19.8 Z</Geometry>

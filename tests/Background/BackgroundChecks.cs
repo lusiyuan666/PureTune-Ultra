@@ -54,7 +54,13 @@ internal static class BackgroundChecks
 public partial class MainWindow
 {
     // No tray icon, global hotkeys, media registration or automatic sign-in in this build.
-    protected override void OnSourceInitialized(EventArgs e) { }
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        // Match the real window's initial DPI setup without registering OS hooks.
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        ApplyTextDpi(dpi);
+        ApplyAntiBandingDither(dpi);
+    }
     // Decode-only. Each channel has its own time slot, so a silent centre
     // or discarded surround channels cannot be hidden by front L/R audio.
     private static void VerifyStereoMix(string directory, int channels)
@@ -312,6 +318,29 @@ public partial class MainWindow
             finally { System.Windows.Media.CompositionTarget.Rendering -= Observe; }
             Check(LyricsDitherLayer.Visibility != Visibility.Visible, "duplicate flow grain");
             Console.WriteLine($"Flow renderer gpu={AmbientBlobsLayer.UsesHardwareLighting}");
+            if (AmbientBlobsLayer.UsesHardwareLighting)
+            {
+                var shader = AmbientBlobsLayer.Effect!;
+                System.Windows.Media.Media3D.Point3D ReadSpot()
+                {
+                    var constants = shader.GetLocalValueEnumerator();
+                    while (constants.MoveNext())
+                        if (constants.Current.Property.Name == "Parameter5")
+                            return (System.Windows.Media.Media3D.Point3D)constants.Current.Value;
+                    throw new Exception("First light is not bound to the GPU");
+                }
+                AmbientBlobsLayer.UpdateLayout();
+                var before = ReadSpot();
+                Check(Math.Abs(before.X - (270 + lights[0].Offset.X)) < .001 &&
+                      Math.Abs(before.Y - (230 + lights[0].Offset.Y)) < .001,
+                      "animated light drift did not update the shader");
+                AmbientBlobsLayer.FollowBeat(lights[0].Scale + .01, lights[1].Scale,
+                    lights[2].Scale, lights[3].Scale, .01);
+                var pulse = ReadSpot();
+                Check(pulse.Z < before.Z && pulse.X == before.X && pulse.Y == before.Y &&
+                      AmbientBlobsLayer.IsArrangeValid && ReferenceEquals(shader, AmbientBlobsLayer.Effect),
+                      "flow pulse did not update the retained shader in-place");
+            }
             if (checkPhase)
                 Check(_flowX == null && _flowY == null && _hiddenFlowTime != null &&
                       Math.Abs(FlowScale.ScaleX - 1.16) < .001 &&
@@ -618,6 +647,9 @@ public partial class MainWindow
         Check(_desktopLyricsWindow.IsVisible && DesktopLyricsActive, "Desktop lyrics not restored");
         Console.WriteLine("PASS pin, no forced repin, temporary game hide and restore");
         SyncDesktopLyricsContent(reloadList: true);
+        // Simulate the saved F11 layout without moving this test window onto the display.
+        _beforeLyricsFullscreen = new(default, null, WindowStyle, ResizeMode, MinWidth, MinHeight);
+        MainShellGrid.Visibility = Visibility.Collapsed;
         _isHiddenToTray = true;
         Hide();
         UpdateLowPowerBackgroundState();
@@ -635,6 +667,10 @@ public partial class MainWindow
         UpdateLowPowerBackgroundState();
         Pump(600);
         _fullscreenWatchTimer.Stop();
+        Check(IsLyricsFullscreen && MainShellGrid.Visibility == Visibility.Collapsed,
+            "Restoring fullscreen lyrics laid out the hidden playlist");
+        _beforeLyricsFullscreen = null;
+        MainShellGrid.Visibility = Visibility.Hidden;
         AssertAligned();
         _desktopLyricsWindow.Close();
         Console.WriteLine("PASS desktop and tray");
@@ -776,6 +812,30 @@ public partial class MainWindow
         Click(MiniCommentsButton);
         Pump(700);
         Check(MainComments?.IsVisible == true && !QueueContent.IsVisible, "Home comments did not open");
+        // Replacing a cached comment tab in the middle of a wheel gesture
+        // must not let the previous tab move the new one below the first reply.
+        var replies = Enumerable.Range(1, 20).Select(i => new SongComment(i.ToString(), "Test",
+            i % 2 == 0 ? new string('测', 120) : "Short reply", "", "", 0)).ToArray();
+        var threaded = new Views.SongCommentsView((_, _, _) => Task.FromResult(
+            new SongCommentPage(replies, replies.Reverse().ToArray(), 48, true)), false, CancelWheelScroll);
+        MainComments!.Cancel();
+        MainCommentsHost.Content = threaded;
+        threaded.ChangeSong(new TrackItem { Source = MusicSource.QQ, Id = -55 }, false);
+        Pump(360);
+        var discussion = FindDescendant<System.Windows.Controls.ScrollViewer>(threaded);
+        Check(discussion?.ScrollableHeight > 100 && threaded.Rows.ItemContainerGenerator.ContainerFromIndex(19) == null,
+            "A long comment thread wasn't virtualized");
+        discussion!.ScrollToBottom();
+        Pump(180);
+        Check(discussion.VerticalOffset > 0 && threaded.Rows.ItemContainerGenerator.ContainerFromIndex(19) != null,
+            "Trailing replies are not reachable");
+        AddWheelScroll(discussion, -420, false);
+        Check(_globalSmoothScrolls.ContainsKey(discussion), "No pending comment scroll");
+        Click(threaded.LatestButton);
+        Pump(260);
+        Check(!_globalSmoothScrolls.ContainsKey(discussion) && discussion.VerticalOffset < 1 &&
+            threaded.Rows.ItemContainerGenerator.ContainerFromIndex(0) != null && threaded.Next.IsEnabled,
+            "Previous tab inertia displaced the first reply");
         Click(QueueBtn);
         Check(MainComments == null && QueueContent.IsVisible && _isQueueOpen, "Home queue did not return");
         Click(MiniCommentsButton);

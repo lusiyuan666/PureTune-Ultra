@@ -110,42 +110,61 @@ public partial class MainWindow
         _ => p.LyricsMode == "Light" ? Colors.Black : Colors.White
     };
 
+    // A write to a live WPF resource dictionary walks the visual tree.
+    // Build each related group off-tree and swap once. Keep the other
+    // merged dictionaries (including the quality icons) intact.
+    private static void ReplacePalette(ResourceDictionary resources, string marker, ResourceDictionary next)
+    {
+        var groups = resources.MergedDictionaries;
+        for (int i = 0; i < groups.Count; i++)
+        {
+            if (!groups[i].Contains(marker)) continue;
+            groups[i] = next;
+            return;
+        }
+        groups.Add(next);
+    }
+
     private Color? _lyricAlbumColor;
+    private (bool Light, bool Opaque, Color Accent, Color Highlight)? _lyricPalette;
 
     private void UpdateAlbumInk(Color? sampled)
     {
         _lyricAlbumColor = sampled;
-        if (Look.LyricsHighlight == "Cover")
-        {
-            var color = LyricHighlightColor(Look, sampled);
-            if (Resources["LyricHighlight"] is not SolidColorBrush old || old.Color != color)
-                Resources["LyricHighlight"] = FreezeBrush(color);
-        }
+        if (Look.LyricsHighlight == "Cover") ApplyLyricColors();
         if (_skinDraft != null) RenderSkinPreview();
+    }
+
+    private void ApplyLyricColors()
+    {
+        bool light = LyricsAreLight;
+        bool opaque = NormalizedGlassIntensity == "Off";
+        Color accent = ReadableAccent(Look.Accent, light);
+        Color highlight = LyricHighlightColor(Look, _lyricAlbumColor);
+        var key = (light, opaque, accent, highlight);
+        if (_lyricPalette == key) return;
+        Color ink = light ? Color.FromRgb(16,17,22) : Colors.White;
+        var menu = light ? Color.FromRgb(250, 250, 253) : Color.FromRgb(32, 33, 40);
+        ReplacePalette(Resources, "LyricInk", new ResourceDictionary
+        {
+            ["LyricInk"] = FreezeBrush(ink),
+            ["LyricMenuSurface"] = FreezeBrush(WithAlpha(menu, opaque ? 255 : 239)),
+            ["LyricSecondary"] = FreezeBrush(WithAlpha(ink, 182)),
+            ["LyricAccent"] = FreezeBrush(accent),
+            ["LyricShade"] = FreezeBrush(WithAlpha(ink, 26)),
+            ["LyricRail"] = FreezeBrush(WithAlpha(ink, 53)),
+            ["LyricHighlight"] = FreezeBrush(highlight),
+            ["LyricQueueTint"] = FreezeBrush(light ? Color.FromArgb(206,250,250,252) : Color.FromArgb(100,6,10,18)),
+            ["LyricsRowHover"] = FreezeBrush(WithAlpha(ink, 23))
+        });
+        _lyricPalette = key;
     }
 
     private void ApplyLyricPalette(bool trackChange)
     {
-        var light = LyricsAreLight;
-        Color ink = light ? Color.FromRgb(16,17,22) : Colors.White;
-        Color accent = ReadableAccent(Look.Accent, light);
-        var highlight = LyricHighlightColor(Look, _lyricAlbumColor);
-        void Set(string key, Color color)
-        {
-            if (Resources[key] is not SolidColorBrush previous || previous.Color != color)
-                Resources[key] = FreezeBrush(color);
-        }
-        Set("LyricInk", ink);
-        var menu = light ? Color.FromRgb(250, 250, 253) : Color.FromRgb(32, 33, 40);
-        Set("LyricMenuSurface", WithAlpha(menu, NormalizedGlassIntensity == "Off" ? 255 : 239));
-        Set("LyricSecondary", WithAlpha(ink, 182));
-        Set("LyricAccent", accent);
-        Set("LyricShade", WithAlpha(ink, 26));
-        Set("LyricRail", WithAlpha(ink, 53));
-        Set("LyricHighlight", highlight);
-        Set("LyricQueueTint", light ? Color.FromArgb(206,250,250,252) : Color.FromArgb(100,6,10,18));
-        Set("LyricsRowHover", WithAlpha(ink, 23));
+        ApplyLyricColors();
         if (trackChange && _skinDraft != null) RenderSkinPreview();
+        var light = LyricsAreLight;
         bool solid = Look.LyricsBackdrop == "Solid";
         var baseColor = light ? Colors.White : solid || _lastCoverPalette.DeepBase.A == 0 ? Colors.Black : _lastCoverPalette.DeepBase;
         var tint = new ColorAnimation(baseColor, TimeSpan.FromMilliseconds(trackChange ? 800 : 100));

@@ -12,6 +12,7 @@ public partial class SongCommentsView : UserControl
 {
     private readonly Func<TrackItem, int, CancellationToken, Task<SongCommentPage>> _load;
     private static readonly Brush Selected = new SolidColorBrush(Color.FromArgb(83, 145, 145, 145));
+    private readonly Action<ScrollViewer>? _cancelScroll;
     private TrackItem? _song;
     private CancellationTokenSource? _request;
     private SongCommentPage? _first;
@@ -19,9 +20,11 @@ public partial class SongCommentsView : UserControl
     private bool _deferred;
     private int _page;
 
-    internal SongCommentsView(Func<TrackItem, int, CancellationToken, Task<SongCommentPage>> load, bool lyrics)
+    internal SongCommentsView(Func<TrackItem, int, CancellationToken, Task<SongCommentPage>> load, bool lyrics,
+        Action<ScrollViewer>? cancelScroll = null)
     {
         _load = load;
+        _cancelScroll = cancelScroll;
         InitializeComponent();
         if (lyrics) SetResourceReference(ForegroundProperty, "LyricInk");
     }
@@ -73,10 +76,17 @@ public partial class SongCommentsView : UserControl
         ShowPage(_page);
     }
 
+    private ScrollViewer? CommentScroll => Rows.Template?.FindName("CommentScroll", Rows) as ScrollViewer;
+
     private void ClearRows()
     {
+        // Inertia from the previous page must not move a freshly bound one.
+        if (CommentScroll is { } scroll)
+        {
+            _cancelScroll?.Invoke(scroll);
+            scroll.ScrollToTop();
+        }
         Rows.ItemsSource = null;
-        Scroll.ScrollToTop();
         Pager.Visibility = Feedback.Visibility = Retry.Visibility = Visibility.Collapsed;
         HotButton.Background = _hot ? Selected : Brushes.Transparent;
         LatestButton.Background = _hot ? Brushes.Transparent : Selected;
@@ -130,6 +140,16 @@ public partial class SongCommentsView : UserControl
             if (rows.Count == 0) Status(_hot ? "暂无热门评论" : "暂无最新评论");
             Rows.ItemsSource = rows;
             ShowPager(result.More);
+            if (CommentScroll is { } scroll && scroll.VerticalOffset > 0)
+            {
+                // The pixel panel can re-anchor to an estimated height when a
+                // cached tab replaces variable-height replies in the same tick.
+                _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+                {
+                    if (ReferenceEquals(Rows.ItemsSource, rows) && scroll.VerticalOffset > 0)
+                        scroll.ScrollToTop();
+                });
+            }
         }
         catch (Exception ex)
         {

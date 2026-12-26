@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CloudLitePlayer.Services;
 using Microsoft.Win32;
 
@@ -12,6 +13,7 @@ public partial class MainWindow
     private bool _choosingLyrics;
     private bool _importingFont;
     private Task<PlayerFont[]>? _fontChoices;
+    private DispatcherTimer? _fontSearchTimer;
     private FontFamily? _selectedLyricFont;
 
     // Keep Display metrics for compact labels. Large Chinese titles need fractional
@@ -53,6 +55,7 @@ public partial class MainWindow
         try
         {
             await (_fontChoices ??= Task.Run(PlayerFonts.List));
+            if (_choosingLyrics != lyrics || FontChooser.Visibility != Visibility.Visible || _isReallyExiting) return;
             FilterFonts();
             if (FontChooser.IsVisible) FontChooser.BringIntoView();
         }
@@ -63,11 +66,26 @@ public partial class MainWindow
         }
     }
 
-    private void FontSearch_TextChanged(object sender, TextChangedEventArgs e) => FilterFonts();
+    private void FontSearch_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        // Replacing ItemsSource rebuilds the realized choice buttons. Batch
+        // intermediate IME edits and fast keystrokes into a single reset.
+        if (_fontChoices is not { IsCompletedSuccessfully: true }) return;
+        if (_fontSearchTimer == null)
+        {
+            _fontSearchTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            { Interval = TimeSpan.FromMilliseconds(85) };
+            _fontSearchTimer.Tick += (_, _) => FilterFonts();
+        }
+        _fontSearchTimer.Stop();
+        _fontSearchTimer.Start();
+    }
 
     private void FilterFonts()
     {
-        if (_fontChoices is not { IsCompletedSuccessfully: true } choices) return;
+        _fontSearchTimer?.Stop();
+        if (_isReallyExiting || FontChooser.Visibility != Visibility.Visible ||
+            _fontChoices is not { IsCompletedSuccessfully: true } choices) return;
         string query = FontSearch.Text.Trim();
         string selected = _choosingLyrics ? _settings.LyricsFont : _settings.InterfaceFont;
         var options = new List<PlayerFont> { new("", _choosingLyrics ? "自动选择" : "系统默认", "") };

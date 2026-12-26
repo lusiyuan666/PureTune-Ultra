@@ -228,6 +228,9 @@ public partial class DesktopLyricsWindow
         var sections = preferences.Editor.Sections.Children.Cast<RadioButton>().ToArray();
         StackPanel[] pages = [preferences.Editor.LayoutPage, preferences.Editor.MotionPage, preferences.Editor.FontPage,
             preferences.Editor.ColorPage, preferences.Editor.VisibilityPage];
+        Check(pages[0].Children.Count > 0 && pages.Skip(1).Where(p => p != preferences.Editor.ColorPage).All(p => p.Children.Count == 0) &&
+            preferences.Editor.ColorTargets.Children.Count == 0,
+            "unvisited desktop settings were eagerly constructed");
         var scroll = preferences.Editor.Scroller;
         int updates = 0;
         void Changed() => ++updates;

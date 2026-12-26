@@ -33,7 +33,7 @@ public partial class MainWindow
         MainComments?.Cancel();
         QueueContent.Visibility = comments ? Visibility.Collapsed : Visibility.Visible;
         MainCommentsPanel.Visibility = comments ? Visibility.Visible : Visibility.Collapsed;
-        MainCommentsHost.Content = comments ? new SongCommentsView(new SongComments(_qq).ReadAsync, false) : null;
+        MainCommentsHost.Content = comments ? new SongCommentsView(new SongComments(_qq).ReadAsync, false, CancelWheelScroll) : null;
         if (comments) SyncComments(CommentTrack);
     }
 
@@ -42,7 +42,7 @@ public partial class MainWindow
         CoverComments?.Cancel();
         CoverQueueContent.Visibility = comments ? Visibility.Collapsed : Visibility.Visible;
         CoverCommentsHost.Visibility = comments ? Visibility.Visible : Visibility.Collapsed;
-        CoverCommentsHost.Content = comments ? new SongCommentsView(new SongComments(_qq).ReadAsync, true) : null;
+        CoverCommentsHost.Content = comments ? new SongCommentsView(new SongComments(_qq).ReadAsync, true, CancelWheelScroll) : null;
         CoverQueueButton.Background = _coverQueueOpen && !comments ? BrushGlassPillOnBg : Brushes.Transparent;
         CoverCommentsButton.Background = comments ? BrushGlassPillOnBg : Brushes.Transparent;
         CoverQueueButton.ToolTip = _coverQueueOpen && !comments ? "收起播放列表" : "展开播放列表";

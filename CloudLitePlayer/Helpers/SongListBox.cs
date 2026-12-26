@@ -15,26 +15,74 @@ public sealed class SongListBox : ListBox
     private DispatcherTimer? _playlistWarmup;
     private VirtualizationCacheLength _usualCache;
 
-    internal void PreparePlaylistSwitch()
+    // May be set before a newly shown list has a realized ItemsPanel.
+    private long _revealUntil;
+    internal void StageViewport(int leadInMs) => _revealUntil = Environment.TickCount64 + leadInMs;
+    internal long TakeRevealDeadline()
     {
+        long deadline = _revealUntil;
+        _revealUntil = 0;
+        return deadline;
+    }
+
+    protected override void OnItemsChanged(System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        _revealUntil = 0;
+        base.OnItemsChanged(e);
+    }
+
+    internal void PreparePlaylistSwitch(bool waitForResults = false)
+    {
+        // Another query can supersede a pending request. Keep the same pool and
+        // its original deadline, without extending its lifetime on each click.
+        if (waitForResults && Items.Count == 0 && _playlistWarmup != null) return;
         FinishPlaylistSwitch();
-        _playlistRows = new();
-        _detachingPlaylist = true;
-        try { ItemsSource = null; }
-        finally { _detachingPlaylist = false; }
+        ReplaceTracks(null);
 
         // Keep the viewport and the rows under the floating player ready.
         // Grow the remaining offscreen cache in small idle slices, outside
-        // the title/row handoff. Never wait for disk/network to release rows.
+        // the title/row handoff. Search keeps the existing scroll cache size.
         _usualCache = VirtualizingPanel.GetCacheLength(this);
-        VirtualizingPanel.SetCacheLength(this, new VirtualizationCacheLength(
-            Math.Min(.5, _usualCache.CacheBeforeViewport), Math.Min(1, _usualCache.CacheAfterViewport)));
+        if (!waitForResults)
+            VirtualizingPanel.SetCacheLength(this, new VirtualizationCacheLength(
+                Math.Min(.5, _usualCache.CacheBeforeViewport), Math.Min(1, _usualCache.CacheAfterViewport)));
         _playlistWarmup = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(80)
+            // Keep the cleared containers through a fast search response and
+            // the optional 240 ms artist wait. Never depend on network completion.
+            Interval = TimeSpan.FromMilliseconds(waitForResults ? 450 : 80)
         };
         _playlistWarmup.Tick += WarmPlaylistRows;
         _playlistWarmup.Start();
+    }
+
+    // Filters, history, search and album navigation also reset the source.
+    // Let WPF preserve its normal selection and scroll semantics in one reset.
+    internal void ReplaceTracks(System.Collections.IEnumerable? tracks)
+    {
+        if (ReferenceEquals(ItemsSource, tracks)) return;
+        if (Items.Count == 0)
+        {
+            // A pending playlist switch may already have recycled the visible rows.
+            ItemsSource = tracks;
+            return;
+        }
+
+        _playlistRows = new();
+        _detachingPlaylist = true;
+        try { ItemsSource = tracks; }
+        finally { _detachingPlaylist = false; }
+
+        if (tracks != null && _playlistWarmup == null && _playlistRows is { Count: > 0 })
+        {
+            // Unlike a playlist switch, a filter has no warmup timer. Release
+            // unused rows after layout, including when the filter has no matches.
+            var rows = _playlistRows;
+            Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+            {
+                if (ReferenceEquals(rows, _playlistRows)) _playlistRows = null;
+            });
+        }
     }
 
     protected override void ClearContainerForItemOverride(DependencyObject element, object item)

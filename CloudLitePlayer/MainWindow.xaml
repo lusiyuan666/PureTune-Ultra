@@ -813,6 +813,29 @@
                 <Trigger Property="helpers:SongListBox.BatchActive" Value="True"><Setter Property="Visibility" Value="Hidden"/></Trigger>
             </Style.Triggers>
         </Style>
+        <!-- Constrain the items panel to the popup viewport. An outer
+             ScrollViewer would measure every destination and cover. -->
+        <Style x:Key="PlaylistPickerStyle" TargetType="ItemsControl">
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/>
+            <Setter Property="VirtualizingPanel.CacheLength" Value="0.5,0.5"/>
+            <Setter Property="ItemsPanel">
+                <Setter.Value>
+                    <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ItemsControl">
+                        <ScrollViewer x:Name="DestinationScroll" CanContentScroll="True"
+                                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <ItemsPresenter/>
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="BatchAction" TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
             <Setter Property="Padding" Value="12,7"/>
@@ -1919,10 +1942,11 @@
                                                     <Path Data="{StaticResource IconPlayGeometry}" Fill="{DynamicResource ThemeTextPrimary}"/>
                                                 </Viewbox>
 
-                                                <!-- Apple Music Animated 3-Bar Equalizer (Visible when IsPlaying == True) -->
-                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom" Height="13">
-                                                    <StackPanel.Style>
-                                                        <Style TargetType="StackPanel">
+                                                <helpers:PlaybackBars HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                                                      Fill="{DynamicResource ThemeAccentBrush}"
+                                                                      Playing="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
+                                                    <helpers:PlaybackBars.Style>
+                                                        <Style TargetType="{x:Type helpers:PlaybackBars}">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
                                                             <Style.Triggers>
                                                                 <DataTrigger Binding="{Binding IsPlaying}" Value="True">
@@ -1930,168 +1954,102 @@
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
-                                                    </StackPanel.Style>
-                                                    <Border Width="2.8" Height="5" VerticalAlignment="Bottom" CornerRadius="1.4" Background="{DynamicResource ThemeAccentBrush}" Margin="0,0,2,0">
-                                                        <Border.Style>
-                                                            <Style TargetType="Border">
-                                                                <Style.Triggers>
-                                                                    <MultiDataTrigger>
-                                                                        <MultiDataTrigger.Conditions>
-                                                                            <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
-                                                                            <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
-                                                                        </MultiDataTrigger.Conditions>
-                                                                        <MultiDataTrigger.EnterActions>
-                                                                            <BeginStoryboard x:Name="EqBar1Sb">
-                                                                                <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
-                                                                                    <DoubleAnimation Storyboard.TargetProperty="Height" From="3.2" To="13" Duration="0:0:0.42"/>
-                                                                                </Storyboard>
-                                                                            </BeginStoryboard>
-                                                                        </MultiDataTrigger.EnterActions>
-                                                                        <MultiDataTrigger.ExitActions>
-                                                                            <RemoveStoryboard BeginStoryboardName="EqBar1Sb"/>
-                                                                        </MultiDataTrigger.ExitActions>
-                                                                    </MultiDataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Border.Style>
-                                                    </Border>
-                                                    <Border Width="2.8" Height="11.5" VerticalAlignment="Bottom" CornerRadius="1.4" Background="{DynamicResource ThemeAccentBrush}" Margin="0,0,2,0">
-                                                        <Border.Style>
-                                                            <Style TargetType="Border">
-                                                                <Style.Triggers>
-                                                                    <MultiDataTrigger>
-                                                                        <MultiDataTrigger.Conditions>
-                                                                            <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
-                                                                            <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
-                                                                        </MultiDataTrigger.Conditions>
-                                                                        <MultiDataTrigger.EnterActions>
-                                                                            <BeginStoryboard x:Name="EqBar2Sb">
-                                                                                <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
-                                                                                    <DoubleAnimation Storyboard.TargetProperty="Height" From="12.4" To="3.6" Duration="0:0:0.34"/>
-                                                                                </Storyboard>
-                                                                            </BeginStoryboard>
-                                                                        </MultiDataTrigger.EnterActions>
-                                                                        <MultiDataTrigger.ExitActions>
-                                                                            <RemoveStoryboard BeginStoryboardName="EqBar2Sb"/>
-                                                                        </MultiDataTrigger.ExitActions>
-                                                                    </MultiDataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Border.Style>
-                                                    </Border>
-                                                    <Border Width="2.8" Height="7" VerticalAlignment="Bottom" CornerRadius="1.4" Background="{DynamicResource ThemeAccentBrush}">
-                                                        <Border.Style>
-                                                            <Style TargetType="Border">
-                                                                <Style.Triggers>
-                                                                    <MultiDataTrigger>
-                                                                        <MultiDataTrigger.Conditions>
-                                                                            <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True"/>
-                                                                            <Condition Binding="{Binding AnimatePlaybackBars, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True"/>
-                                                                        </MultiDataTrigger.Conditions>
-                                                                        <MultiDataTrigger.EnterActions>
-                                                                            <BeginStoryboard x:Name="EqBar3Sb">
-                                                                                <Storyboard Timeline.DesiredFrameRate="20" RepeatBehavior="Forever" AutoReverse="True">
-                                                                                    <DoubleAnimation Storyboard.TargetProperty="Height" From="4.5" To="12.4" Duration="0:0:0.50"/>
-                                                                                </Storyboard>
-                                                                            </BeginStoryboard>
-                                                                        </MultiDataTrigger.EnterActions>
-                                                                        <MultiDataTrigger.ExitActions>
-                                                                            <RemoveStoryboard BeginStoryboardName="EqBar3Sb"/>
-                                                                        </MultiDataTrigger.ExitActions>
-                                                                    </MultiDataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Border.Style>
-                                                    </Border>
-                                                </StackPanel>
+                                                    </helpers:PlaybackBars.Style>
+                                                </helpers:PlaybackBars>
                                             </Grid>
                                         </Button>
-                                        <Grid Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="46"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Border Grid.Column="0" Width="36" Height="36" Background="#22222C"
-                                                    HorizontalAlignment="Left">
-                                                <Border.Clip>
-                                                    <RectangleGeometry Rect="0,0,36,36" RadiusX="7" RadiusY="7"/>
-                                                </Border.Clip>
-                                                <Grid>
-                                                    <TextBlock Text="♫" FontSize="23" Foreground="#C3B9F0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <helpers:TrackTextSlot Grid.Column="1">
+                                            <Grid VerticalAlignment="Center" Margin="0,0,16,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="46"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0" Width="36" Height="36" Background="#22222C"
+                                                        HorizontalAlignment="Left">
+                                                    <Border.Clip>
+                                                        <RectangleGeometry Rect="0,0,36,36" RadiusX="7" RadiusY="7"/>
+                                                    </Border.Clip>
+                                                    <Grid>
+                                                        <TextBlock Text="♫" FontSize="23" Foreground="#C3B9F0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource HeadingStyle}">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsLocal}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <Border Width="36" Height="36" helpers:AsyncImage.DecodeSize="72" helpers:AsyncImage.Url="{Binding CoverUrl}"
+                                                               RenderOptions.BitmapScalingMode="LowQuality"/>
+                                                    </Grid>
+                                                </Border>
+                                                <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Path Grid.Column="3" Style="{StaticResource FreeOfflineBadge}"/>
+                                                    <TextBlock Grid.Column="3" Style="{StaticResource CacheIssueLabel}"/>
+                                                    <Image Grid.Column="2" Style="{StaticResource ImportedLogo}"/>
+                                                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="14" ToolTip="{Binding Name}"
+                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                                                         <TextBlock.Style>
-                                                            <Style TargetType="TextBlock" BasedOn="{StaticResource HeadingStyle}">
-                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsLocal}" Value="True">
-                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource ThemeAccentBrush}"/>
+                                                                        <Setter Property="FontWeight" Value="SemiBold"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </TextBlock.Style>
                                                     </TextBlock>
-                                                    <Border Width="36" Height="36" helpers:AsyncImage.DecodeSize="72" helpers:AsyncImage.Url="{Binding CoverUrl}"
-                                                           RenderOptions.BitmapScalingMode="LowQuality"/>
+                                                    <Border Grid.Column="1" Background="#28FA2D48" CornerRadius="4" Padding="4,1" Margin="8,0,0,0"
+                                                            VerticalAlignment="Center">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding VipBadge}" Value="">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <TextBlock Text="VIP" FontSize="9.5" FontWeight="Bold" Foreground="#FA2D48"/>
+                                                    </Border>
                                                 </Grid>
-                                            </Border>
-                                            <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Path Grid.Column="3" Style="{StaticResource FreeOfflineBadge}"/>
-                                                <TextBlock Grid.Column="3" Style="{StaticResource CacheIssueLabel}"/>
-                                                <Image Grid.Column="2" Style="{StaticResource ImportedLogo}"/>
-                                                    <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="14" ToolTip="{Binding Name}"
-                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource ThemeAccentBrush}"/>
-                                                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <Border Grid.Column="1" Background="#28FA2D48" CornerRadius="4" Padding="4,1" Margin="8,0,0,0"
-                                                        VerticalAlignment="Center">
-                                                    <Border.Style>
-                                                        <Style TargetType="Border">
-                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding VipBadge}" Value="">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Border.Style>
-                                                    <TextBlock Text="VIP" FontSize="9.5" FontWeight="Bold" Foreground="#FA2D48"/>
-                                                </Border>
                                             </Grid>
-                                        </Grid>
-                                        <TextBlock x:Name="RowArtists" Grid.Column="2" FontSize="13" VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,0,14,0"
-                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Artists}"
-                                                   Loaded="RowArtists_Loaded" DataContextChanged="RowArtists_Changed"/>
-                                        <TextBlock Grid.Column="3" Text="{Binding Album}" FontSize="13"
-                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,14,0"
-                                                   Cursor="Hand" ToolTip="{Binding Album}" ToolTipService.ShowDuration="10000" Tag="{Binding}"
-                                                   PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="TrackAlbum_Click">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}"/>
-                                                    <Style.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
-                                                            <Setter Property="TextDecorations" Value="Underline"/>
-                                                        </Trigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
+                                        </helpers:TrackTextSlot>
+                                        <helpers:TrackTextSlot Grid.Column="2">
+                                            <TextBlock x:Name="RowArtists" FontSize="13" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,0,14,0"
+                                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Artists}"
+                                                       Loaded="RowArtists_Loaded" DataContextChanged="RowArtists_Changed"/>
+                                        </helpers:TrackTextSlot>
+                                        <helpers:TrackTextSlot Grid.Column="3">
+                                            <TextBlock Text="{Binding Album}" FontSize="13"
+                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,14,0"
+                                                       Cursor="Hand" ToolTip="{Binding Album}" ToolTipService.ShowDuration="10000" Tag="{Binding}"
+                                                       PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="TrackAlbum_Click">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}"/>
+                                                        <Style.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+                                                                <Setter Property="TextDecorations" Value="Underline"/>
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </helpers:TrackTextSlot>
                                         <StackPanel x:Name="RowActions" Grid.Column="4" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0">
                                             <!-- Hover-Only Refined Row Actions (Hidden at rest, sleek reveal on row hover) -->
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -6534,38 +6492,35 @@
                             </UniformGrid>
                         </StackPanel>
                         <Grid x:Name="SongDestinationSlot" MaxHeight="258">
-                        <ScrollViewer x:Name="PlaylistDestinations" VerticalScrollBarVisibility="Auto"
-                                      HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl x:Name="AddToPlaylistList">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Style="{StaticResource SongMenuButton}" HorizontalContentAlignment="Stretch"
-                                                Padding="8,5,11,5" Tag="{Binding}" Click="AddToPlaylistTarget_Click">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="39"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="16"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Border Width="30" Height="30" Background="{DynamicResource ThemeHoverBrush}" HorizontalAlignment="Left">
-                                                    <Border.Clip>
-                                                        <RectangleGeometry Rect="0,0,30,30" RadiusX="7" RadiusY="7"/>
-                                                    </Border.Clip>
-                                                    <Image helpers:AsyncImage.DecodeSize="64" helpers:AsyncImage.Url="{Binding CoverUrl}" Stretch="UniformToFill"/>
-                                                </Border>
-                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13" VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource ThemeTextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding TotalTrackCount, StringFormat={}{0} 首}" FontSize="11"
-                                                           Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource ThemeTextPrimary}" Opacity="0.68"/>
-                                                <Path Grid.Column="3" Data="M1,1 L4.5,4.5 1,8" Width="6" Height="9" HorizontalAlignment="Right"
-                                                      Stroke="{DynamicResource GlassDetailText}" StrokeThickness="1.25" StrokeLineJoin="Round"/>
-                                            </Grid>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
+                        <ItemsControl x:Name="AddToPlaylistList" Style="{StaticResource PlaylistPickerStyle}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource SongMenuButton}" HorizontalContentAlignment="Stretch"
+                                            Padding="8,5,11,5" Tag="{Binding}" Click="AddToPlaylistTarget_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="39"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="16"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="30" Height="30" Background="{DynamicResource ThemeHoverBrush}" HorizontalAlignment="Left">
+                                                <Border.Clip>
+                                                    <RectangleGeometry Rect="0,0,30,30" RadiusX="7" RadiusY="7"/>
+                                                </Border.Clip>
+                                                <Image helpers:AsyncImage.DecodeSize="64" helpers:AsyncImage.Url="{Binding CoverUrl}" Stretch="UniformToFill"/>
+                                            </Border>
+                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding TotalTrackCount, StringFormat={}{0} 首}" FontSize="11"
+                                                       Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource ThemeTextPrimary}" Opacity="0.68"/>
+                                            <Path Grid.Column="3" Data="M1,1 L4.5,4.5 1,8" Width="6" Height="9" HorizontalAlignment="Right"
+                                                  Stroke="{DynamicResource GlassDetailText}" StrokeThickness="1.25" StrokeLineJoin="Round"/>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <TextBlock x:Name="AddToPlaylistEmptyText" Text="暂无其他可用的自建歌单" FontSize="11.5"
                                    Foreground="{DynamicResource GlassDetailText}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,12" Visibility="Collapsed"/>
                                     </Grid>
@@ -7429,17 +7384,15 @@
 <Button x:Name="BatchCross" FocusVisualStyle="{x:Null}" DockPanel.Dock="Top" Height="32" Margin="0,1,0,5" Style="{StaticResource BatchAction}" Background="{DynamicResource ThemeSurfaceBrush}" Click="CrossDestination_Click"/>
                     <TextBlock x:Name="BatchHeading" DockPanel.Dock="Top" Text="添加到我的歌单" FontSize="14" FontWeight="SemiBold" Margin="10,5,0,9" Foreground="{DynamicResource ThemeTextPrimary}"/>
                     <Grid Height="204">
-                    <ScrollViewer x:Name="BatchDestinations" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                        <ItemsControl x:Name="BatchLists">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Style="{StaticResource BatchAction}" Background="{DynamicResource ThemeSurfaceBrush}" Margin="0,2" Padding="10,9" Click="BatchTarget_Click">
-                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                    <ItemsControl x:Name="BatchLists" Style="{StaticResource PlaylistPickerStyle}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource BatchAction}" Background="{DynamicResource ThemeSurfaceBrush}" Margin="0,2" Padding="10,9" Click="BatchTarget_Click">
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                     <TextBlock x:Name="BatchHint" TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" Margin="8,5" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                     </Grid>
                 </DockPanel>

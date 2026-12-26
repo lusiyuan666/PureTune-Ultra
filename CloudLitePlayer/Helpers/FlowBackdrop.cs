@@ -64,15 +64,74 @@ public sealed class FlowBackdrop : FrameworkElement
         foreach (var light in Lights)
         {
             light.Tint.Changed += InvalidateField;
-            light.Offset.Changed += InvalidateField;
+            light.Offset.Changed += MoveSpot;
         }
         BaseTone.Changed += InvalidateField;
-        IsVisibleChanged += (_, _) => { if (IsVisible) InvalidateVisual(); };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) InvalidateVisual();
+            else StopDriftUpdates();
+        };
     }
 
     private void InvalidateField(object? sender, EventArgs args)
     {
         if (IsVisible) InvalidateVisual();
+    }
+
+    private bool _driftDirty, _driftListening;
+
+    private void MoveSpot(object? sender, EventArgs args)
+    {
+        if (!IsVisible) return;
+        if (sender is not TranslateTransform { HasAnimatedProperties: true } || _lighting == null || Effect != _lighting)
+        {
+            UpdateSpots(sender as TranslateTransform);
+            return;
+        }
+
+        // WPF raises Changed for X and Y independently. Wait until both
+        // axes have advanced on all four lights before uploading constants.
+        _driftDirty = true;
+        if (_driftListening) return;
+        _driftListening = true;
+        CompositionTarget.Rendering += FlushDrift;
+    }
+
+    private void FlushDrift(object? sender, EventArgs args)
+    {
+        if (_driftDirty && IsVisible)
+        {
+            _driftDirty = false;
+            UpdateSpots();
+            return;
+        }
+        StopDriftUpdates();
+    }
+
+    private void StopDriftUpdates()
+    {
+        if (!_driftListening) return;
+        CompositionTarget.Rendering -= FlushDrift;
+        _driftListening = _driftDirty = false;
+    }
+
+    private void UpdateSpots(TranslateTransform? moved = null)
+    {
+        if (!IsVisible) return;
+
+        // Only the shader constants change as the lights drift or pulse.
+        // InvalidateVisual would schedule another arrange of the element,
+        // including a layout/automation pass, for every frame. Keep the
+        // same drawing. The software path still coalesces a bitmap repaint.
+        if (_lighting == null || Effect != _lighting || !CanUseShader())
+        {
+            InvalidateVisual();
+            return;
+        }
+        for (int i = 0; i < Lights.Length; i++)
+            if (moved == null || ReferenceEquals(moved, Lights[i].Offset))
+                Lights[i].Apply(_lighting, i);
     }
 
     internal void FollowBeat(double a, double b, double c, double d, double dt)
@@ -83,7 +142,7 @@ public sealed class FlowBackdrop : FrameworkElement
         Lights[1].EaseTo(b, amount);
         Lights[2].EaseTo(c, amount);
         Lights[3].EaseTo(d, amount);
-        if (IsVisible) InvalidateVisual();
+        UpdateSpots();
     }
 
     private static Vector3 Rgb(Color color) => new(color.R, color.G, color.B);
@@ -125,13 +184,15 @@ public sealed class FlowBackdrop : FrameworkElement
 
     internal bool UsesHardwareLighting => Effect is FlowLightingEffect;
 
+    private bool CanUseShader() =>
+        !_shaderFailed && !SystemParameters.IsRemoteSession && RenderCapability.Tier >= 0x20000 &&
+        RenderOptions.ProcessRenderMode != RenderMode.SoftwareOnly &&
+        RenderCapability.IsPixelShaderVersionSupported(3, 0) &&
+        PresentationSource.FromVisual(this)?.CompositionTarget is HwndTarget { RenderMode: RenderMode.Default };
+
     private bool TryLightOnGpu(DpiScale dpi)
     {
-        if (_shaderFailed || SystemParameters.IsRemoteSession || RenderCapability.Tier < 0x20000 ||
-            RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly ||
-            !RenderCapability.IsPixelShaderVersionSupported(3, 0) ||
-            PresentationSource.FromVisual(this)?.CompositionTarget is not HwndTarget { RenderMode: RenderMode.Default })
-            return false;
+        if (!CanUseShader()) return false;
 
         if (_lighting == null)
         {

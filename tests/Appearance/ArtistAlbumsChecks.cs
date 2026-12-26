@@ -9,7 +9,7 @@ namespace CloudLitePlayer;
 public partial class MainWindow
 {
     // Reuse the real templates without issuing network requests or changing the visible artist.
-    private void CheckArtistAlbums()
+    private void CheckArtistAlbums(Action<int> pump)
     {
         static FrameworkElement Card(ItemsControl list, int i) =>
             (FrameworkElement)VisualTreeHelper.GetChild(list.ItemContainerGenerator.ContainerFromIndex(i), 0);
@@ -67,5 +67,36 @@ public partial class MainWindow
             }
         }
         Console.WriteLine("PASS artist album grids, square clips, resize, ranking alignment, 100–200% DPI");
+
+        var before = ArtistProfileView.Visibility;
+        var oldAlbums = _currentArtistAllAlbums;
+        try
+        {
+            ArtistProfileView.Visibility = Visibility.Visible;
+            var first = Enumerable.Range(1, 100).Select(i => new AlbumItem { Name = $"A{i}" }).ToList();
+            var second = Enumerable.Range(1, 49).Select(i => new AlbumItem { Name = $"B{i}" }).ToList();
+            PopulateArtistAlbumsPaged(first);
+            ArtistShowMoreAlbums_Click(this, new RoutedEventArgs());
+            AssertLook(_artistAlbums.Count is > 24 and < 100, "artist expansion monopolized the first frame");
+            PopulateArtistAlbumsPaged(second);
+            pump(110);
+            AssertLook(_artistAlbums.SequenceEqual(second.Take(24)), "old artist resumed in the new profile");
+            ArtistShowMoreAlbums_Click(this, new RoutedEventArgs());
+            ArtistShowMoreAlbums_Click(this, new RoutedEventArgs());
+            for (int i = 0; i < 40 && _artistAlbums.Count < second.Count; i++) pump(30);
+            AssertLook(_artistAlbums.SequenceEqual(second), "incomplete or duplicate album batches");
+            PopulateArtistAlbumsPaged(first);
+            ArtistShowMoreAlbums_Click(this, new RoutedEventArgs());
+            int partial = _artistAlbums.Count;
+            ArtistProfileView.Visibility = Visibility.Collapsed;
+            pump(110);
+            AssertLook(_artistAlbums.Count == partial, "hidden artist continued to build album cards");
+        }
+        finally
+        {
+            ArtistProfileView.Visibility = before;
+            PopulateArtistAlbumsPaged(oldAlbums);
+        }
+        Console.WriteLine("PASS partial artist expansion, navigation cancellation and duplicate click");
     }
 }

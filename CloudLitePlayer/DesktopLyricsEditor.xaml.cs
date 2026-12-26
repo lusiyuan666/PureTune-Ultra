@@ -13,12 +13,14 @@ public partial class DesktopLyricsEditor : UserControl
     private readonly DesktopLyricsOptions _options;
     private readonly Action _changed;
     private readonly StackPanel[] _pages;
+    private readonly bool _embedded;
     private Task<PlayerFont[]>? _fonts;
 
     public DesktopLyricsEditor(DesktopLyricsOptions options, Action changed, bool embedded = false)
     {
         _options = options;
         _changed = changed;
+        _embedded = embedded;
         InitializeComponent();
         _pages = [LayoutPage, MotionPage, FontPage, ColorPage, VisibilityPage];
         string[] names = ["布局", "动效", "字体", "色彩", "显隐"];
@@ -28,9 +30,6 @@ public partial class DesktopLyricsEditor : UserControl
             Sections.Children.Add(Choice(names[i], i == 0, () => OpenPage(page)));
         }
         BuildLayout();
-        BuildMotion();
-        BuildColors();
-        BuildVisibility(embedded);
     }
 
     internal int Section
@@ -47,9 +46,14 @@ public partial class DesktopLyricsEditor : UserControl
     {
         foreach (var panel in _pages) panel.Visibility = panel == page ? Visibility.Visible : Visibility.Collapsed;
         Scroller.ScrollToTop();
+        // Defer controls for unopened tabs. Font size is layout-specific, so
+        // the font page still reads the current layout every time it opens.
         if (page == FontPage) BuildFonts();
-        if (page == MotionPage)
+        else if (page == ColorPage && ColorTargets.Children.Count == 0) BuildColors();
+        else if (page == VisibilityPage && page.Children.Count == 0) BuildVisibility(_embedded);
+        else if (page == MotionPage)
         {
+            if (page.Children.Count == 0) BuildMotion();
             bool game = _options.Layout == "Game";
             foreach (UIElement child in MotionPage.Children)
                 child.Visibility = ReferenceEquals(child, _staticHint) == game ? Visibility.Visible : Visibility.Collapsed;
