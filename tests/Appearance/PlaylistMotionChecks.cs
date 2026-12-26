@@ -158,6 +158,49 @@ public partial class MainWindow
         TracksListBox.UpdateLayout();
         AssertLook(!SearchContainers().Overlaps(searchRows), "old search retained containers beyond timeout");
 
+        // Both tabs share one viewer. A second click can preempt Loaded,
+        // while VerticalOffset still belongs to the tab we just left.
+        var oldSource = _settings.ActiveSource;
+        var oldNav = _currentNavAction;
+        var net = Samples(2800);
+        var qq = Samples(2900);
+        _lastResults[MusicSource.Netease] = (net, []);
+        _lastResults[MusicSource.QQ] = (qq, []);
+        void SwitchTo(MusicSource platform)
+        {
+            _settings.ActiveSource = platform; // never request secondary-account likes
+            var search = ExecuteSearchKeywordAsync("cached", platform, switching: true);
+            AssertLook(search.IsCompletedSuccessfully, "cached search unexpectedly blocked");
+        }
+        SwitchTo(MusicSource.Netease);
+        pump(220);
+        viewer.ScrollToVerticalOffset(533);
+        pump(180);
+        SwitchTo(MusicSource.QQ);
+        pump(220);
+        viewer.ScrollToVerticalOffset(198);
+        pump(180);
+        AssertLook(Math.Abs(viewer.VerticalOffset - 198) < 1, "second search tab scroll");
+        SwitchTo(MusicSource.Netease);
+        SwitchTo(MusicSource.QQ);
+        SwitchTo(MusicSource.Netease);
+        pump(350);
+        AssertLook(Math.Abs(viewer.VerticalOffset - 533) < 1 && ReferenceEquals(TracksListBox.Items[0], net[0]),
+            $"quick search switch overwrote first offset with {viewer.VerticalOffset}");
+        SwitchTo(MusicSource.QQ);
+        pump(280);
+        AssertLook(Math.Abs(viewer.VerticalOffset - 198) < 1 && ReferenceEquals(TracksListBox.Items[0], qq[0]),
+            "quick search switch overwrote second offset");
+        _settings.ActiveSource = oldSource;
+        _currentNavAction = oldNav;
+        _searchKeyword = "";
+        _lastResults.Clear();
+        _searchOffsets.Clear();
+        _activeViewKey = "daily_recommend";
+        ShowTrackView("List", "");
+        pump(350);
+        Console.WriteLine("PASS independent cached search positions on immediate tab reversal");
+
         // Keep the entire source available to the keyboard and scrollbar while
         // tall displays are still building their first few rows.
         var songs = Samples(3000);

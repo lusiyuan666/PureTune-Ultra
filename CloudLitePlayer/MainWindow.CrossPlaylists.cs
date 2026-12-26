@@ -404,7 +404,7 @@ public partial class MainWindow
         _onlyImports = !_onlyImports;
         RenderImportFilter();
         ApplyPlaylistFilter(PlaylistFilterBox.Text);
-        ResetTracksScrollToTop();
+        ResetTracksScroll();
     }
 
     private string TargetName(PlaylistItem list)

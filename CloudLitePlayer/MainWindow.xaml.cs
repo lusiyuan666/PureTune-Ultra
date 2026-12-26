@@ -962,12 +962,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ResetTracksScrollToTop()
+    private void ResetTracksScroll(double verticalOffset = 0)
     {
         if (FindDescendant<ScrollViewer>(TracksListBox) is ScrollViewer sv)
         {
             CancelWheelScroll(sv);
-            sv.ScrollToTop();
+            sv.ScrollToVerticalOffset(verticalOffset);
         }
     }
 
@@ -4061,7 +4061,8 @@ public partial class MainWindow : Window
     }
 
     private string _searchKeyword = "";
-    private readonly Dictionary<MusicSource,double> _searchOffsets = [];
+    private readonly Dictionary<MusicSource, double> _searchOffsets = [];
+    private bool _searchPositionReady;
     private MusicSource _searchPlatform;
     private readonly Dictionary<MusicSource, (List<TrackItem> Tracks, List<ArtistSuggestion> Artists)> _lastResults = [];
 
@@ -4089,8 +4090,11 @@ public partial class MainWindow : Window
         SetSidebarDrawerOpen(false);
         if (BatchActive) CloseBatch();
         if (!switching) { _lastResults.Clear(); _searchOffsets.Clear(); }
-        else if (FindDescendant<ScrollViewer>(TracksListBox) is { } viewer)
+        else if (_searchPositionReady && FindDescendant<ScrollViewer>(TracksListBox) is { } viewer)
             _searchOffsets[_searchPlatform] = viewer.VerticalOffset;
+        // Both search tabs share one viewer. Until the new rows have been laid
+        // out its offset can still belong to the previous tab or the skeleton.
+        _searchPositionReady = false;
         _searchKeyword = kw;
         _searchPlatform = selected ?? _activeSource;
         var platform = _searchPlatform;
@@ -4231,11 +4235,13 @@ public partial class MainWindow : Window
             SearchArtistsList.ItemsSource = artists;
             SearchArtistsSection.Visibility = artists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             ViewSubtitleText.Text = $"{PlatformName(platform)} · 找到 {rows.Count} 首相关歌曲";
-            ReplaceCurrentTracks(rows, animateReveal: true);
+            // Queue the final offset once. Resetting to zero first would build
+            // two viewports and can briefly display the wrong set of results.
+            ReplaceCurrentTracks(rows, animateReveal: true, initialOffset: _searchOffsets.GetValueOrDefault(platform));
             _ = Dispatcher.InvokeAsync(() =>
             {
                 if (!ct.IsCancellationRequested && _activeViewKey == viewKey)
-                    FindDescendant<ScrollViewer>(TracksListBox)?.ScrollToVerticalOffset(_searchOffsets.GetValueOrDefault(platform));
+                    _searchPositionReady = true;
             }, System.Windows.Threading.DispatcherPriority.Loaded);
         }
     }
@@ -4448,7 +4454,8 @@ public partial class MainWindow : Window
                 : _likedSongIds.Contains(t.Id));
     }
 
-    private void ReplaceCurrentTracks(List<TrackItem> tracks, bool animateReveal = false, bool backgroundRefresh = false)
+    private void ReplaceCurrentTracks(List<TrackItem> tracks, bool animateReveal = false,
+        bool backgroundRefresh = false, double initialOffset = 0)
     {
         SyncLikedFlags(tracks);
         SyncPlayingFlags(tracks);
@@ -4459,7 +4466,7 @@ public partial class MainWindow : Window
         // Rebinding rows must not interrupt the reveal or force a second scroll reset.
         if (!backgroundRefresh || _skeletonActive)
         {
-            ResetTracksScrollToTop();
+            ResetTracksScroll(initialOffset);
             EndTrackListSkeleton(animateReveal);
         }
         // Match the actual row cache key. Card grids load their own 320px artwork.
