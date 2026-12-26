@@ -221,8 +221,18 @@ def check_dark_ramp(dev, ps):
     frame, _, changes = render(dev, ps, w, h, a, np.zeros((185, 290, 3), 'B'))
     # Include the original marked strip and the adjoining rows above and below it.
     area = np.s_[1912:2032, 760:3200]
-    delta = frame[area] - reference(w, h, a)[area]
-    error = delta @ np.array([0.2126, 0.7152, 0.0722], 'f')
+    residual = reference(w, h, a)
+    np.subtract(frame, residual, out=residual)
+    luminance = residual @ np.array([0.2126, 0.7152, 0.0722], 'f')
+    # The top and bottom pairs in a 4x4 tile can have opposite rounding bias.
+    # Test both halves of the screen separately: opposite polarity also cancels
+    # in a full-width average. Repeat on the other axis to catch column artefacts.
+    max_pair_bias = 0.0
+    for field in (luminance, luminance.T):
+        rows, cols = field.shape
+        pairs = field.reshape(rows // 4, 2, 2, 2, cols // 2).mean((2, 4))
+        max_pair_bias = max(max_pair_bias, float(np.abs(pairs[:, 0] - pairs[:, 1]).max()))
+    error = luminance[area]
     rms = float(np.sqrt(np.mean(error ** 2)))
     # Regular threshold patterns can repeat in both axes and diagonally.
     peaks = []
@@ -234,9 +244,10 @@ def check_dark_ramp(dev, ps):
     variation = float(texture.std()) / max(float(texture.mean()), 1e-9)
     row_step = float(np.abs(np.diff(error.mean(1))).max())
     print(json.dumps(dict(fixture='4K dark ramp', changed_pixels=changes, rms=rms,
-                          peak=max(peaks), texture_cv=variation, max_row_step=row_step)), flush=True)
+                          peak=max(peaks), texture_cv=variation, max_row_step=row_step,
+                          max_pair_bias=max_pair_bias)), flush=True)
     return (changes == 0 and 0.30 < rms < 0.48 and max(peaks) < 0.08
-            and variation < 0.15 and row_step < 0.08)
+            and variation < 0.15 and row_step < 0.08 and max_pair_bias < 0.055)
 
 
 def check(src):

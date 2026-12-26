@@ -18,20 +18,27 @@ float falloff(float2 p, float3 spot)
     return exp2(-0.72134752 * dot(diff, diff));
 }
 
+float3 tileHash(float2 tile)
+{
+    float3 h = frac(tile.xyx * float3(0.1031, 0.1030, 0.0973));
+    return h + dot(h, h.yzx + 33.33);
+}
+
 // Use the same threshold for all channels. Screen coordinates keep the pattern
 // stationary as the lighting moves. Shuffle the 4 strata in each 2x2 group,
 // then stagger the groups so each 4x4 area samples all 16 strata exactly once.
 float threshold(float2 pixel, float3 glow)
 {
     float2 cell = floor(pixel * 0.5);
-    float3 h = frac(cell.xyx * float3(0.1031, 0.1030, 0.0973));
-    h += dot(h, h.yzx + 33.33);
+    float3 h = tileHash(cell);
     float2 flip = floor(2.0 * frac((h.xx + h.yz) * h.zy));
     float2 lane = frac((pixel + flip) * 0.5);
     float rank = frac(lane.x + lane.y) + 0.5 * lane.y;
 
-    float2 k = frac(floor(cell * 0.5) * float2(0.1031, 0.13787));
-    float jitter = frac(53.0 * dot(k, k.yx + 0.5));
+    // Mix both coordinates before choosing the 4x4 offset. A near-periodic
+    // row seed used to give long runs of tiles the same two-row bias.
+    float3 j = tileHash(floor(cell * 0.5));
+    float jitter = frac((j.x + j.y) * j.z);
     float2 sub = frac(cell * 0.5);
     float u = rank + 0.25 * frac(frac(sub.x + sub.y) + 0.5 * sub.x + jitter);
 
