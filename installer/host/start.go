@@ -50,7 +50,7 @@ func start() int {
 		return provision(args[1:])
 	}
 	removing := args[0] == "--remove"
-	if !removing && args[0] != "--install" {
+	if !removing && args[0] != "--install" && args[0] != wizardWorker {
 		return 1603
 	}
 	var root string
@@ -75,6 +75,9 @@ func start() int {
 	}
 	if windows.RtlGetVersion().BuildNumber < 17763 {
 		return code(o, fail("需要 Windows 10 1809 或更高版本的 x64 系统"))
+	}
+	if os.Args[1] == wizardWorker {
+		return serveWorker(o)
 	}
 	if removing {
 		o.uninstall = true
@@ -118,6 +121,13 @@ func start() int {
 
 func uninstall(o options, nested bool) error {
 	d := o.dir
+	if !nested {
+		unlock, e := lockInstance(d)
+		if e != nil {
+			return e
+		}
+		defer unlock()
+	}
 	if _, e := volume(d); e != nil {
 		return e
 	}
@@ -133,13 +143,21 @@ func uninstall(o options, nested bool) error {
 		if !question("确定要卸载 PureTune 吗？") {
 			return cancel
 		}
-		o.keep = win.MessageBox(0, ptr("保留用户数据和设置，以便下次使用吗？"), ptr("卸载 PureTune"), win.MB_YESNO|win.MB_ICONQUESTION) == win.IDYES
+		o.keep = win.MessageBox(0, ptr("保留用户数据、设置和升级恢复点吗？选“否”将清除可确认归属的用户数据和受管备份，独立手工备份保持不变。"), ptr("卸载 PureTune"), win.MB_YESNO|win.MB_ICONQUESTION) == win.IDYES
 	}
 	if e := closePlayer(o); e != nil {
 		return e
 	}
 	if !nested && exists(join(d, journalName)) {
 		return fail("检测到未完成的安装，请先重新运行安装器恢复")
+	}
+	if !o.keep && !nested {
+		if e := regularPath(dataDir(d)); e != nil {
+			return e
+		}
+		if e := rotate(d, true); e != nil {
+			return fail("已保留无法确认归属或被占用的备份：%w", e)
+		}
 	}
 	if info.Desktop {
 		if e := remove(desktop()); e != nil {
@@ -170,18 +188,6 @@ func uninstall(o options, nested bool) error {
 			(equal(info.Data, "Data") && equal(data, join(d, "Data")) || equal(info.Data, data)) {
 			if e = os.RemoveAll(data); e != nil {
 				return e
-			}
-		}
-		files, _ := os.ReadDir(d)
-		for _, f := range files {
-			if !f.IsDir() || !strings.HasPrefix(f.Name(), "Data.bak-") {
-				continue
-			}
-			dir := join(d, f.Name())
-			if _, e := time.Parse("20060102-150405.000", strings.TrimPrefix(f.Name(), "Data.bak-")); e == nil && exists(join(dir, ".puretune-owned")) && regularPath(dir) == nil {
-				if e = os.RemoveAll(dir); e != nil {
-					return e
-				}
 			}
 		}
 	}

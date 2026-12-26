@@ -25,6 +25,9 @@ var nums = []string{"NoModify", "NoRepair", "EstimatedSize"}
 
 type journal struct {
 	Stamp                              string
+	Point                              *receipt
+	Restore, Managed, PendingBoot      bool
+	SourceID, ConfigID                 string
 	Prev                               map[string]bool
 	Strings                            map[string]string
 	Numbers                            map[string]uint32
@@ -94,9 +97,11 @@ func copyFile(src, dst string, advance func(int)) error {
 	return copyBuffered(src, dst, advance, make([]byte, 512*1024), -1)
 }
 
-// A tree walk copies files serially. Reuse one buffer for the entire operation;
-// never keep a file handle open across files or share the buffer across walks.
+// Copy into the destination volume, then replace only the complete file.
 func copyBuffered(src, dst string, advance func(int), buf []byte, expected int64) error {
+	return copyAndHash(src, dst, advance, buf, expected, nil)
+}
+func copyAndHash(src, dst string, advance func(int), buf []byte, expected int64, hash io.Writer) error {
 	in, e := os.Open(src)
 	if e != nil {
 		return e
@@ -117,6 +122,11 @@ func copyBuffered(src, dst string, advance func(int), buf []byte, expected int64
 		if n > 0 {
 			if _, e = f.Write(buf[:n]); e != nil {
 				return e
+			}
+			if hash != nil {
+				if _, err := hash.Write(buf[:n]); err != nil {
+					return err
+				}
 			}
 			copied += int64(n)
 			if expected >= 0 && copied > expected {
@@ -148,6 +158,16 @@ func copyBuffered(src, dst string, advance func(int), buf []byte, expected int64
 	return windows.MoveFileEx(ptr(long(f.Name())), ptr(long(dst)), windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
 func tree(from, to string, advance func(int)) (uint64, error) {
+	if to != "" && overlap(from, to) {
+		return 0, fail("复制来源和目标目录不可重叠")
+	}
+	for _, p := range []string{from, to} {
+		if p != "" {
+			if err := regularPath(p); err != nil {
+				return 0, err
+			}
+		}
+	}
 	var size uint64
 	var buf []byte
 	if to != "" {
@@ -160,12 +180,12 @@ func tree(from, to string, advance func(int)) (uint64, error) {
 		if stopping.Load() && advance != nil {
 			return cancel
 		}
-		attr, e := windows.GetFileAttributes(ptr(long(path)))
+		skip, e := pruneTree(path, d, from)
 		if e != nil {
 			return e
 		}
-		if attr&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return fail("数据目录含有链接，已停止迁移：%s", path)
+		if skip {
+			return filepath.SkipDir
 		}
 		rel, e := filepath.Rel(from, path)
 		if e != nil {
@@ -369,26 +389,6 @@ func backupName(d, ts string) string { return d + ".bak-" + ts }
 // Stage a copy and publish only a complete backup. The live directory and its
 // open handles stay put throughout an upgrade, including rollback. On the same
 // volume an interrupted copy is automatically cleaned with the transaction.
-func backupLive(src, work string, advance func(int)) error {
-	parent := work
-	if !equal(filepath.VolumeName(src), filepath.VolumeName(work)) {
-		parent = filepath.Dir(src)
-	}
-	tmp, err := os.MkdirTemp(parent, ".pt-backup-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
-	if _, err = tree(src, tmp, advance); err != nil {
-		return err
-	}
-	if err = checkCancel(); err != nil {
-		return err
-	}
-	// No REPLACE_EXISTING: never overwrite a previous backup.
-	return windows.MoveFileEx(ptr(long(tmp)), ptr(long(backupName(src, stamp))), windows.MOVEFILE_WRITE_THROUGH)
-}
-
 func backupError(src string, err error) error {
 	if errors.Is(err, cancel) {
 		return err
@@ -422,6 +422,9 @@ func recoverInstall(d string) error {
 	if e := regularPath(w); e != nil {
 		return e
 	}
+	if e := regularTree(w); e != nil {
+		return e
+	}
 	if owner, e := os.ReadFile(join(w, "owner")); e != nil || string(owner) != product {
 		return fail("发现未知的安装恢复目录，请检查 %s", w)
 	}
@@ -440,6 +443,11 @@ func recoverInstall(d string) error {
 		return e
 	}
 	// A crash before the backup rename leaves the original directory untouched.
+	if j.Managed {
+		if e = validateJournal(d, j); e != nil {
+			return e
+		}
+	}
 	if e = regularPath(j.DestData); e != nil {
 		return e
 	}
@@ -447,13 +455,29 @@ func recoverInstall(d string) error {
 		return e
 	}
 	if exists(join(w, "done")) {
-		if !j.InPlace {
-			remove(join(j.DestData, ".PureTune-copy-"+j.Stamp))
+		return finishCommitted(d, j)
+	}
+	// Validate all rollback inputs before changing even one live file. A
+	// missing map entry otherwise looks like a target that must be deleted.
+	if j.Prev == nil || j.Numbers == nil || j.Strings == nil {
+		return fail("安装恢复记录不完整，已保留现场：%s", w)
+	}
+	startup, e := os.ReadFile(join(w, "startup"))
+	if e != nil {
+		return fail("无法核对启动设置，已保留现场：%w", e)
+	}
+	for n := range targets(d) {
+		info, x := os.Lstat(join(w, n))
+		if (x != nil && !os.IsNotExist(x)) || (x == nil && !info.Mode().IsRegular()) || j.Prev[n] != (x == nil) {
+			return fail("安装恢复文件与记录不一致，已保留现场：%s", n)
 		}
-		return os.RemoveAll(w)
 	}
 	if exists(join(w, "started")) && !j.InPlace {
-		if !equal(j.DestData, join(d, "Data")) || !equal(j.SrcData, join(d, "Data")) {
+		if j.Managed {
+			if e = reverseData(d, j); e != nil {
+				return e
+			}
+		} else if !equal(j.DestData, join(d, "Data")) || !equal(j.SrcData, join(d, "Data")) {
 			if !exists(join(w, "custom")) {
 				return fail("自定义数据路径需要人工核对")
 			}
@@ -471,7 +495,7 @@ func recoverInstall(d string) error {
 		} else if e = restoreDir(j.SrcData, j.DestData, j.Data, j.Stamp); e != nil {
 			return e
 		}
-		if j.Config {
+		if j.Config && !j.Managed {
 			c := join(d, "Config")
 			if e = restoreDir(c, c, true, j.Stamp); e != nil {
 				return e
@@ -494,10 +518,6 @@ func recoverInstall(d string) error {
 	if e = setRegistration(j.Strings, j.Numbers); e != nil {
 		return e
 	}
-	startup, e := os.ReadFile(join(w, "startup"))
-	if e != nil {
-		return e
-	}
 	if e = setRun(string(startup)); e != nil {
 		return e
 	}
@@ -513,8 +533,69 @@ func doInstall(o options, report func(int, string)) (err error) {
 	}()
 	log := func(msg string) { logLine(o, msg) }
 	step := func(n int, text string) error { report(n, text); log(text); return checkCancel() }
+	if err = validatePath(o.dir); err != nil {
+		return err
+	}
+	unlock, e := lockInstance(o.dir)
+	if e != nil {
+		return e
+	}
+	defer unlock()
+	if exists(join(o.dir, journalName)) {
+		if err = closePlayer(o); err != nil {
+			return err
+		}
+		if err = step(0, "正在处理上次未完成的安装"); err != nil {
+			return err
+		}
+		if err = recoverInstall(o.dir); err != nil {
+			return err
+		}
+	}
+	var restore *recoveryManifest
+	if o.rollback != "" {
+		if !o.confirmRestore || !o.silent || !o.noLaunch {
+			return fail("必须明确确认恢复数据")
+		}
+		c, x := loadCatalog(o.dir)
+		if x != nil {
+			return x
+		}
+		for _, r := range c.Points {
+			if r.ID != o.rollback {
+				continue
+			}
+			m, x := verifyReceipt(o.dir, r)
+			if x != nil {
+				return x
+			}
+			var meta metadata
+			base := pointDir(o.dir, r)
+			if x = readMeta(base, &meta); x != nil {
+				return x
+			}
+			oldVersion, oldSource, oldHash := version, source, digest
+			defer func() { version, source, digest = oldVersion, oldSource, oldHash }()
+			version, source, digest = m.From, base, meta.SHA256
+			o.data, o.allow, o.keep = m.DataDir, true, true
+			o.desktop, o.menu, o.auto = meta.Desktop, meta.Menu, meta.AutoStart
+			restore = &m
+			break
+		}
+		if restore == nil || !exists(join(o.dir, appExe)) {
+			return fail("未找到已登记的恢复点或当前程序")
+		}
+	}
 	if err = validate(o); err != nil {
 		return err
+	}
+	for _, dir := range []string{dataDir(o.dir), o.actualData()} {
+		if err = validatePath(dir); err != nil {
+			return err
+		}
+		if overlap(recoveryRoot(o.dir), dir) {
+			return fail("备份目录不能位于数据目录中或包含数据目录")
+		}
 	}
 	for _, p := range []string{"Config", "Logs", "version.json", "data.path", "Data", appExe, uninstallExe} {
 		if err = regularPath(join(o.dir, p)); err != nil {
@@ -532,14 +613,6 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return err
 	}
 	if err = os.MkdirAll(o.dir, 0755); err != nil {
-		return err
-	}
-	if exists(join(o.dir, journalName)) {
-		if err = step(0, "正在处理上次未完成的安装"); err != nil {
-			return err
-		}
-	}
-	if err = recoverInstall(o.dir); err != nil {
 		return err
 	}
 	prev := detect(o.dir)
@@ -590,12 +663,12 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return fail("旧版数据路径异常")
 	}
 	work := join(o.dir, journalName)
-	j := journal{Stamp: stamp, SrcData: prev.Data, DestData: o.actualData(), Data: exists(prev.Data), Config: exists(join(o.dir, "Config")), Fresh: o.clean, Keep: !o.clean || o.keep}
+	j := journal{Stamp: stamp, Managed: true, Restore: restore != nil, PendingBoot: restore != nil && compare(restore.From, "1.2.61") < 0, SrcData: prev.Data, DestData: o.actualData(), Data: exists(prev.Data), Config: exists(join(o.dir, "Config")), Fresh: o.clean, Keep: !o.clean || o.keep}
 	// Same-directory upgrades and repairs must not rename live Data/Config.
 	// Store the recovery mode in the journal before touching any program files.
 	// A reinstall after uninstall /KEEPDATA has no previous installation
 	// metadata. It must establish a new ownership token like a fresh install.
-	j.InPlace = prev.Version != "" && !j.Fresh && j.Data && equal(j.SrcData, j.DestData)
+	j.InPlace = !j.Restore && !j.Fresh && equal(j.SrcData, j.DestData) && prev.Version != ""
 	if !equal(j.SrcData, j.DestData) && (child(j.SrcData, j.DestData) || child(j.DestData, j.SrcData)) {
 		return fail("新旧数据目录不能相互包含")
 	}
@@ -614,37 +687,54 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if !equal(checksum(join(source, appExe)), digest) {
 		return fail("主程序 SHA-256 校验失败")
 	}
-	var total, done, configBytes uint64
-	if j.Keep && o.inApp == "" {
-		if j.Data {
-			total, err = tree(j.SrcData, "", nil)
-			if err != nil {
-				return backupError(j.SrcData, err)
+	// The in-app updater logs under Data. Keep that file stable until commit.
+	originalLog := o.log
+	if o.log != "" && (overlap(o.log, j.SrcData) || overlap(o.log, j.DestData) || overlap(o.log, join(o.dir, "Config"))) {
+		o.log = ""
+	}
+	var total, done uint64
+	var plan *recoveryPlan
+	if prev.Version != "" && j.Keep {
+		if !registered {
+			return fail("旧版本缺少可验证的版本记录，已保留原程序和数据")
+		}
+		if err = step(2, "正在核对已有恢复点"); err != nil {
+			return err
+		}
+		c, x := beginCatalogProgress(o, prior, report)
+		if x != nil {
+			return backupError(prev.Data, x)
+		}
+		plan, x = planBackup(o.dir, o.dir, j.SrcData, prior.Version, version, transactionID(), c.Last+1)
+		if x != nil {
+			return backupError(prev.Data, x)
+		}
+		total = plan.size
+	}
+	var copyBytes, configBytes uint64
+	if !j.InPlace && j.Keep {
+		dataPath, configPath := j.SrcData, join(o.dir, "Config")
+		if j.Restore {
+			dataPath, configPath = join(source, "Data"), join(source, "Config")
+		}
+		for _, path := range []string{dataPath, configPath} {
+			if missing(path) {
+				continue
+			}
+			size, x := tree(path, "", nil)
+			if x != nil {
+				return backupError(path, x)
+			}
+			if equal(path, configPath) {
+				configBytes = size
+			} else {
+				copyBytes += size
 			}
 		}
-		if j.Config {
-			configBytes, err = tree(join(o.dir, "Config"), "", nil)
-			if err != nil {
-				return backupError(join(o.dir, "Config"), err)
-			}
-			total += configBytes
-		}
+		total += copyBytes + configBytes
 	}
-	avail, _ := volume(o.dir)
-	davail, _ := volume(j.DestData)
-	needed := required()
-	for _, n := range owned {
-		if st, err := os.Stat(join(o.dir, n)); err == nil {
-			needed += uint64(st.Size())
-		}
-	}
-	dataBytes := total - configBytes
-	needed += configBytes
-	if equal(filepath.VolumeName(o.dir), filepath.VolumeName(j.DestData)) {
-		needed += dataBytes
-	}
-	if avail < needed || davail < dataBytes {
-		return fail("可用空间不足以备份现有数据（%d MB）", total/mib+1)
+	if err = preflight(o, j, plan, copyBytes, configBytes); err != nil {
+		return err
 	}
 	f, statErr := os.Stat(join(source, appExe))
 	if statErr != nil || f.Size() <= 0 {
@@ -667,8 +757,20 @@ func doInstall(o options, report func(int, string)) (err error) {
 		}
 	}()
 	// A stale backup cannot serve as the rollback source for a new transaction.
-	if o.inApp == "" && (j.Data && exists(backupName(j.SrcData, stamp)) || j.Config && exists(backupName(join(o.dir, "Config"), stamp))) {
+	if !j.InPlace && (j.Data && exists(backupName(j.SrcData, stamp)) || j.Config && exists(backupName(join(o.dir, "Config"), stamp))) {
 		return fail("同名备份已存在，请重新打开安装包后再试。")
+	}
+	if !j.InPlace {
+		if j.Data {
+			if j.SourceID, err = directoryID(j.SrcData); err != nil {
+				return err
+			}
+		}
+		if j.Config {
+			if j.ConfigID, err = directoryID(join(o.dir, "Config")); err != nil {
+				return err
+			}
+		}
 	}
 	if err = snapshot(o, &j); err != nil {
 		return err
@@ -683,34 +785,6 @@ func doInstall(o options, report func(int, string)) (err error) {
 	}
 	if err = step(7, "正在保护数据与配置"); err != nil {
 		return err
-	}
-	if j.Data && !j.InPlace {
-		if err = os.Rename(j.SrcData, backupName(j.SrcData, stamp)); err != nil {
-			return backupError(j.SrcData, err)
-		}
-	}
-	cfg := join(o.dir, "Config")
-	if j.Config && !j.InPlace {
-		if err = os.Rename(cfg, backupName(cfg, stamp)); err != nil {
-			return backupError(cfg, err)
-		}
-	}
-	if o.clean && prev.Version != "" {
-		if err = step(10, "正在卸载旧版本"); err != nil {
-			return err
-		}
-		if err = waitOld(prev); err != nil {
-			return err
-		}
-	}
-	if err = os.MkdirAll(j.DestData, 0755); err != nil {
-		return err
-	}
-	marker := join(j.DestData, ".PureTune-copy-"+stamp)
-	if !j.InPlace {
-		if err = atomicFile(marker, nil); err != nil {
-			return err
-		}
 	}
 	progress := func(text string) func(int) {
 		// Log the phase even when an external interruption prevents normal error
@@ -730,23 +804,53 @@ func doInstall(o options, report func(int, string)) (err error) {
 			}
 		}
 	}
-	if j.InPlace && o.inApp == "" {
-		if err = backupLive(j.SrcData, work, progress("正在备份用户数据")); err != nil {
+
+	if plan != nil {
+		if err = stagePoint(o, &j, plan, progress("正在备份用户数据")); err != nil {
 			return backupError(j.SrcData, err)
 		}
-		if j.Config {
-			if err = backupLive(cfg, work, progress("正在备份配置")); err != nil {
-				return backupError(cfg, err)
-			}
+	}
+	if j.Data && !j.InPlace {
+		if err = os.Rename(j.SrcData, backupName(j.SrcData, stamp)); err != nil {
+			return backupError(j.SrcData, err)
 		}
-	} else if j.Keep && !j.InPlace {
-		if j.Data {
-			if _, err = tree(backupName(j.SrcData, stamp), j.DestData, progress("正在恢复用户数据")); err != nil {
+	}
+	cfg := join(o.dir, "Config")
+	if j.Config && !j.InPlace {
+		if err = os.Rename(cfg, backupName(cfg, stamp)); err != nil {
+			return backupError(cfg, err)
+		}
+	}
+	if o.clean && prev.Version != "" {
+		if err = step(12+int(74*done/total), "正在卸载旧版本"); err != nil {
+			return err
+		}
+		if err = waitOld(prev); err != nil {
+			return err
+		}
+	}
+	if !j.InPlace {
+		if err = createDestination(j.DestData, join(work, "created-data")); err != nil {
+			return err
+		}
+	} else if err = os.MkdirAll(j.DestData, 0755); err != nil {
+		return err
+	}
+	if j.Keep && !j.InPlace {
+		dataFrom, cfgFrom := backupName(j.SrcData, stamp), backupName(cfg, stamp)
+		if j.Restore {
+			dataFrom, cfgFrom = join(source, "Data"), join(source, "Config")
+		}
+		if !missing(dataFrom) {
+			if _, err = tree(dataFrom, j.DestData, progress("正在恢复用户数据")); err != nil {
 				return err
 			}
 		}
-		if j.Config {
-			if _, err = tree(backupName(cfg, stamp), cfg, progress("正在恢复配置")); err != nil {
+		if !missing(cfgFrom) {
+			if err = createDestination(cfg, join(work, "created-config")); err != nil {
+				return err
+			}
+			if _, err = tree(cfgFrom, cfg, progress("正在恢复配置")); err != nil {
 				return err
 			}
 		}
@@ -776,13 +880,13 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if err != nil {
 		return err
 	}
-	if !j.InPlace && (!j.Data || exists(join(j.DestData, ".puretune-owned")) || !j.Keep || !equal(j.SrcData, j.DestData)) {
+	if (!j.InPlace || !j.Data) && (!j.Data || exists(join(j.DestData, ".puretune-owned")) || !j.Keep || !equal(j.SrcData, j.DestData)) {
 		if err = atomicFile(join(j.DestData, ".puretune-owned"), []byte(stamp)); err != nil {
 			return err
 		}
 	}
 	installedAt := stamp
-	if j.InPlace && registered && prior.InstalledAt != "" {
+	if j.InPlace && j.Data && registered && prior.InstalledAt != "" {
 		// Keep the original ownership token paired with .puretune-owned.
 		installedAt = prior.InstalledAt
 	}
@@ -814,29 +918,51 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if err = checkCancel(); err != nil {
 		return err
 	}
-	if o.inApp != "" {
-		var after metadata
-		if readMeta(o.dir, &after) != nil || after.Version != o.inApp || !equal(after.SHA256, digest) ||
-			!equal(o.actualData(), j.SrcData) || compare(fileVersion(join(o.dir, appExe)), o.inApp) != 0 ||
-			regstr(registry.CURRENT_USER, arp, "DisplayVersion", 0) != o.inApp {
-			return fail("更新后版本或目录校验失败")
+	var after metadata
+	if readMeta(o.dir, &after) != nil || after.Version != version || !equal(after.SHA256, digest) || !equal(dataDir(o.dir), j.DestData) ||
+		regstr(registry.CURRENT_USER, arp, "DisplayVersion", 0) != version || !equal(checksum(join(o.dir, uninstallExe)), checksum(join(source, uninstallExe))) {
+		return fail("更新后版本或目录校验失败")
+	}
+	if o.inApp != "" && (!equal(o.actualData(), j.SrcData) || compare(fileVersion(join(o.dir, appExe)), o.inApp) != 0) {
+		return fail("应用内更新后版本校验失败")
+	}
+	if err = step(98, "正在验证播放器启动"); err != nil {
+		return err
+	}
+	if !j.Restore {
+		if err = startupCheck(o.dir); err != nil {
+			return err
+		}
+	} else {
+		if err = checkRestored(*restore, o.dir, j.DestData); err != nil {
+			return err
+		}
+		if compare(restore.From, "1.2.61") >= 0 {
+			if err = startupCheck(o.dir); err != nil {
+				return err
+			}
+		}
+	}
+	if err = checkCancel(); err != nil {
+		return err
+	}
+	if j.Point != nil && !equal(checksum(join(work, "point", "manifest.json")), j.Point.SHA256) {
+		return fail("提交前备份清单异常")
+	}
+	if plan != nil && !j.InPlace && !j.Restore {
+		if err = checkRestored(plan.recoveryManifest, o.dir, j.DestData); err != nil {
+			return err
 		}
 	}
 	if err = atomicFile(join(work, "done"), nil); err != nil {
 		return err
 	}
-	if !j.InPlace {
-		remove(marker)
-	}
-	os.RemoveAll(work)
-	if o.clean {
-		for _, path := range []string{j.SrcData, cfg} {
-			if equal(path, cfg) || equal(path, join(o.dir, "Data")) || j.Keep || exists(join(backupName(path, stamp), ".puretune-owned")) {
-				os.RemoveAll(backupName(path, stamp))
-			}
-		}
+	report(99, "正在登记并核对恢复点")
+	if err = finishCommitted(o.dir, j); err != nil {
+		log("已安装，保留恢复日志，下次继续：" + err.Error())
 	}
 	report(100, "安装完成")
+	o.log = originalLog
 	log("安装完成")
 	return nil
 }
@@ -849,7 +975,7 @@ func logLine(o options, msg string) {
 		if p == "" || !filepath.IsAbs(p) || strings.HasPrefix(p, "\\\\") || regularPath(p) != nil {
 			continue
 		}
-		conflict := false
+		conflict := overlap(p, recoveryRoot(o.dir)) || overlap(p, join(o.dir, journalName))
 		for _, n := range owned {
 			if equal(p, join(o.dir, n)) {
 				conflict = true

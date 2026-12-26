@@ -18,10 +18,7 @@ var (
 	window, edit, lic                            win.HWND
 	icon                                         win.HICON
 	instance                                     win.HINSTANCE
-	gdi                                                = windows.NewLazySystemDLL("gdi32.dll")
 	user                                               = windows.NewLazySystemDLL("user32.dll")
-	brush                                              = gdi.NewProc("CreateSolidBrush")
-	pen                                                = gdi.NewProc("CreatePen")
 	dpi                                          int32 = 96
 	ww, hh                                       int32 = 760, 480
 	fonts                                              = map[[2]int32]win.HFONT{}
@@ -32,7 +29,6 @@ var (
 	result                                       = 2
 	hover, down                                  string
 	hits                                         []button
-	canvas                                       win.HDC
 	checkSummary, space, access, playing, notice string
 	progress                                     struct {
 		sync.Mutex
@@ -49,11 +45,10 @@ type button struct {
 }
 
 const (
-	ink         = 0x231F29
-	secondary   = 0x655F6B
-	accent      = 0xEC294A
-	light       = 0xFFFAFB
-	gray        = 0xEFEAED
+	ink         = 0x1D1D24
+	secondary   = 0x666576
+	accent      = 0xFC3154
+	gray        = 0xEDECF1
 	white       = 0xFFFFFF
 	msgProgress = win.WM_APP + 1
 	msgDone     = win.WM_APP + 2
@@ -92,7 +87,6 @@ var pages = []string{"欢迎", "许可协议", "环境检测", "安装选项", "
 
 func px(n int32) int32      { return (n*dpi + 48) / 96 }
 func logical(n int32) int32 { return n * 96 / dpi }
-func rgb(n int) uintptr     { return uintptr(((n & 255) << 16) | (n & 0xff00) | ((n >> 16) & 255)) }
 func blend(a, b int, f float64) int {
 	if f < 0 {
 		f = 0
@@ -116,30 +110,8 @@ func font(size, weight int32) win.HFONT {
 	fonts[key] = win.CreateFontIndirect(&lf)
 	return fonts[key]
 }
-func label(x, y, w, h, size, weight int32, c int, s string, align uint32) {
-	old := win.SelectObject(canvas, win.HGDIOBJ(font(size, weight)))
-	win.SetTextColor(canvas, win.COLORREF(rgb(c)))
-	win.SetBkMode(canvas, 1)
-	r := win.RECT{Left: px(x), Top: px(y), Right: px(x + w), Bottom: px(y + h)}
-	win.DrawTextEx(canvas, ptr(s), -1, &r, win.DT_SINGLELINE|win.DT_VCENTER|win.DT_NOPREFIX|win.DT_END_ELLIPSIS|align, nil)
-	win.SelectObject(canvas, old)
-}
 func text(x, y, w, h, size int32, c int, s string) { label(x, y, w, h, size, 400, c, s, 0) }
-func box(x, y, w, h, r int32, fill, line int) {
-	if w <= 0 || h <= 0 {
-		return
-	}
-	b, _, _ := brush.Call(rgb(fill))
-	p, _, _ := pen.Call(0, 1, rgb(line))
-	ob := win.SelectObject(canvas, win.HGDIOBJ(b))
-	op := win.SelectObject(canvas, win.HGDIOBJ(p))
-	win.RoundRect(canvas, px(x), px(y), px(x+w)+1, px(y+h)+1, px(2*r), px(2*r))
-	win.SelectObject(canvas, ob)
-	win.SelectObject(canvas, op)
-	win.DeleteObject(win.HGDIOBJ(b))
-	win.DeleteObject(win.HGDIOBJ(p))
-}
-func target(id string, x, y, w, h int32) { hits = append(hits, button{x, y, w, h, id}) }
+func target(id string, x, y, w, h int32)           { hits = append(hits, button{x, y, w, h, id}) }
 func pill(id, s string, x, y, w int32, primary, enabled bool) {
 	bg, fg := gray, ink
 	if primary {
@@ -167,19 +139,20 @@ func pill(id, s string, x, y, w int32, primary, enabled bool) {
 }
 func tick(id, s string, x, y, w int32, checked bool) {
 	target(id, x, y, w, 30)
-	bg, edge := white, 0xC7BCC6
+	track := 0xD8D7DF
+	if checked {
+		track = accent
+	}
 	if hover == id {
-		edge = accent
+		track = blend(track, ink, .09)
 	}
+	box(x, y+5, 36, 20, 10, track, track)
+	offset := int32(2)
 	if checked {
-		bg = accent
-		edge = accent
+		offset = 18
 	}
-	box(x, y+6, 18, 18, 5, bg, edge)
-	if checked {
-		label(x, y+4, 19, 21, 14, 700, white, "✓", win.DT_CENTER)
-	}
-	text(x+27, y, w-27, 30, 14, ink, s)
+	box(x+offset, y+7, 16, 16, 8, white, white)
+	text(x+45, y, w-45, 30, 14, ink, s)
 }
 func radio(id, s string, x, y, w int32, active bool) {
 	target(id, x, y, w, 36)
@@ -207,66 +180,87 @@ func paint() {
 	if r.Right == 0 || r.Bottom == 0 {
 		return
 	}
-	canvas = win.CreateCompatibleDC(dc)
+	canvas := win.CreateCompatibleDC(dc)
 	bmp := win.CreateCompatibleBitmap(dc, r.Right, r.Bottom)
 	old := win.SelectObject(canvas, win.HGDIOBJ(bmp))
-	hits = hits[:0]
-	// Soft album-inspired colour field and the white inset panel.
-	for y := int32(0); y < hh+3; y += 3 {
-		f := float64(y) / float64(hh)
-		col := blend(0xFFE0E0, 0xFBECDA, 2*f)
-		if f > .5 {
-			col = blend(0xFBECDA, 0xDEDFFB, 2*f-1)
-		}
-		box(0, y, ww+2, 3, 0, col, col)
+	if beginFrame(canvas) {
+		drawPage()
+		endFrame()
+		win.BitBlt(dc, 0, 0, r.Right, r.Bottom, canvas, 0, 0, win.SRCCOPY)
 	}
-	box(207, 9, ww-217, hh-18, 22, light, white)
-	win.DrawIconEx(canvas, px(25), px(24), icon, px(32), px(32), 0, 0, win.DI_NORMAL)
-	label(67, 19, 133, 40, 20, 700, ink, product, 0)
+	win.SelectObject(canvas, old)
+	win.DeleteObject(win.HGDIOBJ(bmp))
+	win.DeleteDC(canvas)
+}
+func drawPage() {
+	hits = hits[:0]
+	shape(-2, -2, float64(ww)+4, float64(hh)+4, 0, 0xFFFFD9D6, 0xFFD0D8F8)
+	shape(-2, -2, float64(ww)+4, float64(hh)+4, 0, 0x46FFF6EE, 0x71C4CDF1)
+	glass(12, 12, 192, hh-24, 23, 0x40FFFFFF, 0x2CFCF8FF)
+	glass(216, 12, ww-228, hh-24, 23, 0xAAFFFBFC, 0x8DEBEFFB)
+	appMark(47, 50, 32)
+	label(67, 30, 98, 40, 16, 700, ink, product, 0)
+	if edition == "ultra" {
+		label(152, 30, 48, 40, 10, 500, secondary, "ULTRA", 0)
+	}
 	for i, s := range pages {
 		y := int32(93+i*48) + (hh-480)/3
 		col, weight := secondary, int32(400)
 		if i == page {
-			box(15, y-5, 177, 42, 17, 0xFFF8F7, white)
-			col = ink
-			weight = 700
-		}
-		mark := fmt.Sprintf("%d", i+1)
-		bg, fg := 0xFFFFFF, secondary
-		if i <= page {
-			bg = accent
-			fg = white
+			glass(22, y-5, 172, 42, 16, 0xEFFFFFFF, 0xBDFFFFFF)
+			box(22, y+6, 3, 20, 2, accent, accent)
+			col, weight = ink, 700
 		}
 		if i < page {
-			mark = "✓"
+			box(34, y+5, 22, 22, 11, 0xFFF0F2, 0xFFF0F2)
+			checkmark(45, float64(y+16), accent)
+		} else {
+			bg, fg := 0xFAF6F8, secondary
+			if i == page {
+				bg, fg = accent, white
+			}
+			box(34, y+5, 22, 22, 11, bg, bg)
+			label(33, y+4, 24, 24, 12, 600, fg, fmt.Sprint(i+1), win.DT_CENTER)
 		}
-		box(29, y+4, 23, 23, 12, bg, bg)
-		label(29, y+3, 24, 25, 12, 600, fg, mark, win.DT_CENTER)
-		label(64, y, 122, 32, 14, weight, col, s, 0)
+		label(68, y, 122, 32, 14, weight, col, s, 0)
 	}
 	text(29, hh-55, 160, 30, 12, secondary, "v"+version+"  ·  Windows x64")
-	for i, s := range []string{"−", "×"} {
+	glass(ww-97, 20, 80, 32, 16, 0xB0FFFFFF, 0x6FFFFFFF)
+	for i := 0; i < 2; i++ {
 		x := ww - 91 + int32(i)*38
 		id := "min"
 		if i == 1 {
 			id = "close"
 		}
-		target(id, x, 18, 32, 30)
+		target(id, x, 21, 32, 30)
 		if hover == id {
-			box(x, 18, 32, 30, 15, gray, gray)
+			box(x, 21, 32, 30, 15, gray, gray)
 		}
-		label(x, 16, 32, 32, 20, 500, ink, s, win.DT_CENTER)
+		cx := float64(x + 16)
+		if i == 0 {
+			stroke(cx-4.5, 36, cx+4.5, 36, 1.55, ink)
+		} else {
+			stroke(cx-4, 32, cx+4, 40, 1.55, ink)
+			stroke(cx+4, 32, cx-4, 40, 1.55, ink)
+		}
 	}
-	x, w, b := int32(241), ww-284, hh-73
+	x, w, b := int32(245), ww-289, hh-73
 	title := func(s string) { label(x, 49, w, 44, 25, 700, ink, s, 0) }
 	switch page {
 	case 0:
-		cy := hh/2 - 46
-		win.DrawIconEx(canvas, px(x+w/2-48), px(cy-85), icon, px(96), px(96), 0, 0, win.DI_NORMAL)
-		label(x, cy+28, w, 55, 36, 700, ink, "PureTune", win.DT_CENTER)
-		label(x, cy+87, w, 30, 16, 500, ink, "听音乐，跟着歌词走。", win.DT_CENTER)
-		label(x, cy+126, w, 27, 13, 400, secondary, "QQ 音乐   ·   网易云音乐   ·   本地音乐", win.DT_CENTER)
-		pill("next", "开始安装", ww-177, b, 134, true, true)
+		cy := hh/2 - 42
+		cx := float64(x + w/2)
+		for i := 0; i < 11; i++ {
+			height := []int32{6, 12, 22, 12, 30, 48, 30, 16, 36, 22, 10}[i]
+			for _, sign := range []int32{-1, 1} {
+				left := cx + float64(sign*int32(65+i*10))
+				shape(left-1.6, float64(cy-height/2), 3.2, float64(height), 1.6, 0x54FF6079, 0x288C78AF)
+			}
+		}
+		appMark(cx, float64(cy), 88)
+		label(x, cy+58, w, 47, 30, 700, ink, appTitle, win.DT_CENTER)
+		label(x, cy+114, w, 28, 14, 400, secondary, "QQ 音乐   ·   网易云音乐   ·   本地音乐", win.DT_CENTER)
+		pill("next", "开始安装", x+w/2-76, b-24, 152, true, true)
 	case 1:
 		title("软件许可协议")
 		caption := "查看原文"
@@ -314,7 +308,7 @@ func paint() {
 		tick("menu", "添加到开始菜单", x+w/2, 263, w/2, opt.menu)
 		tick("auto", "登录 Windows 后在后台自动启动", x, 301, w, opt.auto)
 	case 4:
-		title("正在安装 PureTune")
+		title("正在安装 " + appTitle)
 		progress.Lock()
 		n, s := progress.percent, progress.text
 		progress.Unlock()
@@ -325,8 +319,11 @@ func paint() {
 		if v > 0 {
 			box(x, cy+42, v, 10, 5, accent, accent)
 		}
-		text(x, cy+70, w, 26, 14, secondary, s)
-		pill("cancel", "取消安装", ww-160, b, 117, false, !stopping.Load())
+		text(x, cy+70, w, 26, 14, ink, s)
+		if previous.Version != "" && (!opt.clean || opt.keep) {
+			text(x, cy+106, w, 26, 12, secondary, "升级通过自检后，保留最近两个可用恢复点。")
+		}
+		pill("cancel", "取消安装", ww-160, b, 117, false, n < 99 && !stopping.Load())
 	case 5:
 		title("安装完成")
 		text(x, 97, w, 25, 15, secondary, appTitle+" "+version+" 已经可以使用了。")
@@ -357,12 +354,7 @@ func paint() {
 	if notice != "" {
 		text(x, b-53, w, 33, 12, accent, notice)
 	}
-	win.BitBlt(dc, 0, 0, r.Right, r.Bottom, canvas, 0, 0, win.SRCCOPY)
-	win.SelectObject(canvas, old)
-	win.DeleteObject(win.HGDIOBJ(bmp))
-	win.DeleteDC(canvas)
 }
-
 func refresh() {
 	previous = detect(opt.dir)
 	checkSummary = "未安装"
@@ -373,7 +365,7 @@ func refresh() {
 		}
 	}
 	avail, e := volume(opt.dir)
-	space = fmt.Sprintf("可用 %d MB    需要至少 %d MB", avail/mib, required()/mib+1)
+	space = fmt.Sprintf("剩余 %d MB    程序至少 %d MB，另计数据备份", avail/mib, required()/mib+1)
 	if e != nil {
 		space = e.Error()
 	}
@@ -402,16 +394,15 @@ func layout() {
 	}
 	ww = logical(r.Right)
 	hh = logical(r.Bottom)
-	region, _, _ := gdi.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(r.Right+1), uintptr(r.Bottom+1), uintptr(px(36)), uintptr(px(36)))
-	user.NewProc("SetWindowRgn").Call(uintptr(window), region, 1)
+	// Let DWM round the outer window instead of imposing a one-bit clip.
 	if edit == 0 {
 		return
 	}
 	for _, c := range []win.HWND{lic, edit} {
 		win.SendMessage(c, win.WM_SETFONT, uintptr(font(14, 400)), 1)
 	}
-	win.SetWindowPos(lic, 0, px(249), px(112), px(ww-300), px(hh-249), win.SWP_NOZORDER)
-	win.SetWindowPos(edit, 0, px(251), px(131), px(ww-390), px(28), win.SWP_NOZORDER)
+	win.SetWindowPos(lic, 0, px(255), px(114), px(ww-310), px(hh-254), win.SWP_NOZORDER)
+	win.SetWindowPos(edit, 0, px(255), px(135), px(ww-393), px(22), win.SWP_NOZORDER)
 	win.ShowWindow(lic, win.SW_HIDE)
 	win.ShowWindow(edit, win.SW_HIDE)
 	if page == 1 {
@@ -485,7 +476,15 @@ func begin() {
 		alert(e.Error())
 		return
 	}
-	if opt.clean && !opt.keep && previous.Version != "" && !question("全新安装将移除该版本的用户数据，确定继续吗？") {
+	if opt.clean && !opt.keep && previous.Version != "" && !question("全新安装将清除当前用户数据和受管恢复点，独立手工备份不受影响。确定继续吗？") {
+		return
+	}
+	// Keep all UI prompts on the owning thread. The worker rechecks that
+	// the player has exited and will fail safely if it is reopened.
+	if e := closePlayer(opt); e != nil {
+		if e != cancel {
+			alert(e.Error())
+		}
 		return
 	}
 	progress.Lock()
@@ -494,17 +493,17 @@ func begin() {
 	progress.Unlock()
 	show(4)
 	go func(o options) {
-		last := -1
-		e := doInstall(o, func(n int, s string) {
+		last, lastText := -1, ""
+		e := installFromWizard(o, func(n int, s string) {
 			progress.Lock()
 			progress.percent = n
 			progress.text = s
 			progress.Unlock()
-			if n != last {
+			if n != last || s != lastText {
 				win.PostMessage(window, msgProgress, 0, 0)
-				last = n
+				last, lastText = n, s
 			}
-		})
+		}, runWorker)
 		progress.Lock()
 		progress.err = e
 		progress.finished = true
@@ -518,7 +517,10 @@ func act(id string) {
 		win.ShowWindow(window, win.SW_MINIMIZE)
 	case "close", "cancel":
 		if page == 4 {
-			if !stopping.Load() && question("确定要取消安装并恢复之前的文件吗？") {
+			progress.Lock()
+			committed := progress.percent >= 99
+			progress.Unlock()
+			if !committed && !stopping.Load() && question("确定要取消安装并恢复之前的文件吗？") {
 				stopping.Store(true)
 				notice = "正在取消，请稍候…"
 			}
@@ -706,6 +708,11 @@ func wndProc(h win.HWND, m uint32, w, l uintptr) uintptr {
 }
 func wizard(o options) int {
 	opt = o
+	closeGraphics, err := openSurface()
+	if err != nil {
+		return code(o, err)
+	}
+	defer closeGraphics()
 	instance = win.GetModuleHandle(nil)
 	windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED)
 	defer windows.CoUninitialize()
@@ -728,6 +735,13 @@ func wizard(o options) int {
 		(win.GetSystemMetrics(0)-px(760))/2, (win.GetSystemMetrics(1)-px(480))/2, px(760), px(480), 0, 0, instance, nil)
 	if window == 0 {
 		return code(opt, fail("无法打开安装窗口"))
+	}
+	if d, _, _ := user.NewProc("GetDpiForWindow").Call(uintptr(window)); d >= 96 {
+		dpi = int32(d)
+	}
+	if windows.RtlGetVersion().BuildNumber >= 22000 {
+		rounded := uint32(2)
+		windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute").Call(uintptr(window), 33, uintptr(unsafe.Pointer(&rounded)), 4)
 	}
 	license, e := os.ReadFile(filepath.Join(source, "LICENSE.txt"))
 	if e != nil {

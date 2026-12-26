@@ -17,6 +17,9 @@ import (
 func fixture(t *testing.T) options {
 	t.Helper()
 	base := t.TempDir()
+	savedCheck := startupCheck
+	startupCheck = func(d string) error { return nil }
+	t.Cleanup(func() { startupCheck = savedCheck })
 	savedA, savedB, savedK, savedD := arp, arpBase, runKey, known
 	oldVer, oldHash, oldSource, oldStamp := version, digest, source, stamp
 	key := fmt.Sprintf("Software\\PureTuneTest-%d-%d", os.Getpid(), time.Now().UnixNano())
@@ -86,6 +89,18 @@ func runInstall(t *testing.T, o options) {
 		t.Fatal(last)
 	}
 }
+func newest(t *testing.T, d string) string {
+	t.Helper()
+	c, err := loadCatalog(d)
+	if err != nil || len(c.Points) == 0 {
+		t.Fatal("missing recovery points", err)
+	}
+	r := c.Points[len(c.Points)-1]
+	if _, err = verifyReceipt(d, r); err != nil {
+		t.Fatal(err)
+	}
+	return pointDir(d, r)
+}
 func TestCLI(t *testing.T) {
 	for _, s := range []string{"/S", "/VERYSILENT"} {
 		o, e := parse([]string{s, "/DIR=H:\\中文 空格", "/DATA=H:\\资料", "/CLEAN", "/KEEPDATA", "/NOLAUNCH", "--allow-downgrade", "/LOG=H:\\测试.log"})
@@ -120,7 +135,7 @@ func TestLifecycle(t *testing.T) {
 	put(t, cfg, "personal")
 	stamp = "2026" + "1213-120001.010"
 	runInstall(t, o)
-	if read(t, cfg) != "personal" || read(t, join(backupName(d, stamp), "settings.json")) != "personal" {
+	if read(t, cfg) != "personal" || read(t, join(newest(t, o.dir), "Data", "settings.json")) != "personal" {
 		t.Fatal("repair lost data")
 	}
 	o.clean = true
@@ -248,7 +263,7 @@ func TestRetryInterruptedInPlaceBackup(t *testing.T) {
 	stamp = "20261223-174011.123"
 	o.keep = true
 	runInstall(t, o)
-	complete := backupName(d, stamp)
+	complete := join(newest(t, o.dir), "Data")
 	if exists(work) || exists(backupName(d, j.Stamp)) || exists(join(complete, ".pt-copy-123")) {
 		t.Fatal("published incomplete data")
 	}

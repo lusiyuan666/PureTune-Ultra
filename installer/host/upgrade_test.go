@@ -55,8 +55,8 @@ func TestManualUpgradeWithOpenData(t *testing.T) {
 			if e != nil || !os.SameFile(before, after) {
 				t.Fatal("directory replaced")
 			}
-			if read(t, join(d, "settings.json")) != "personal" || read(t, join(backupName(d, stamp), "settings.json")) != "personal" ||
-				read(t, join(c, "ui.json")) != "theme" || read(t, join(backupName(c, stamp), "ui.json")) != "theme" {
+			if read(t, join(d, "settings.json")) != "personal" || read(t, join(newest(t, o.dir), "Data", "settings.json")) != "personal" ||
+				read(t, join(c, "ui.json")) != "theme" || read(t, join(newest(t, o.dir), "Config", "ui.json")) != "theme" {
 				t.Fatal("snapshot mismatch")
 			}
 			var meta metadata

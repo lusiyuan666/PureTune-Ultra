@@ -9,7 +9,18 @@ internal sealed class LyricFollowMotion
 {
     internal const double FocusHeight = 0.43;
     private const double PositionTolerance = 0.9;
-    private static readonly KeySpline Settle = CreateSpline();
+    private static readonly KeySpline Settle = CreateSpline(0.24, 0.04, 0.19);
+    internal static readonly KeySpline LineTravel = CreateSpline(0.263, 0.079, 0.188);
+
+    // The departing row starts the wave. Keep the entire visible tail inside
+    // the next cue on fast tracks instead of letting several waves pile up.
+    internal static (int Duration, int Delay) LineTiming(int relativeRow, double cueMs)
+    {
+        double scale = Math.Clamp((cueMs - 20) / 1150, 0, 1);
+        int duration = Math.Max(1, (int)Math.Round(600 * scale));
+        int delay = (int)Math.Round(50 * scale * Math.Clamp(relativeRow + 1, 0, 11));
+        return (duration, delay);
+    }
     private readonly Dictionary<FrameworkElement, TranslateTransform> _moving = [];
     private FrameworkElement? _anchor;
     private int _anchorIndex = -1;
@@ -29,9 +40,9 @@ internal sealed class LyricFollowMotion
             viewer.ScrollToVerticalOffset(Math.Clamp(viewer.VerticalOffset + error, 0, viewer.ScrollableHeight));
     }
 
-    private static KeySpline CreateSpline()
+    private static KeySpline CreateSpline(double x1, double y1, double x2)
     {
-        var spline = new KeySpline(0.24, 0.04, 0.19, 1);
+        var spline = new KeySpline(x1, y1, x2, 1);
         spline.Freeze();
         return spline;
     }
@@ -75,7 +86,7 @@ internal sealed class LyricFollowMotion
         }
     }
 
-    internal void Follow(ItemsControl items, ScrollViewer viewer, int index, int maxDurationMs, int fps)
+    internal void Follow(ItemsControl items, ScrollViewer viewer, int index, int maxDurationMs, int fps, double nextCueMs)
     {
         if (viewer.ViewportHeight <= 1 || !viewer.IsVisible ||
             items.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement anchor)
@@ -94,6 +105,7 @@ internal sealed class LyricFollowMotion
         // translations wrap. Preserve their full displacement, including any
         // motion still in progress, so the new first frame matches the last.
         bool adjacent = _anchor != null && Math.Abs(index - _anchorIndex) == 1;
+        bool forward = adjacent && index > _anchorIndex && delta > 0 && SystemParameters.ClientAreaAnimation;
         var offsets = new Dictionary<FrameworkElement, double>(_moving.Count);
         double carry = 0;
         foreach (var (row, transform) in _moving)
@@ -110,7 +122,8 @@ internal sealed class LyricFollowMotion
         _anchorIndex = index;
         _corrections = 6;
 
-        AnimateRows(items, viewer, index, delta, maxDurationMs, fps, adjacent, offsets, carry, pendingScroll: delta);
+        AnimateRows(items, viewer, index, delta, maxDurationMs, fps, adjacent, offsets, carry, pendingScroll: delta,
+            waveMs: forward ? nextCueMs : 0);
         foreach (var row in offsets.Keys)
             if (!_moving.ContainsKey(row) && row.RenderTransform is TranslateTransform old)
                 old.BeginAnimation(TranslateTransform.YProperty, null);
@@ -119,7 +132,7 @@ internal sealed class LyricFollowMotion
 
     private void AnimateRows(ItemsControl items, ScrollViewer viewer, int index, double delta, int maxDurationMs,
         int fps, bool adjacent = false, Dictionary<FrameworkElement, double>? offsets = null,
-        double carry = 0, double pendingScroll = 0, int leadInMs = 0)
+        double carry = 0, double pendingScroll = 0, int leadInMs = 0, double waveMs = 0)
     {
         // A distant seek still lands near the new cue instead of traversing the song.
         double limit = Math.Min(220, viewer.ViewportHeight * 0.35);
@@ -144,9 +157,11 @@ internal sealed class LyricFollowMotion
             if (!adjacent) start = Math.Clamp(start, -limit, limit);
             if (Math.Abs(start) < 0.25) return true;
 
-            // The focus line leads; upcoming rows follow in reading order.
+            // Page entrance and manual navigation have their own timing.
             int lag = Math.Clamp((i - index) * direction, 0, 5);
-            int delay = leadInMs + lag * Math.Min(22, durationMs / 22);
+            var (travel, delay) = waveMs > 0
+                ? LineTiming(i - index, waveMs)
+                : (durationMs, leadInMs + lag * Math.Min(22, durationMs / 22));
             var move = row.RenderTransform as TranslateTransform;
             if (move == null || move.IsFrozen)
                 row.RenderTransform = move = new TranslateTransform();
@@ -154,7 +169,7 @@ internal sealed class LyricFollowMotion
             animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(start, TimeSpan.Zero));
             if (delay > 0)
                 animation.KeyFrames.Add(new LinearDoubleKeyFrame(start, TimeSpan.FromMilliseconds(delay)));
-            animation.KeyFrames.Add(new SplineDoubleKeyFrame(0, TimeSpan.FromMilliseconds(durationMs + delay), Settle));
+            animation.KeyFrames.Add(new SplineDoubleKeyFrame(0, TimeSpan.FromMilliseconds(travel + delay), waveMs > 0 ? LineTravel : Settle));
             Timeline.SetDesiredFrameRate(animation, fps);
             move.BeginAnimation(TranslateTransform.YProperty, animation);
             _moving.Add(row, move);

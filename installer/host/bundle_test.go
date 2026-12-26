@@ -16,7 +16,8 @@ import (
 
 // Run explicitly, after build.ps1. Package the production payload in a
 // disposable copy with redirected registry and shell paths. No audio launch.
-func TestBundle(t *testing.T) {
+func TestBundle(t *testing.T) { testBundle(t, false) }
+func testBundle(t *testing.T, wizard bool) {
 	if os.Getenv("PURETUNE_TEST_BUNDLE") != "1" {
 		t.Skip("opt in to isolated NSIS tests")
 	}
@@ -99,6 +100,11 @@ func TestBundle(t *testing.T) {
 	}
 	cfg := join(target, "Data", "settings.json")
 	put(t, cfg, "test")
+	if wizard {
+		checkWindowedUpgrade(t, setup, target, log, name, key, cfg)
+		uninstall(true)
+		return
+	}
 	run(0, "/VERYSILENT", "/UPGRADE", "/KEEPDATA", "/INAPP="+strings.TrimSuffix(ver, ".0"))
 	if read(t, cfg) != "test" {
 		t.Fatal("in-app install changed settings")
@@ -130,9 +136,59 @@ func TestBundle(t *testing.T) {
 		t.Fatal(e)
 	}
 	run(1603)
-	run(0, "--allow-downgrade", "/CLEAN", "/KEEPDATA")
+	// A PE version inconsistent with its version.json is not a recovery point.
+	run(1603, "--allow-downgrade", "/CLEAN", "/KEEPDATA")
+	m.Version = strings.TrimSuffix(ver, ".0")
+	if err := writeJSON(join(target, "version.json"), m); err != nil {
+		t.Fatal(err)
+	}
+	if dir := os.Getenv("PURETUNE_QA_LAUNCHERS"); dir != "" {
+		// Exercise a real older PE with this isolated uninstaller and registry hive.
+		old := join(dir, "1.2.60.exe")
+		if e := copyFile(old, join(target, appExe), nil); e != nil {
+			t.Fatal(e)
+		}
+		m.Version, m.SHA256 = "1.2.60", checksum(old)
+		if e := writeJSON(join(target, "version.json"), m); e != nil {
+			t.Fatal(e)
+		}
+		k, e := registry.OpenKey(registry.CURRENT_USER, key+"\\"+product, registry.SET_VALUE)
+		if e != nil {
+			t.Fatal(e)
+		}
+		e = k.SetStringValue("DisplayVersion", m.Version)
+		k.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+		run(0, "/CLEAN", "/KEEPDATA")
+	} else {
+		run(0, "/UPGRADE", "/KEEPDATA")
+	}
 	if read(t, cfg) != "test" {
 		t.Fatal("clean /keepdata lost settings")
+	}
+	// A local deployment and an explicit offline rollback must use the same
+	// two-slot index and may never create an independent directory backup.
+	localName := "PureTune-" + strings.TrimSuffix(ver, ".0") + "-Setup-x64.exe"
+	if err := copyFile(setup, join(base, localName), nil); err != nil {
+		t.Fatal(err)
+	}
+	put(t, join(base, "SHA256SUMS.txt"), checksum(setup)+"  "+localName)
+	scriptPath := join(dir, "..", "Deploy-Local.ps1")
+	deploy := func(extra ...string) {
+		invoke(base, 0, "pwsh.exe", append([]string{"-NoProfile", "-NonInteractive", "-File", scriptPath, "-InstallDir", target, "-PackageDir", base}, extra...)...)
+	}
+	deploy()
+	deploy("-List")
+	c, e := loadCatalog(target)
+	if e != nil || len(c.Points) != 2 {
+		t.Fatal("shared local recovery index", e)
+	}
+	put(t, cfg, "before explicit restore")
+	deploy("-Restore", c.Points[1].ID, "-ConfirmRestore")
+	if read(t, cfg) != "test" || read(t, join(newest(t, target), "Data", "settings.json")) != "before explicit restore" {
+		t.Fatal("local rollback")
 	}
 	uninstall(true)
 	if read(t, cfg) != "test" {
@@ -142,7 +198,11 @@ func TestBundle(t *testing.T) {
 	uninstall(false)
 	time.Sleep(time.Millisecond * 350)
 	if exists(target) || exists(join(base, "desk", "PureTune 音乐.lnk")) || exists(join(base, "menu", "PureTune 音乐.lnk")) {
-		t.Fatal("residue")
+		contents, _ := os.ReadDir(target)
+		t.Fatal("residue", contents)
+	}
+	if c, e := loadCatalog(target); e != nil || len(c.Points) != 0 {
+		t.Fatal("uninstall did not retire managed points", e)
 	}
 	target = join(base, strings.Repeat("目录长路径abcdefghij\\", 18), "PureTune")
 	run(0)

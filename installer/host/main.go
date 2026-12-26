@@ -50,6 +50,8 @@ var equal = strings.EqualFold
 var fail = fmt.Errorf
 
 type options struct {
+	rollback                                                                      string
+	confirmRestore                                                                bool
 	inApp                                                                         string
 	dir, data, log                                                                string
 	silent, clean, keep, upgrade, allow, noLaunch, uninstall, desktop, menu, auto bool
@@ -128,6 +130,13 @@ func parse(args []string) (options, error) {
 			case "LOG":
 				o.log = clean(v)
 			}
+		case "ROLLBACK":
+			if !validID(v) {
+				return o, fail("请指定有效的恢复点 ID")
+			}
+			o.rollback = v
+		case "CONFIRM-RESTORE":
+			o.confirmRestore = true
 		case "INAPP":
 			if !has || v == "" || v != version {
 				return o, fail("安装包与目标版本不符")
@@ -154,6 +163,9 @@ func parse(args []string) (options, error) {
 		default:
 			return o, fail("无法识别参数 %s", arg)
 		}
+	}
+	if o.rollback != "" && (!o.confirmRestore || !o.silent || !o.noLaunch || o.dir == "" || o.data != "" || o.inApp != "" || o.clean || o.uninstall || o.upgrade) {
+		return o, fail("回滚会将程序、歌单和设置恢复到备份版本，须指定 /DIR、/S、/NOLAUNCH 和 /CONFIRM-RESTORE")
 	}
 	if o.inApp != "" && (!o.upgrade || !o.keep || !o.noLaunch || !o.silent || o.dir == "" || o.data != "" || o.uninstall) {
 		return o, fail("应用内更新只允许原路径保留数据升级")
@@ -337,6 +349,9 @@ func volume(p string) (uint64, error) {
 func regularPath(p string) error {
 	for {
 		attr, e := windows.GetFileAttributes(ptr(long(p)))
+		if e != nil && !os.IsNotExist(e) {
+			return e
+		}
 		if e == nil && attr&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 			return fail("路径含有链接或挂载点，请更换目录：%s", p)
 		}

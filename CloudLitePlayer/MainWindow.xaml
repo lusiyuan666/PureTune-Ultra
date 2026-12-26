@@ -6658,18 +6658,37 @@
                         <ScrollViewer x:Name="QualityScroll" MaxHeight="500"
                                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel>
-                            <DockPanel>
-                                <Button x:Name="QqQualityAccess" DockPanel.Dock="Right" Content="免费听歌"
-                                        Style="{StaticResource QualityRow}" FontSize="11.5" Padding="8,4"
-                                        VerticalAlignment="Center" Margin="0,3,8,3" Visibility="Collapsed"
-                                        Foreground="{DynamicResource QualityInk}" Background="{DynamicResource ThemeHoverBrush}"
+                            <Grid Margin="10,5,10,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="QualityPopupHeaderText" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource QualityInk}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="QualityMembership" Grid.Column="1" Margin="8,0"
+                                           VerticalAlignment="Center" FontSize="11" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource QualitySecondary}"/>
+                                <Button x:Name="QqQualityAccess" Grid.Column="2" Content="免费听歌"
+                                        Style="{StaticResource QualityRow}" FontSize="11" Padding="9,4"
+                                        VerticalAlignment="Center" Visibility="Collapsed"
+                                        Background="{DynamicResource ThemeHoverBrush}"
                                         AutomationProperties.Name="免费听歌" AutomationProperties.HelpText="检查原平台标准音质"
                                         Click="QqAccess_Click"/>
-                                <TextBlock x:Name="QualityPopupHeaderText" Text="网易云音乐 · 选择音质" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource QualityInk}" Margin="10,7,10,5" TextWrapping="Wrap"/>
-                            </DockPanel>
-                                <TextBlock x:Name="QualityPlaybackStatus" TextWrapping="Wrap" Visibility="Collapsed"
-                                           Foreground="{DynamicResource QualitySecondary}" FontSize="11" LineHeight="16" Margin="10,0,10,7"/>
-
+                            </Grid>
+                            <StackPanel x:Name="QualityPlaybackSummary" Visibility="Collapsed" Margin="10,0,10,5">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock FontSize="11.5" Foreground="{DynamicResource QualitySecondary}"
+                                               TextTrimming="CharacterEllipsis" Margin="0,0,6,0">当前&#x2002;<Run x:Name="QualityActual" FontWeight="SemiBold"/></TextBlock>
+                                    <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource QualitySecondary}">首选&#x2002;<Run x:Name="QualityPreferred"/></TextBlock>
+                                </Grid>
+                            </StackPanel>
+                            <TextBlock x:Name="QualityPlaybackStatus" TextWrapping="Wrap" Visibility="Collapsed"
+                                       Foreground="{DynamicResource QualitySecondary}" FontSize="11" LineHeight="16" Margin="10,0,10,4"/>
                             <CheckBox x:Name="RecordingLock" Style="{StaticResource MinimalToggleSwitchStyle}"
                                       Margin="10,1,10,5" Padding="0" MinHeight="32" FontSize="12" HorizontalAlignment="Stretch"
                                       Content="本曲只播放原音源" Foreground="{DynamicResource QualityInk}" Click="RecordingLock_Click"

@@ -6705,19 +6705,18 @@ public partial class MainWindow : Window
         if ((uint)index >= (uint)_lyrics.Count || !_isLyricsViewOpen || _isCoverFocusMode) return;
         if (PlaybackVisualsSuspended || !LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
         CancelWheelScroll(LyricsScrollViewer);
-        int maxDuration = 620;
-        if (index + 1 < _lyrics.Count)
-        {
-            double nextCueMs = (_lyrics[index + 1].Time - _lyrics[index].Time).TotalMilliseconds;
-            maxDuration = (int)Math.Clamp(nextCueMs * 0.74, 150, maxDuration);
-        }
+        double nextCueMs = index + 1 < _lyrics.Count
+            ? (_lyrics[index + 1].Time - _lyrics[index].Time).TotalMilliseconds
+            : double.PositiveInfinity;
+        int maxDuration = (int)Math.Clamp(nextCueMs * 0.74, 150, 620);
         if (_initialLyricPlacement)
         {
             _initialLyricPlacement = false;
             if (_lyricFollow.PlaceInitial(LyricsItemsControl, LyricsScrollViewer, _lyricRows, index,
                 entering, EffectiveAnimationFps)) return;
         }
-        if ((seeking || _lyricFollow.IsSeekingAnotherRow(index)) &&
+        seeking |= _lyricFollow.IsSeekingAnotherRow(index);
+        if (seeking &&
             _lyricFollow.Seek(LyricsItemsControl, LyricsScrollViewer, _lyricRows, _seekTrail,
                 index, maxDuration, EffectiveAnimationFps)) return;
 
@@ -6734,12 +6733,13 @@ public partial class MainWindow : Window
                 {
                     if (!_browsingLyrics && _activeLyricIndex == index &&
                         LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement { ActualHeight: > 0 })
-                        ScrollLyricToCenter(index);
+                        ScrollLyricToCenter(index, seeking: seeking);
                 }));
                 return;
             }
         }
-        _lyricFollow.Follow(LyricsItemsControl, LyricsScrollViewer, index, maxDuration, EffectiveAnimationFps);
+        _lyricFollow.Follow(LyricsItemsControl, LyricsScrollViewer, index, maxDuration, EffectiveAnimationFps,
+            seeking ? 0 : nextCueMs);
     }
 
     private double InterruptLyricFollow()
@@ -7540,10 +7540,21 @@ public partial class MainWindow : Window
             ? Visibility.Visible : Visibility.Collapsed;
         RecordingLock.Visibility = same && record is { CloudSongId: 0, IsLocal: false } ? Visibility.Visible : Visibility.Collapsed;
         RecordingLock.IsChecked = same && _settings.SourceLocks.Contains(DevicePlaylistStore.Key(record!));
-        QualityPlaybackStatus.Text = same ? QualityStatus(source) + $"\n曲目来源 · {(record!.CloudSongId > 0 ? "网易云盘" : PlatformName(source))}　首选 · {activeQ.ToDisplayName(source)}"
-            : !isQQ && activeQ == AudioQuality.HiRes ? "首选 · HR 高解析无损（仅在有独立音源时显示）" : "";
-        QualityPlaybackStatus.Visibility = QualityPlaybackStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-
+        var status = same ? QualityStatus(source) : "";
+        int lineBreak = status.IndexOf('\n');
+        string reason = lineBreak < 0 ? "" : status[(lineBreak + 1)..];
+        QualityPlaybackSummary.Visibility = same ? Visibility.Visible : Visibility.Collapsed;
+        QualityActual.Text = record?.OfflineOnly == true ? "标准（离线）" :
+            same && CurrentPlaybackQuality(record) is { } tier ? tier.ToDisplayName(_playingSource) : "待确认";
+        QualityPreferred.Text = activeQ.ToDisplayName(source);
+        if (same && _playingSource != source && CurrentPlaybackQuality(record) != null && record?.OfflineOnly != true)
+            reason = $"当前使用{PlatformName(_playingSource)}" + (reason == "" ? "" : $" · {reason}");
+        else if (same && record!.CloudSongId > 0)
+            reason = "来自网易云盘" + (reason == "" ? "" : $" · {reason}");
+        if (!same && !isQQ && activeQ == AudioQuality.HiRes)
+            reason = "首选 HR 高解析无损，仅在有独立音源时显示";
+        QualityPlaybackStatus.Text = reason;
+        QualityPlaybackStatus.Visibility = reason.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var accent = _qualityLight
             ? FreezeBrush(isQQ ? Color.FromRgb(0, 100, 64) : Color.FromRgb(174, 17, 50))
             : isQQ ? BrushQQGreen : FreezeBrush(Color.FromRgb(255, 133, 152));
@@ -7552,19 +7563,14 @@ public partial class MainWindow : Window
         var goldBg = BrushVipGoldBg;
         QualBadgeTextSky.Foreground = QualBadgeTextDolby.Foreground = gold;
 
-        if (isQQ)
-        {
-            QualityPopupHeaderText.Text = (_qq.HasCookie && _qq.IsVip)
-                ? $"QQ 音乐官方音质 · {_qq.VipLabel}"
-                : "QQ 音乐音质 · 未确认会员权益";
-        }
-        else
-        {
-            QualityPopupHeaderText.Text = (_api.CurrentUser is { IsLoggedIn: true, VipType: > 0 })
-                ? "网易云音乐官方音质 · 黑胶 VIP"
-                : "网易云音乐音质 · 未确认 VIP 权益";
-        }
-
+        QualityPopupHeaderText.Text = isQQ ? "QQ 音乐音质" : "网易云音乐音质";
+        QualityMembership.Text = isQQ
+            ? !_qq.HasCookie ? "未登录" : _qq.IsVip ? _qq.VipLabel : "权益待确认"
+            : _api.CurrentUser is not { IsLoggedIn: true } ? "未登录"
+                : _api.CurrentUser.VipType > 0 ? "黑胶 VIP" : "权益待确认";
+        QualityMembership.ToolTip = QualityMembership.Text == "权益待确认"
+            ? "尚未确认会员权益，以平台返回的可用音质为准" : QualityMembership.Text;
+        QqQualityAccess.Foreground = QualityActual.Foreground = accent;
         QualTitleMaster.Text = AudioQuality.Master.ToDisplayName(source);
         QualSubMaster.Text = isQQ ? "无母带时尝试臻品音质" : "最高 192 kHz / 24 bit";
         QualBadgeMaster.Background = goldBg;
@@ -8480,7 +8486,12 @@ public partial class MainWindow : Window
             _resizingWindow || !_player.IsPlaying || Look.LyricsBackdrop == "Solid")
             sb.Pause(this);
         else
+        {
+            // Motion may have been enabled after the lyrics view was opened.
+            if (sb.GetCurrentState(this) == ClockState.Stopped) sb.Begin(this, true);
+            sb.SetSpeedRatio(this, _backdropMotion.Speed);
             sb.Resume(this);
+        }
     }
 
     private void Window_StateChanged(object? sender, EventArgs e)
@@ -10523,6 +10534,7 @@ public partial class MainWindow : Window
     private double _beatPunch;
     private double _rhythmPhase;
     private double _fluidPhase;
+    private readonly BackdropMotion _backdropMotion = new();
     private AlbumBackdrops? _albumBackdrops;
     private System.Windows.Media.Imaging.BitmapSource? SelectedBackdrop =>
         _albumBackdrops?.Select(NormalizedLyricsBgStyle, LyricsAreLight);
@@ -10579,6 +10591,7 @@ public partial class MainWindow : Window
         _beatEnvelope = 0;
         _beatEnergyAvg = 0;
         _beatPunch = 0;
+        _backdropMotion.Reset();
         if (BigCoverBeatScale != null)
         {
             BigCoverBeatScale.ScaleX = 1.0;
@@ -10713,12 +10726,19 @@ public partial class MainWindow : Window
         if (_settings.EnableAmbientMotion && SystemParameters.ClientAreaAnimation && Look.LyricsBackdrop != "Solid" &&
             !_ambientPaused && !_coverAnimationsSuspended && _player.IsPlaying)
         {
-            _fluidPhase += dt * (0.56 + _beatEnvelope * 0.62);
+            if (_backdropMotion.Advance(hasFftFrame ? _vizFftBuffer : ReadOnlySpan<float>.Empty, dt) &&
+                _hiddenAmbientTime == null && !_isInLowPowerBackground &&
+                Resources["AmbientGlowStoryboard"] is Storyboard motion &&
+                motion.GetCurrentState(this) == ClockState.Active)
+                motion.SetSpeedRatio(this, _backdropMotion.Speed);
+
+            double energy = _backdropMotion.Energy;
+            _fluidPhase += dt * (0.56 + energy * 0.62);
 
             if (AlbumBackdrops.IsAlbumEffect(NormalizedLyricsBgStyle))
             {
                 // Ease into the new envelope after play/resume without jumping out of the paused frame.
-                double target = 1.125 + _beatEnvelope * 0.035 + 0.025 * Math.Sin(_fluidPhase * 0.55);
+                double target = 1.125 + energy * 0.035 + 0.025 * Math.Sin(_fluidPhase * 0.55);
                 double mesh1Scale = Mesh1Scale.ScaleX + (target - Mesh1Scale.ScaleX) * (1 - Math.Exp(-dt * 6));
                 Mesh1Scale.ScaleX = mesh1Scale;
                 Mesh1Scale.ScaleY = mesh1Scale;
@@ -10726,10 +10746,10 @@ public partial class MainWindow : Window
             else
             {
                 // 主色弥散：4 团封面主色调柔焦云团随音乐轻柔呼吸漂移
-                double b1 = 1.0 + _beatEnvelope * 0.14 + 0.06 * Math.Sin(_fluidPhase * 0.65);
-                double b2 = 1.0 + _beatEnvelope * 0.12 + 0.06 * Math.Cos(_fluidPhase * 0.52);
-                double b3 = 1.0 + _beatEnvelope * 0.10 + 0.05 * Math.Sin(_fluidPhase * 0.48 + 1.2);
-                double b4 = 1.0 + _beatEnvelope * 0.12 + 0.05 * Math.Cos(_fluidPhase * 0.58 + 2.1);
+                double b1 = 1.0 + energy * 0.14 + 0.06 * Math.Sin(_fluidPhase * 0.65);
+                double b2 = 1.0 + energy * 0.12 + 0.06 * Math.Cos(_fluidPhase * 0.52);
+                double b3 = 1.0 + energy * 0.10 + 0.05 * Math.Sin(_fluidPhase * 0.48 + 1.2);
+                double b4 = 1.0 + energy * 0.12 + 0.05 * Math.Cos(_fluidPhase * 0.58 + 2.1);
                 if (Blob1Scale != null) { Blob1Scale.ScaleX = b1; Blob1Scale.ScaleY = b1; }
                 if (Blob2Scale != null) { Blob2Scale.ScaleX = b2; Blob2Scale.ScaleY = b2; }
                 if (Blob3Scale != null) { Blob3Scale.ScaleX = b3; Blob3Scale.ScaleY = b3; }

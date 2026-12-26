@@ -42,7 +42,7 @@ public sealed class KaraokeText : Control
     }
 
     private FormattedText? _layout;
-    private readonly List<Slice> _slices = [];
+    private Prepared? _singingRuns;
 
     // Keep the final sung colour until the row has dimmed. Both LRC and
     // time-aligned lines use the same handoff. Only outgoing rows animate.
@@ -111,12 +111,13 @@ public sealed class KaraokeText : Control
         DataContextChanged += (_, _) =>
         {
             ResetExitInk();
+            _singingRuns = null;
             InvalidateMeasure();
             InvalidateVisual();
         };
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible && Singing && _slices.Count > 0) Clock.Attach(this);
+            if (IsVisible && Singing && _singingRuns != null) Clock.Attach(this);
             else Clock?.Detach(this);
         };
     }
@@ -154,14 +155,40 @@ public sealed class KaraokeText : Control
             ResetExitInk();
             _paintedHighlight = (Highlight as SolidColorBrush)?.Color;
         }
-        _slices.Clear();
+        var outgoing = _singingRuns;
+        _singingRuns = null;
         if (_layout == null || !Singing || DataContext is not LyricLine { Words.Count: > 0 } line)
         {
             Clock.Detach(this);
             if (_layout != null)
             {
                 if (Singing) _layout.SetForegroundBrush(Highlight ?? Foreground);
-                else SetRestingInk(_layout);
+                else
+                {
+                    SetRestingInk(_layout);
+                    // Preserve each last baseline through the outgoing fade. Recycled
+                    // or reflowed rows must never inherit another line's transforms.
+                    if (outgoing?.Layout == _layout && IsVisible && IsLoaded)
+                    {
+                        foreach (var item in outgoing.StaticParts) dc.DrawDrawing(item);
+                        foreach (var (run, slice) in outgoing.Parts)
+                        {
+                            slice.Settle();
+                            dc.PushTransform(slice.Motion);
+                            Brush brush = _exitInk ?? Foreground;
+                            if (slice.IsUnsung(_lastPosition) && Foreground is SolidColorBrush neutral)
+                            {
+                                // Even identical accent and base colours need an
+                                // opacity transition on the unsung syllables.
+                                var c = neutral.Color;
+                                brush = _exitUnsung ??= FadeToNeutral(Color.FromArgb(119, c.R, c.G, c.B), c);
+                            }
+                            dc.DrawGlyphRun(brush, run);
+                            dc.Pop();
+                        }
+                        return;
+                    }
+                }
                 dc.DrawText(_layout, new Point());
             }
             return;
@@ -170,6 +197,7 @@ public sealed class KaraokeText : Control
         var ready = Clock.Next;
         if (ready?.Layout != _layout) ready = Shape(_layout, line);
         else Clock.Next = null;
+        _singingRuns = ready;
         foreach (var item in ready.StaticParts) dc.DrawDrawing(item);
         foreach (var (run, slice) in ready.Parts)
         {
@@ -177,7 +205,6 @@ public sealed class KaraokeText : Control
             var dim = (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             slice.Ink.GradientStops[0].Color = lit;
             slice.Ink.GradientStops[1].Color = Color.FromArgb(119, dim.R, dim.G, dim.B);
-            _slices.Add(slice);
             dc.PushTransform(slice.Motion);
             dc.DrawGlyphRun(slice.Ink, run);
             dc.Pop();
@@ -207,9 +234,18 @@ public sealed class KaraokeText : Control
         var marks = new Dictionary<Brush, LyricWord>();
         foreach (var word in line.Words)
         {
-            var mark = new SolidColorBrush(Colors.White);
-            marks.Add(mark, word);
-            formatted.SetForegroundBrush(mark, word.Offset, word.Length);
+            // Some providers group several Han characters under one time tag.
+            // Keep one continuous ink sweep and let each character rise in turn.
+            // Leave joined scripts, combining sequences and surrogate pairs intact.
+            var token = line.Text.AsSpan(word.Offset, word.Length);
+            bool perCharacter = token.Length > 1 && !token.ContainsAnyExceptInRange('\u4e00', '\u9fff');
+            int step = perCharacter ? 1 : token.Length;
+            for (int i = 0; i < token.Length; i += step)
+            {
+                var mark = new SolidColorBrush(Colors.White);
+                marks.Add(mark, word);
+                formatted.SetForegroundBrush(mark, word.Offset + i, step);
+            }
         }
         var paragraph = new DrawingGroup();
         using (var sink = paragraph.Open()) sink.DrawText(formatted, new Point());
@@ -246,22 +282,33 @@ public sealed class KaraokeText : Control
     internal void ShowPosition(double milliseconds)
     {
         _lastPosition = milliseconds;
-        foreach (var slice in _slices) slice.Update(milliseconds);
+        if (_singingRuns == null) return;
+        foreach (var (_, slice) in _singingRuns.Parts) slice.Update(milliseconds);
     }
 
     internal sealed class Slice(GlyphRun run, LyricWord word, double width, double offset, double total, double em)
     {
-        internal readonly MatrixTransform Motion = new();
+        internal readonly TranslateTransform Motion = new();
+        private static readonly KeySpline Rise = MakeRise();
+        private static KeySpline MakeRise()
+        {
+            var curve = new KeySpline(0.174, 0, 0.243, 1);
+            curve.Freeze();
+            return curve;
+        }
         internal readonly LinearGradientBrush Ink = new(Colors.White, Color.FromArgb(119, 255, 255, 255), 0)
         {
             MappingMode = BrushMappingMode.Absolute
         };
         private readonly double _duration = Math.Max(1, word.DurationMs);
-        // Motion trails the first ink, but the crest belongs to the word's
-        // actual end, even for a brief syllable or a long held note.
-        private readonly double _delay = Math.Min(Math.Max(1, word.DurationMs) * 0.14, 55);
-        private readonly double _tail = Math.Clamp(480 + word.DurationMs * 0.32, 540, 880);
-        private readonly double _height = Math.Min(em * 0.038, 1.8);
+        // Lift follows the local passage of the highlight, independently of its
+        // speed. Long vowels and fast syllables share the same settling time.
+        private const double RiseMs = 1500;
+        private readonly double _delay = word.DurationMs * offset / Math.Max(1, total)
+            + Math.Clamp(word.DurationMs * width / Math.Max(1, total) * 0.5 - 120, 0, 180);
+        private readonly double _height = SystemParameters.ClientAreaAnimation ? em * (6.0 / 88) : 0;
+        internal bool IsUnsung(double position) =>
+            position <= word.StartMs + _duration * offset / Math.Max(1, total);
         private double _lastInk = double.NaN;
         private double _lastMotion = double.NaN;
 
@@ -279,22 +326,23 @@ public sealed class KaraokeText : Control
                 Ink.EndPoint = new Point(edge, 0);
             }
 
-            double t = Math.Clamp(elapsed, 0, _duration + _tail);
+            double t = Math.Clamp(elapsed - _delay, 0, RiseMs);
             if (t == _lastMotion) return;
             _lastMotion = t;
-
-            // Both sides have zero velocity at the crest. Neighbouring words
-            // overlap during release; a sung word stays slightly raised.
-            double rise = Smooth(Math.Max(0, (inkTime - _delay) / (_duration - _delay)));
-            double settle = Smooth(Math.Max(0, t - _duration) / _tail);
-            double lift = rise * (1 - settle);
-            double scale = 1 + 0.006 * lift;
-            var matrix = Matrix.Identity;
-            matrix.ScaleAt(scale, scale, run.BaselineOrigin.X + width / 2, run.BaselineOrigin.Y - em * 0.4);
-            matrix.Translate(0, -_height * (0.44 * rise + 0.56 * lift));
-            Motion.Matrix = matrix;
+            Motion.Y = -_height * Rise.GetSplineProgress(t / RiseMs);
         }
 
-        private static double Smooth(double x) => x * x * (3 - 2 * x);
+        internal void Settle()
+        {
+            double y = Motion.Y;
+            Motion.Y = 0;
+            if (Math.Abs(y) < 0.01) return;
+            Motion.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(y, 0, TimeSpan.FromMilliseconds(340))
+                {
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+                    FillBehavior = FillBehavior.Stop
+                });
+        }
     }
 }

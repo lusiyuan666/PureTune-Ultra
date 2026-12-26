@@ -142,6 +142,7 @@ static BOOL dataPath(WCHAR *path) {
 
 static int report(const WCHAR *message)
 {
+    if (GetEnvironmentVariableW(L"PURETUNE_SETUP_CHECK", NULL, 0)) return 1;
     MessageBoxW(NULL, message, L"PureTune", MB_OK | MB_ICONERROR);
     return 1;
 }
@@ -181,6 +182,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
         return report(message);
     }
     CloseHandle(child.hThread);
+    // Only the silent, isolated installer probe needs the managed exit code.
+    if (GetEnvironmentVariableW(L"PURETUNE_SETUP_CHECK", NULL, 0) && wcsstr(GetCommandLineW(), L"--setup-check")) {
+        DWORD code = 1;
+        if (WaitForSingleObject(child.hProcess, 40000) == WAIT_OBJECT_0)
+            GetExitCodeProcess(child.hProcess, &code);
+        CloseHandle(child.hProcess);
+        return (int)code;
+    }
     CloseHandle(child.hProcess);
     return 0;
 }

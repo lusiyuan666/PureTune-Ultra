@@ -25,6 +25,16 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // The native setup starts a private runtime before committing an upgrade.
+        // Exit before acquiring the user mutex or starting a player session.
+        if (e.Args is ["--setup-check", "--data-dir", var probe])
+        {
+            base.OnStartup(e);
+            bool isolated = string.Equals(Path.GetFullPath(probe), AppPaths.DataDirectory,
+                StringComparison.OrdinalIgnoreCase);
+            Shutdown(isolated && Resources.Count + Resources.MergedDictionaries.Count > 0 ? 73 : 74);
+            return;
+        }
         InstallGlobalExceptionHandlers();
         if (e.Args.FirstOrDefault() == "--update-window")
         {

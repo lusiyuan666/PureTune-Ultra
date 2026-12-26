@@ -940,6 +940,30 @@ public partial class MainWindow
         AssertLook(!RecordingLock.IsVisible, "wrong platform offered the current track lock");
         CheckQualityOptions(MusicSource.Netease);
         CaptureQuality("quality-netease.png");
+        // Mirror the compact header when the provider has not confirmed VIP access.
+        var priorAccess = QqQualityAccess.Visibility;
+        var beforeNet = _settings.Quality;
+        var netRow = new TrackItem { Id=42, Source=MusicSource.Netease, Name="音质排版测试", ReportedTiers=1 };
+        _settings.Quality = AudioQuality.Master;
+        _player.SetQueueAndSelect([netRow],netRow);
+        _actualTrackQuality=AudioQuality.ExHigh;
+        _actualQualitySource=_playingSource=MusicSource.Netease;
+        _actualQualityTrackId=netRow.Id;
+        UpdateQualityPopupForSource(MusicSource.Netease);
+        QqQualityAccess.Visibility = Visibility.Visible;
+        QualityMembership.Text = "权益待确认";
+        pump(120);
+        AssertLook(QualityMembership.ActualWidth >= 58 && QualityPopupHeaderText.ActualHeight < 24
+            && QualityMembership.ActualHeight < 24 && QqQualityAccess.IsVisible
+            && QualityActual.Text=="极高" && QualityPreferred.Text=="超清母带" && QualityPlaybackStatus.IsVisible,
+            "single line entitlement + action with distinct actual and preferred tiers");
+        CaptureQuality("quality-access.png");
+        _settings.Quality=beforeNet;
+        _player.SetQueueAndSelect(rows,song);
+        _actualTrackQuality=null;
+        _actualQualityTrackId=0;
+        _actualQualitySource=_playingSource=MusicSource.QQ;
+        QqQualityAccess.Visibility = priorAccess;
         UpdateQualityPopupForSource(MusicSource.QQ);
         Console.WriteLine("PASS quality switch on/off, selected tier and platform isolation");
         var oldLook = Look;
@@ -1535,6 +1559,70 @@ public partial class MainWindow
         }
     }
 
+    private static void CheckLyricTiming()
+    {
+        for (int i=-1;i<=10;i++)
+        {
+            var (travel,delay)=Helpers.LyricFollowMotion.LineTiming(i,2000);
+            AssertLook(travel==600 && delay==(i+1)*50,"line order or stagger");
+            var fast=Helpers.LyricFollowMotion.LineTiming(i,360);
+            AssertLook(fast.Duration>0 && fast.Duration+fast.Delay<360,"fast cue overrun");
+        }
+        double[] reference=[0,.058,.230,.426,.597,.731,.830,.898,.940,.967,.984,.993,1];
+        double error=reference.Select((x,i)=>Math.Abs(x-Helpers.LyricFollowMotion.LineTravel.GetSplineProgress(i/12d))).Max();
+        AssertLook(error<.025,"line travel curve");
+        foreach (int fps in new[]{30,60,120,160})
+        {
+            var flow=new Helpers.BackdropMotion();
+            var bands=new float[128];
+            for(int i=0;i<2*fps;i++) flow.Advance(bands,1d/fps);
+            double low=flow.Speed;
+            for(int i=1;i<=24;i++) bands[i]=.085f;
+            double previous=low;
+            int changes=0;
+            for(int i=0;i<fps;i++)
+            {
+                if(flow.Advance(bands,1d/fps)) changes++;
+                AssertLook(Math.Abs(flow.Speed-previous)<.14 && flow.Speed<=2.02,"ambient speed discontinuity");
+                previous=flow.Speed;
+            }
+            AssertLook(low<.75 && previous>1.45 && changes is >0 and <=10,"ambient did not respond");
+            for(int i=0;i<fps*4;i++) flow.Advance([],1d/fps);
+            AssertLook(Math.Abs(flow.Speed-low)<.01,"spectrum loss");
+        }
+        Console.WriteLine($"PASS row stagger 50ms, reference error {error:P2}, rapid cues, spectrum response at 30/60/120/160Hz");
+    }
+
+    private static void CheckWordLift(Helpers.KaraokeText text)
+    {
+        if (!SystemParameters.ClientAreaAnimation) return;
+        // Measure the first glyph on the real WPF surface, including the
+        // fractional-pixel translation and a seek back to the beginning.
+        double Centroid(double ms)
+        {
+            text.ShowPosition(ms);
+            int w=(int)(text.FontSize*3.8), h=(int)Math.Ceiling(text.ActualHeight*4);
+            var bitmap=new RenderTargetBitmap(w,h,384,384,PixelFormats.Pbgra32);
+            bitmap.Render(text);
+            var bytes=new byte[w*h*4];
+            bitmap.CopyPixels(bytes,4*w,0);
+            double weight=0, moment=0;
+            for(int p=3;p<bytes.Length;p+=4)
+            {
+                weight+=bytes[p];
+                moment+=bytes[p]*(p/4/w);
+            }
+            return moment/weight/4;
+        }
+        double baseline=Centroid(2000);
+        var heights=new[]{2150,2450,2950,3550,3940,2000}.Select(ms=>(baseline-Centroid(ms))/text.FontSize).ToArray();
+        Console.WriteLine("Rendered word lift (em) "+string.Join(", ",heights.Select(h=>h.ToString("F4"))));
+        AssertLook(heights[0] < heights[1] && heights[1] < heights[2] &&
+            Math.Abs(heights[1]-.034)<.009 && Math.Abs(heights[3]-6d/88)<.006 &&
+            Math.Abs(heights[4]-heights[3])<.001 && Math.Abs(heights[5])<.001,"word lift, hold or seek");
+        text.ShowPosition(3940);
+    }
+
     private void CheckAlbumLayers(Action<string> shot, Action<int> pump, Func<FrameworkElement,Color> sample)
     {
         static BitmapSource Album(bool ramp)
@@ -1847,7 +1935,8 @@ public partial class MainWindow
         {
             Time=TimeSpan.FromSeconds(i*2), Text="风吹过了海岸",
             Translation="示例译文", Romanization="Sample",
-            Words=i==3 ? Array.Empty<LyricWord>() : Enumerable.Range(0,6).Select(k=>new LyricWord(k,1,i*2000+300*k,300)).ToArray()
+            Words=i==3 ? Array.Empty<LyricWord>() : i==5 ? [new LyricWord(0,6,10000,1800)]
+                : Enumerable.Range(0,6).Select(k=>new LyricWord(k,1,i*2000+300*k,300)).ToArray()
         }).ToList();
         BindLyricsToVisualTree();
         ImmersiveLyricsLayer.Visibility=Visibility.Visible;
@@ -1862,6 +1951,7 @@ public partial class MainWindow
         _lyrics[1].ShowRomanization=true;
 
         Pump(350);
+        CheckLyricTiming();
         CheckAlbumLayers(Shot, ms=>Pump(ms), glyph=>SampleGlyph(glyph));
         // Inspect actual rendered glyph pixels. Test both QRC and plain LRC at the cue boundary.
         static Color SampleGlyph(FrameworkElement text, bool lastGlyph = false)
@@ -1898,6 +1988,7 @@ public partial class MainWindow
             var text=FindDescendant<CloudLitePlayer.Helpers.KaraokeText>(row)!;
             var ink=((SolidColorBrush)FindResource("LyricInk")).Color;
             var accent=((SolidColorBrush)FindResource("LyricHighlight")).Color;
+            if(i==1 && color=="#28D5FE") CheckWordLift(text);
             var before=SampleGlyph(text);
             _wordClock.Sync((i+1)*2000,false);
             _activeLyricIndex=i+1;
@@ -1940,6 +2031,20 @@ public partial class MainWindow
         Pump(400);
         AssertLook(Delta(SampleGlyph(partialText),Color.FromRgb(255,134,174))<8,"old animation recoloured replay");
         Console.WriteLine("PASS overlapping lyrics, rapid reactivation and palette change");
+        ChangeLook(Look with { LyricsHighlight="White" });
+        _activeLyricIndex=5;
+        _wordClock.Sync(10580,false);
+        RefreshLyricDepth();
+        Pump(100);
+        var groupedRow=(FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(5);
+        var grouped=FindDescendant<Helpers.KaraokeText>(groupedRow)!;
+        var stillDim=SampleGlyph(grouped,true);
+        _activeLyricIndex=6;
+        RefreshLyricDepth(5);
+        Pump(22);
+        AssertLook(stillDim.A<155 && Math.Abs(SampleGlyph(grouped,true).A-stillDim.A)<15,
+            "grouped unsung characters flashed on a neutral highlight");
+        Console.WriteLine("PASS grouped words and neutral transition");
         ChangeLook(normal with { Mode="Light", LyricsMode="Light", LyricsBackdrop="Solid", LyricsHighlight="#0057AD" });
         AssertLook(((SolidColorBrush)FindResource("LyricHighlight")).Color==FromHex("#0057AD"),"literal hex");
         var homeLook=Look;
@@ -2136,6 +2241,46 @@ public partial class MainWindow
             Math.Abs(nextPosition - LyricsScrollViewer.ViewportHeight * Helpers.LyricFollowMotion.FocusHeight) < 2,
             $"interrupted entry snapped or reversed by {rebound:F2}");
         Console.WriteLine($"PASS entry across cue boundary; initial shift={firstShift:F2} bounce={rebound:F2}");
+
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            Pump(300);
+            // Observe the actual visual positions, not just the easing function.
+            var rows=Enumerable.Range(80,4).Select(i=>
+                (FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(i)).ToArray();
+            double Top(int i) => rows[i].TranslatePoint(new Point(),LyricsScrollViewer).Y;
+            var initial=Enumerable.Range(0,4).Select(Top).ToArray();
+            var frames=new List<(double At,double[] Y)>();
+            void RecordRows(object? sender, EventArgs e) => frames.Add((
+                ((RenderingEventArgs)e).RenderingTime.TotalMilliseconds,Enumerable.Range(0,4).Select(Top).ToArray()));
+            CompositionTarget.Rendering+=RecordRows;
+            try
+            {
+                _pendingResumeSeconds+=2;
+                UpdateActiveLyric(LyricPlaybackPosition);
+                Pump(1000);
+            }
+            finally { CompositionTarget.Rendering-=RecordRows; }
+            AssertLook(frames.Count>10 && _activeLyricIndex==81,"automatic advance");
+            double HalfWay(int i)
+            {
+                double distance=initial[i]-Top(i);
+                AssertLook(distance>10,"no visible movement");
+                double mid=initial[i]-distance*.5;
+                for (int j=1;j<frames.Count;j++)
+                {
+                    var before=frames[j-1];
+                    var after=frames[j];
+                    if (before.Y[i]>mid && after.Y[i]<=mid)
+                        return before.At+(after.At-before.At)*(before.Y[i]-mid)/(before.Y[i]-after.Y[i]);
+                }
+                throw new InvalidOperationException("row skipped the transition");
+            }
+            double[] times=Enumerable.Range(0,4).Select(HalfWay).ToArray();
+            double[] delays=Enumerable.Range(1,3).Select(i=>times[i]-times[i-1]).ToArray();
+            Console.WriteLine("Rendered stagger (ms) "+string.Join(", ",delays.Select(t=>t.ToString("F1"))));
+            AssertLook(delays.All(t=>Math.Abs(t-50)<20),"neighbouring rows did not stagger");
+        }
         CloseLyricsView_Click(this, new RoutedEventArgs()); Pump(340);
 
         // A prebound view and short lyrics must take the same time to enter.
