@@ -4323,12 +4323,12 @@
                         <Canvas.Effect>
                             <BlurEffect Radius="5.5" RenderingBias="Quality"/>
                         </Canvas.Effect>
-                        <!-- Back broader dreamy tide -->
+                        <!-- Anchor opacity to canvas height. Relative bounds would make even tiny ripples bright. -->
                         <Path x:Name="LyricsWaveBackPath" Width="360" Height="54" Opacity="0.26">
                             <Path.Fill>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="0,54">
                                     <GradientStop Color="#88FFFFFF" Offset="0"/>
-                                    <GradientStop Color="#38FFFFFF" Offset="0.55"/>
+                                    <GradientStop Color="#50FFFFFF" Offset="0.74"/>
                                     <GradientStop Color="#00FFFFFF" Offset="1"/>
                                 </LinearGradientBrush>
                             </Path.Fill>
@@ -4336,10 +4336,10 @@
                         <!-- Front softer luminous swell -->
                         <Path x:Name="LyricsWaveFrontPath" Width="360" Height="54" Opacity="0.38">
                             <Path.Fill>
-                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="0,54">
                                     <GradientStop Color="#B8FFFFFF" Offset="0"/>
-                                    <GradientStop Color="#48FFFFFF" Offset="0.52"/>
-                                    <GradientStop Color="#04FFFFFF" Offset="1"/>
+                                    <GradientStop Color="#6CFFFFFF" Offset="0.74"/>
+                                    <GradientStop Color="#00FFFFFF" Offset="1"/>
                                 </LinearGradientBrush>
                             </Path.Fill>
                         </Path>

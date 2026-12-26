@@ -10250,6 +10250,7 @@ public partial class MainWindow : Window
             _settings.EnableCoverRhythm = ChkCoverRhythm.IsChecked == true;
         if (ChkLyricsVisualizer != null)
             _settings.EnableLyricsVisualizer = ChkLyricsVisualizer.IsChecked == true;
+        if (!_settings.EnableLyricsVisualizer) ResetLyricsVisualizerBars();
         if (LyricsVisualizerHost != null)
             LyricsVisualizerHost.Visibility = _settings.EnableLyricsVisualizer ? Visibility.Visible : Visibility.Collapsed;
 
@@ -10899,13 +10900,10 @@ public partial class MainWindow : Window
     private void ResetLyricsVisualizerBars()
     {
         if (_waveFrontLevels == null || _waveBackLevels == null) return;
-        for (int i = 0; i < WavePointCount; i++)
-        {
-            _waveFrontLevels[i] = 0.0;
-            _waveBackLevels[i] = 0.0;
-        }
-        UpdateWaveGeometry(_waveBackGeometry, _waveBackLevels, baseHeight: 3.5);
-        UpdateWaveGeometry(_waveFrontGeometry, _waveFrontLevels, baseHeight: 2.2);
+        Array.Clear(_waveFrontLevels);
+        Array.Clear(_waveBackLevels);
+        _waveBackGeometry.Clear();
+        _waveFrontGeometry.Clear();
     }
 
     private void UpdateLyricsVisualizerFrame(double dt, bool hasFft)
@@ -10944,14 +10942,11 @@ public partial class MainWindow : Window
                 double swellFront = 0.58 + 0.42 * Math.Sin(_wavePhase * 1.25 + t * Math.PI * 2.8);
                 double swellBack = 0.58 + 0.42 * Math.Cos(_wavePhase * 0.92 - t * Math.PI * 2.2 + 0.8);
 
-                targetFront = (4.0 + energy * 26.0 * swellFront) * window;
-                targetBack = (5.5 + energy * 33.0 * swellBack) * window;
-            }
-            else
-            {
-                // 暂停/静音时保持极轻柔连绵的丝滑微潮
-                targetFront = (1.8 + 1.4 * Math.Sin(_wavePhase + t * Math.PI * 2.2)) * window;
-                targetBack = (2.6 + 1.8 * Math.Cos(_wavePhase * 0.78 - t * Math.PI * 1.8)) * window;
+                // A constant floor becomes a bright horizontal seam when stretched to fullscreen.
+                // Let quiet passages and both ends of the wave settle to the transparent edge.
+                double amplitude = energy * (1.5 - 0.5 * energy) * window;
+                targetFront = amplitude * (6.0 + 28.0 * swellFront);
+                targetBack = amplitude * (8.0 + 35.0 * swellBack);
             }
 
             double prevF = _waveFrontLevels[i];
@@ -10971,21 +10966,27 @@ public partial class MainWindow : Window
             }
         }
 
-        UpdateWaveGeometry(_waveBackGeometry, _waveBackLevels, baseHeight: 4.5);
-        UpdateWaveGeometry(_waveFrontGeometry, _waveFrontLevels, baseHeight: 2.8);
+        UpdateWaveGeometry(_waveBackGeometry, _waveBackLevels);
+        UpdateWaveGeometry(_waveFrontGeometry, _waveFrontLevels);
     }
 
     // Commit each wave as one geometry change so WPF can invalidate its cached surface once.
-    private static void UpdateWaveGeometry(StreamGeometry geometry, double[] levels, double baseHeight)
+    private static void UpdateWaveGeometry(StreamGeometry geometry, double[] levels)
     {
+        if (levels.Max() < 0.1)
+        {
+            if (!geometry.IsEmpty()) geometry.Clear();
+            return;
+        }
+
         using var context = geometry.Open();
         double step = WaveCanvasW / (levels.Length - 1);
-        double y = Math.Clamp(WaveCanvasH - baseHeight - levels[0], 4.0, WaveCanvasH);
+        double y = Math.Clamp(WaveCanvasH - levels[0], 4.0, WaveCanvasH);
         context.BeginFigure(new Point(0, WaveCanvasH), isFilled: true, isClosed: true);
         context.LineTo(new Point(0, y), false, false);
         for (int i = 1; i < levels.Length; i++)
         {
-            double next = Math.Clamp(WaveCanvasH - baseHeight - levels[i], 4.0, WaveCanvasH);
+            double next = Math.Clamp(WaveCanvasH - levels[i], 4.0, WaveCanvasH);
             context.QuadraticBezierTo(new Point((i - 1) * step, y),
                 new Point((i - 0.5) * step, (y + next) * 0.5), false, false);
             y = next;

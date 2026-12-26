@@ -127,9 +127,78 @@ public partial class MainWindow
         }
     }
 
+    // Render the real overlay in isolation. A low, full-width strip is easy to
+    // miss in geometry-only checks when fill gradients follow the path bounds.
+    private void CheckLyricsWave()
+    {
+        var host = LyricsVisualizerHost;
+        var parent = (System.Windows.Controls.Panel)host.Parent;
+        int index = parent.Children.IndexOf(host);
+        var visibility = host.Visibility;
+        double phase = _wavePhase;
+        var root = new System.Windows.Controls.Grid();
+        parent.Children.RemoveAt(index);
+        try
+        {
+            root.Children.Add(host);
+            host.Visibility = Visibility.Visible;
+            const int width = 3840, height = 144; // 96 DIP at 150% on a 4K display
+            root.Measure(new Size(2560, 96));
+            root.Arrange(new Rect(0, 0, 2560, 96));
+            var pixels = new byte[width * height * 4];
+            (int Peak, int Edge) Sample()
+            {
+                root.UpdateLayout();
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                    width, height, 144, 144, System.Windows.Media.PixelFormats.Pbgra32);
+                bitmap.Render(root);
+                bitmap.CopyPixels(pixels, width * 4, 0);
+                int peak = 0, edge = 0;
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
+                    {
+                        int alpha = pixels[(y * width + x) * 4 + 3];
+                        peak = Math.Max(peak, alpha);
+                        if (x < 32 || x >= width - 32) edge = Math.Max(edge, alpha);
+                    }
+                return (peak, edge);
+            }
+            void Advance(int frames, bool fft)
+            {
+                for (int i = 0; i < frames; i++) UpdateLyricsVisualizerFrame(1d / 160, fft);
+            }
+            ResetLyricsVisualizerBars();
+            Array.Clear(_vizFftBuffer);
+            Advance(160, true);
+            if (Sample().Peak != 0) throw new InvalidOperationException("Visible wave during silence");
+            Array.Fill(_vizFftBuffer, .2f);
+            Advance(160, true);
+            var wave = Sample();
+            if (wave.Peak < 8 || wave.Edge > 3) throw new InvalidOperationException($"Wave peak/edge {wave}");
+            Advance(16, false);
+            if (Sample().Peak == 0) throw new InvalidOperationException("Abrupt wave cutoff");
+            Advance(480, false);
+            if (Sample().Peak != 0) throw new InvalidOperationException("Stale wave without spectrum");
+            Advance(160, true);
+            ResetLyricsVisualizerBars();
+            if (Sample().Peak != 0) throw new InvalidOperationException("Visible wave after stop");
+            Console.WriteLine($"PASS 4K lyrics wave, peak={wave.Peak}, edge={wave.Edge}, silence/mute/stop clear");
+        }
+        finally
+        {
+            ResetLyricsVisualizerBars();
+            _wavePhase = phase;
+            Array.Clear(_vizFftBuffer);
+            root.Children.Remove(host);
+            host.Visibility = visibility;
+            parent.Children.Insert(index, host);
+        }
+    }
+
     private void RunPlaybackChecks(string dir)
     {
         Loaded -= MainWindow_Loaded;
+        CheckLyricsWave();
         // This off-screen HWND can be activated by unrelated desktop focus changes.
         // Drive both cover detection and activation explicitly for the simulated game.
         Activated -= Window_Activated;
