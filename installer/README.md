@@ -75,7 +75,7 @@ $LASTEXITCODE
 | /KEEPDATA | 卸载时保留数据。与 /CLEAN 一起用于已有安装时，先创建恢复点再重装并恢复数据 |
 | /NOLAUNCH | 完成后不启动，交互时取消默认启动勾选 |
 | /NOMENU、/NODESKTOP、/AUTOSTART | 不建开始菜单、不建桌面快捷方式、开启登录后后台启动 |
-| /LOG="路径" | 增写指定日志。内置日志位于安装目录 Logs\install-时间戳.log |
+| /LOG="路径" | 在已有目录中增写指定日志。为避免误建丢失的数据目录，指定目录不存在时只写内置日志。内置日志位于安装目录 Logs\install-时间戳.log |
 | /allow-downgrade、--allow-downgrade | 允许明确降级，默认拒绝 |
 | /ROLLBACK=事务ID /CONFIRM-RESTORE | 仅配合 /S 或 /VERYSILENT 以及 /NOLAUNCH。核对恢复点、保护当前版本并替换本机数据和程序。建议先用脚本列出可用编号 |
 | uninstall.exe /S | 静默卸载，默认删除本安装拥有的数据。附加 /KEEPDATA 保留。部署脚本应等待卸载登记和卸载器文件消失再重装 |

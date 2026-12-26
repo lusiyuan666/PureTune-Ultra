@@ -126,6 +126,37 @@ func TestDirectUpdateWithExclusiveLocks(t *testing.T) {
 	}
 }
 
+func TestLogCannotRecreateMissingLibrary(t *testing.T) {
+	for _, kind := range []string{"default", "custom"} {
+		t.Run(kind, func(t *testing.T) {
+			o := fixture(t)
+			if kind == "custom" {
+				o.data = join(filepath.Dir(source), "独立 数据")
+			}
+			runInstall(t, o)
+			d := o.actualData()
+			put(t, join(d, "personal"), "unchanged")
+			if err := os.Rename(d, d+".away"); err != nil {
+				t.Fatal(err)
+			}
+			o.data = ""
+			o.log = join(d, "Logs", "update-install.log")
+			original := checksum(join(o.dir, appExe))
+			logLine(o, "开始安装")
+			version = "1.2.62"
+			err := doInstall(o, func(int, string) {})
+			logLine(o, "安装结束")
+			if err == nil || !missing(d) || checksum(join(o.dir, appExe)) != original ||
+				read(t, join(d+".away", "personal")) != "unchanged" {
+				t.Fatal("logging masked missing library", err)
+			}
+			if !strings.Contains(read(t, join(o.dir, "Logs", "install-"+stamp+".log")), "安装结束") {
+				t.Fatal("missing built-in diagnostics")
+			}
+		})
+	}
+}
+
 func TestDirectUpdateChecksPriorInstallation(t *testing.T) {
 	for _, broken := range []string{"lost-pointer", "missing-data", "program-digest", "metadata"} {
 		t.Run(broken, func(t *testing.T) {

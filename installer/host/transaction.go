@@ -1005,7 +1005,7 @@ func logLine(o options, msg string) {
 	if exists(o.dir) && !o.uninstall {
 		paths = append(paths, join(o.dir, "Logs", "install-"+stamp+".log"))
 	}
-	for _, p := range paths {
+	for i, p := range paths {
 		if p == "" || !filepath.IsAbs(p) || strings.HasPrefix(p, "\\\\") || regularPath(p) != nil {
 			continue
 		}
@@ -1018,7 +1018,10 @@ func logLine(o options, msg string) {
 		if conflict {
 			continue
 		}
-		if os.MkdirAll(filepath.Dir(p), 0755) != nil {
+		// /LOG may point into Data, even before preflight or during recovery.
+		// Creating its parents can hide a missing library or block a rename.
+		// Only the installer's own Logs directory is safe to create here.
+		if i != 0 && os.MkdirAll(filepath.Dir(p), 0755) != nil {
 			continue
 		}
 		f, e := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
