@@ -155,6 +155,17 @@ public partial class MainWindow
                 HdrHighlights.LyricExtra(wideRange, 0, peak) == 0 &&
                 HdrHighlights.LyricExtra(wideRange with { Enabled = false }, 100, peak) == 0,
                 "Incorrect manual lyric signal");
+            float gain = HdrHighlights.LyricExtra(wideRange, 100, peak);
+            var coverage = new float[256];
+            HdrInk.Fill(coverage, gain);
+            Check(coverage[0] == 0 && coverage[255] == 1, "HDR changed the background or solid stroke");
+            for (int i = 1; i < coverage.Length; i++)
+            {
+                float a = i / 255f;
+                Check(coverage[i] > coverage[i-1] && coverage[i] <= a * a,
+                    "HDR fringe must be smooth and confined to the base glyph");
+            }
+            Check(coverage[128] < .15f && coverage[240] > .80f, "Fringe brightened or near-solid strokes dimmed");
         }
         Check(HdrHighlights.LyricExtra(wideRange, 100, 9999) == HdrHighlights.LyricExtra(wideRange, 100),
             "Invalid preset escaped automatic limit");
@@ -195,6 +206,15 @@ public partial class MainWindow
         await Task.Delay(500);
         Check(_activeLyricIndex == 2 && ImmersiveLyricsLayer.IsVisible && ImmersiveLyricsLayer.Opacity == 1 &&
               _hdrRenderer == null, "Initial SDR layout or current lyric missing");
+        // Toggling the additive layer must leave the SDR type and line layout alone.
+        (FontWeight Weight, double Size, double Width, double Height, TextHintingMode Hinting) GlyphStyle()
+        {
+            if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(2) is not FrameworkElement row ||
+                FindDescendant<KaraokeText>(row) is not { HighlightLayout: { } layout } text)
+                throw new InvalidOperationException("Missing current lyric for HDR type comparison");
+            return (text.FontWeight, text.FontSize, layout.Width, layout.Height, TextOptions.GetTextHintingMode(text));
+        }
+        var baseStyle = GlyphStyle();
         var screen = HdrDisplay.Read(new WindowInteropHelper(this).Handle);
         bool hdr = HdrHighlights.LyricExtra(screen, 45) > 0;
         Console.WriteLine($"{screen.Status} | Layered={AllowsTransparency}");
@@ -260,6 +280,8 @@ public partial class MainWindow
             }
         }
         await Verify(45, 65);
+        Check(GlyphStyle() == baseStyle, "Enabling HDR changed the SDR font or its layout");
+        Console.WriteLine("PASS HDR preserves lyric weight, font size, measured bounds and hinting");
         // The light fades out with the page. The device stays warm for re-entry.
         var warm = _hdrRenderer;
         CloseLyricsView_Click(this, new RoutedEventArgs());

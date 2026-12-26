@@ -86,7 +86,6 @@ public partial class DesktopLyricsWindow
         Backdrop.BorderThickness = new Thickness(alpha > .01 ? 1 : 0);
         Backdrop.CornerRadius = HoverFrameBorder.CornerRadius = new CornerRadius(_options.Radius);
         ApplyPlaybackOpacity();
-        Handles.Visibility = _options.Locked ? Visibility.Collapsed : Visibility.Visible;
         UpdateButtons();
         Redraw(false);
     }

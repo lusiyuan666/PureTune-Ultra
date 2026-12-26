@@ -55,10 +55,11 @@ public partial class DesktopLyricsWindow : Window
         ["Single"] = "极简单行", ["Double"] = "上下双行", ["Alternate"] = "交替双行",
         ["Classic"] = "原文与译文", ["Immersive"] = "沉浸滚动", ["Game"] = "游戏静态"
     };
+    internal static string LayoutName(string layout) => Layouts.GetValueOrDefault(layout, "极简单行");
     private DesktopLyricsOptions _options = new();
     private string _layout = "Single";
     private DesktopLyricsBounds Current => _options.Bounds[_layout];
-    private bool _isClickThrough, _dragging;
+    private bool _clickThroughPreference, _isClickThrough, _dragging;
     private FontFamily? _fontOverride, _selectedFont;
     private Color? _albumColor;
     private int _mainSweep;
@@ -111,6 +112,7 @@ public partial class DesktopLyricsWindow : Window
         _options = options;
         _options.Normalize();
         EnsureBounds();
+        RefreshClickThrough();
     }
 
     private void EnsureBounds()
@@ -246,8 +248,9 @@ public partial class DesktopLyricsWindow : Window
         OptionsUpdated();
     }
 
-    private void OptionsUpdated()
+    internal void OptionsUpdated()
     {
+        RefreshClickThrough();
         if (_layout != _options.Layout)
         {
             RememberBounds();
@@ -310,25 +313,36 @@ public partial class DesktopLyricsWindow : Window
     {
         if (foreground == _gameTarget)
         {
+            if (_clickThroughPreference != clickThrough) SetClickThrough(clickThrough);
             // A game can promote its existing HWND after its intro. Reassert only
             // if it has actually covered us, never on every playback tick.
             if (foreground == IntPtr.Zero) return;
-            if (!_isClickThrough) SetClickThrough(true);
             if (!Topmost) ApplyPin(true);
             else if (IsAboveLyrics(foreground)) EnsureTopmostNoActivate();
             return;
         }
         _gameTarget = foreground;
         bool active = foreground != IntPtr.Zero;
-        SetClickThrough(active || clickThrough);
+        SetClickThrough(clickThrough);
         ApplyPin(active || pinned);
     }
 
     public void SetClickThrough(bool enabled)
     {
-        _isClickThrough = enabled;
-        IsHitTestVisible = !enabled;
-        if (enabled) CloseControls();
+        _clickThroughPreference = enabled;
+        RefreshClickThrough();
+    }
+
+    private void RefreshClickThrough()
+    {
+        // The lock and the game overlay are independent overrides. Never save
+        // either as the user's mouse preference or undo the other on release.
+        bool passThrough = _clickThroughPreference || _options.Locked || _gameTarget != IntPtr.Zero;
+        if (_isClickThrough == passThrough) return;
+        _isClickThrough = passThrough;
+        if (passThrough) CloseControls();
+        IsHitTestVisible = !passThrough;
+        Handles.Visibility = passThrough ? Visibility.Collapsed : Visibility.Visible;
         ApplyWin32ExStyles();
     }
 

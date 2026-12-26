@@ -9043,6 +9043,12 @@ public partial class MainWindow : Window
 
     private void DesktopLyricsLockBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_settings.DesktopLyrics.Locked)
+        {
+            SetDesktopLocked(false);
+            ShowToast(_settings.DesktopLyricsClickThrough ? "已解锁，鼠标穿透仍开启" : "桌面歌词已解锁");
+            return;
+        }
         SetDesktopLyricsClickThrough(!_settings.DesktopLyricsClickThrough, showToast: true);
     }
 
@@ -9070,9 +9076,12 @@ public partial class MainWindow : Window
         DesktopLyricsToggleBtn.Content = on ? "桌面歌词 · 开" : "桌面歌词 · 关";
         DesktopLyricsToggleBtn.ToolTip = on ? "关闭桌面歌词" : "开启桌面歌词";
         DesktopLyricsLockBtn.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        bool locked = _settings.DesktopLyrics.Locked;
         bool pass = _settings.DesktopLyricsClickThrough;
-        DesktopLyricsLockBtn.Content = pass ? "鼠标穿透 · 开" : "鼠标穿透 · 关";
-        DesktopLyricsLockBtn.ToolTip = pass ? "关闭鼠标穿透，允许调整桌面歌词" : "开启鼠标穿透，可点击歌词后方的窗口";
+        DesktopLyricsLockBtn.Content = locked ? "解锁桌面歌词" : pass ? "鼠标穿透 · 开" : "鼠标穿透 · 关";
+        DesktopLyricsLockBtn.ToolTip = locked ? "解锁并恢复原来的鼠标穿透设置" :
+            pass ? "关闭鼠标穿透，允许调整桌面歌词" : "开启鼠标穿透，可点击歌词后方的窗口";
+        SyncDesktopControls(on, locked, pass);
     }
 
     private void ShowDesktopLyricsWindow()
@@ -9084,10 +9093,27 @@ public partial class MainWindow : Window
             return;
         }
 
+        var window = EnsureDesktopLyricsWindow();
+        window.SetPlayState(TransportWantsPlay);
+        window.SetAlbumColor(_desktopAlbumColor);
+        ReloadLyricsIfReleased();
+
+        // Prime the correct cue before Show can draw the prior, hidden frame.
+        SyncDesktopLyricsContent(reloadList: true);
+        window.Show();
+        window.EnsureTopmostNoActivate();
+        _ = RefreshDesktopAlbumColorAsync();
+    }
+
+    // The editor can configure a disabled layout without showing or starting its renderer.
+    private DesktopLyricsWindow EnsureDesktopLyricsWindow()
+    {
         if (_desktopLyricsWindow == null)
         {
             _desktopLyricsWindow = new DesktopLyricsWindow();
             _desktopLyricsWindow.Closed += DesktopLyricsWindow_Closed;
+            if (DesktopEditorHost.Content != null)
+                _desktopLyricsWindow.FocusEmbeddedPreferences = FocusDesktopEditor;
             _desktopLyricsWindow.ApplyOptions(_settings.DesktopLyrics);
             _desktopLyricsWindow.ApplyPin(_settings.PinDesktopLyrics);
             _desktopLyricsWindow.PinRequested += () =>
@@ -9139,16 +9165,7 @@ public partial class MainWindow : Window
                 _settings.ShowLyricsTranslation,
                 _settings.DesktopLyricsClickThrough);
         }
-
-        _desktopLyricsWindow.SetPlayState(TransportWantsPlay);
-        _desktopLyricsWindow.SetAlbumColor(_desktopAlbumColor);
-        ReloadLyricsIfReleased();
-
-        // Prime the correct cue before Show can draw the prior, hidden frame.
-        SyncDesktopLyricsContent(reloadList: true);
-        _desktopLyricsWindow.Show();
-        _desktopLyricsWindow.EnsureTopmostNoActivate();
-        _ = RefreshDesktopAlbumColorAsync();
+        return _desktopLyricsWindow;
     }
 
     private void HideDesktopLyricsWindow()
@@ -9756,6 +9773,13 @@ public partial class MainWindow : Window
         // 600-DIP pill only. Reclaim spacing instead of clipping either end.
         double gap = TopPlayerBarHost.Width < 620 ? 2 : 8;
         LyricsEntry.Margin = new Thickness(gap, 0, gap, 0);
+        // Reserve a few pixels for layout rounding at fractional monitor scales.
+        double inset = TopPlayerBarHost.Width < 632 ? 10 : 14;
+        NormalPlayerControls.Margin = new Thickness(inset, 0, inset, 0);
+        // Keep a full-size quality badge and reserve the seek rail at 920 DIP.
+        double actionWidth = 32 - Math.Clamp((680 - TopPlayerBarHost.Width) / 20, 0, 4);
+        foreach (Button action in MiniActions.Children)
+            action.Width = action == MiniQualityBadge ? actionWidth + 8 : actionWidth;
     }
 
     private double LyricsToolbarClearance => ImmersiveTopBar.Margin.Top + ImmersiveTopBar.Height + 4;
@@ -9847,6 +9871,7 @@ public partial class MainWindow : Window
         ClosePlayerFlyouts();
         bool skins = ReferenceEquals(sender, SkinBtn);
         if (!skins) ShowPresentationStatus();
+        LeaveDesktopEditor();
         BeginPanel(skins);
         PreparePreferenceCards(skins ? SkinScroll : SettingsScroll);
         _isSettingsOpen = true;
@@ -9964,6 +9989,7 @@ public partial class MainWindow : Window
             if (!_isSettingsOpen)
             {
                 SettingsOverlay.Visibility = Visibility.Collapsed;
+                LeaveDesktopEditor();
                 RenderFreeListen();
                 ReleasePreferenceCache();
                 SkinIllustration.Source = null;
@@ -11599,6 +11625,11 @@ public partial class MainWindow : Window
             {
                 if (FontChooser.Visibility == Visibility.Visible)
                     FontChooser.Visibility = Visibility.Collapsed;
+                else if (DesktopEditorHost.Content != null)
+                {
+                    if (Keyboard.FocusedElement is TextBox or ComboBox { IsDropDownOpen: true }) return;
+                    DesktopSettingsBack_Click(this, e);
+                }
                 else
                     CloseSettings_Click(this, new RoutedEventArgs());
                 e.Handled = true;

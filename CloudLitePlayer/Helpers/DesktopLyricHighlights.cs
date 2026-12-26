@@ -26,6 +26,8 @@ internal sealed class DesktopLyricHighlights : IDisposable
     private HighlightScene? _scene;
     private IReadOnlyList<DesktopLyricText.Part>? _source;
     private readonly List<Light> _lights = [];
+    private readonly float[] _coverage = new float[256];
+    private float _coverageLight;
     internal bool HasLyric { get; private set; }
 
     internal DesktopLyricHighlights(Window window)
@@ -117,15 +119,24 @@ internal sealed class DesktopLyricHighlights : IDisposable
             {
                 Clear();
                 _source = text.Parts;
+                // A long line can be scaled down without changing WPF's hinting.
+                var hinting = TextOptions.GetTextHintingMode(text);
                 bool timed = text.Parts.Any(part => part.Word != null);
                 foreach (var part in text.Parts)
                     if (!part.Bounds.IsEmpty && (!timed || part.Word != null))
-                        _lights.Add(new Light(part));
+                        _lights.Add(new Light(part, hinting));
             }
             bool visible = false;
             float light = gain * (float)opacity * text.Accent.ScA;
+            // The raster mask is 8-bit. Share one lookup across all glyphs
+            // and sweep frames at the same effective light level.
+            if (_coverageLight != light)
+            {
+                HdrInk.Fill(_coverage, light);
+                _coverageLight = light;
+            }
             foreach (var ink in _lights)
-                visible |= ink.Place(_scene, origin, clip, scale, light, text.Accent);
+                visible |= ink.Place(_scene, origin, clip, scale, light, text.Accent, _coverage);
             _scene.SetVisible(visible);
             _scene.Commit();
             HasLyric = visible;
@@ -191,22 +202,26 @@ internal sealed class DesktopLyricHighlights : IDisposable
         return true;
     }
 
-    private sealed class Light(DesktopLyricText.Part part)
+    private sealed class Light(DesktopLyricText.Part part, TextHintingMode hinting)
     {
         private HighlightScene.Tile? _tile;
         private byte[] _mask = [];
         private Half[] _rgba = [];
         private int _x, _y, _w, _h;
-        private double _scale;
+        private double _scale, _phaseX, _phaseY;
         private (float Light, double Edge, Rect Clip)? _last;
 
-        internal bool Place(HighlightScene scene, Point origin, Rect clip, double scale, float light, Color accent)
+        internal bool Place(HighlightScene scene, Point origin, Rect clip, double scale, float light,
+            Color accent, float[] coverage)
         {
             if (!part.Seen || light <= 0)
             {
                 Clear();
                 return false;
             }
+            // TransformToAncestor differences can carry tiny translation errors
+            // into the derived scale even when the row only moved.
+            if (_tile != null && Math.Abs(_scale - scale) <= 1e-7) scale = _scale;
             double tx = origin.X + part.Motion.X * scale, ty = origin.Y + part.Motion.Y * scale;
             clip.Offset(-tx, -ty);
             var rect = part.Bounds;
@@ -231,13 +246,16 @@ internal sealed class DesktopLyricHighlights : IDisposable
                 _h = (int)Math.Ceiling(rect.Bottom) - _y;
                 if (_w <= 0 || _h <= 0 || (long)_w * _h > 3_000_000) return false;
                 _scale = scale;
+                // Rasterize at the SDR run's subpixel origin once. The tile
+                // starts on whole pixels, then tracks lift/pan without rerasterizing.
+                _phaseX = tx - Math.Round(tx);
+                _phaseY = ty - Math.Round(ty);
                 var glyph = new DrawingVisual();
                 TextOptions.SetTextRenderingMode(glyph, TextRenderingMode.Grayscale);
-                TextOptions.SetTextHintingMode(glyph, PlayerFonts.IsLowDpi(new DpiScale(scale, scale))
-                    ? TextHintingMode.Fixed : TextHintingMode.Animated);
+                TextOptions.SetTextHintingMode(glyph, hinting);
                 using (var dc = glyph.RenderOpen())
                 {
-                    dc.PushTransform(new TranslateTransform(-_x / scale, -_y / scale));
+                    dc.PushTransform(new TranslateTransform((_phaseX - _x) / scale, (_phaseY - _y) / scale));
                     dc.DrawGlyphRun(Brushes.White, part.Run);
                     dc.Pop();
                 }
@@ -249,11 +267,12 @@ internal sealed class DesktopLyricHighlights : IDisposable
                 _tile = new HighlightScene.Tile(scene, _w, _h);
             }
 
-            _tile.Move(Matrix3x2.CreateTranslation((float)(tx + _x), (float)(ty + _y)));
-            clip.Offset(-_x, -_y);
+            double dx = _phaseX - _x, dy = _phaseY - _y;
+            _tile.Move(Matrix3x2.CreateTranslation((float)(tx - dx), (float)(ty - dy)));
+            clip.Offset(dx, dy);
             clip.Intersect(new Rect(0, 0, _w, _h));
             var sweep = part.Ink as LinearGradientBrush;
-            double edge = sweep == null ? _w + 1 : sweep.EndPoint.X * scale - _x;
+            double edge = sweep == null ? _w + 1 : sweep.EndPoint.X * scale + dx;
             if (_last == (light, edge, clip)) return true;
             double feather = sweep == null ? 1 : Math.Max(.01, Math.Abs(sweep.EndPoint.X - sweep.StartPoint.X) * scale);
             for (int x = 0; x < _w; x++)
@@ -264,8 +283,7 @@ internal sealed class DesktopLyricHighlights : IDisposable
                 if (x + .5 < clip.Left || x + .5 >= clip.Right) amount = 0;
                 for (int y = 0, i = 4 * x; y < _h; y++, i += 4 * _w)
                 {
-                    float a = _mask[i + 3] / 255f;
-                    float value = y + .5 < clip.Top || y + .5 >= clip.Bottom ? 0 : amount * a * a;
+                    float value = y + .5 < clip.Top || y + .5 >= clip.Bottom ? 0 : amount * coverage[_mask[i + 3]];
                     _rgba[i] = (Half)(value * accent.ScR);
                     _rgba[i+1] = (Half)(value * accent.ScG);
                     _rgba[i+2] = (Half)(value * accent.ScB);

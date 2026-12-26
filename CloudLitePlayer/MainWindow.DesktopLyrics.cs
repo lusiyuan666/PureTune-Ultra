@@ -44,6 +44,7 @@ public partial class MainWindow
         // after background sign-in. Do not open or activate the main HWND.
         _isSilentStartup = false;
         _desktopRevealUntil = Environment.TickCount64 + 20_000;
+        SetDesktopLocked(false);
         _settings.DesktopLyricsClickThrough = false;
         _desktopLyricsWindow?.SetClickThrough(false);
         SetDesktopLyricsEnabled(true, showToast: false);
@@ -78,6 +79,9 @@ public partial class MainWindow
 
     private void DesktopLyricsOptionsChanged()
     {
+        UpdateDesktopLyricsToggleVisual();
+        if (!_applyingDesktopEditor && DesktopEditorHost.Content is DesktopLyricsEditor editor)
+            LoadDesktopEditor(editor.Section);
         var options = _settings.DesktopLyrics;
         if (_settings.HideLyricsInFullscreen != options.HideOnFullscreen)
         {

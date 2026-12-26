@@ -36,7 +36,6 @@ public partial class DesktopLyricsWindow
         DeskTranslateBtn.Background = _options.Translation == "Original" ? Brushes.Transparent : Accent;
         FontSizeLabel.Text = Current.FontSize.ToString("0");
         LockButton.Background = _options.Locked ? Accent : Brushes.Transparent;
-        LockButton.ToolTip = _options.Locked ? "解锁位置与大小" : "锁定位置与大小";
         LockGlyph.Data = Geometry.Parse(_options.Locked
             ? "M4,7 V5 A4,4 0 0 1 12,5 V7 M3,7 H13 V15 H3 Z M8,10 V12"
             : "M4,7 V5 A4,4 0 0 1 12,5 M3,7 H13 V15 H3 Z M8,10 V12");
@@ -61,6 +60,7 @@ public partial class DesktopLyricsWindow
 
     private void OpenMenu(FrameworkElement target, bool mouse, IEnumerable<(string Title, Action? Click, bool Selected)> items)
     {
+        if (_isClickThrough) return;
         if (_menu != null) _menu.IsOpen = false;
         var menu = new ContextMenu
         {
@@ -72,7 +72,7 @@ public partial class DesktopLyricsWindow
         {
             if (click == null) { menu.Items.Add(new Separator()); continue; }
             var item = new MenuItem { Header = title, IsChecked = selected, Padding = new Thickness(6, 5, 10, 5) };
-            item.Click += (_, _) => click();
+            item.Click += (_, _) => { if (!_isClickThrough) click(); };
             menu.Items.Add(item);
         }
         menu.Closed += (_, _) => { if (_menu == menu) _menu = null; };
@@ -89,7 +89,7 @@ public partial class DesktopLyricsWindow
             ("上一首", () => PrevRequested?.Invoke(), false),
             ("下一首", () => NextRequested?.Invoke(), false),
             ("", null, false),
-            ("锁定位置与大小", ToggleLock, _options.Locked),
+            ("锁定桌面歌词（托盘可解锁）", LockFromControls, _options.Locked),
             ("置顶显示", () => PinRequested?.Invoke(), Topmost),
             ("鼠标穿透（托盘可找回）", () => ClickThroughRequested?.Invoke(), false),
             ("重置当前布局的位置与字号", ResetLayout, false),
@@ -156,17 +156,39 @@ public partial class DesktopLyricsWindow
     }
 
     private void MoreBtn_Click(object sender, RoutedEventArgs e) => ShowMore(false);
-    private void LockBtn_Click(object sender, RoutedEventArgs e) => ToggleLock();
-    private void ToggleLock()
+    private void LockBtn_Click(object sender, RoutedEventArgs e) => LockFromControls();
+    private void LockFromControls()
     {
-        _preferences?.Close();
-        _options.Locked = !_options.Locked;
-        OptionsUpdated();
+        if (!_isClickThrough) SetLocked(true);
+    }
+
+    internal void SetLocked(bool locked)
+    {
+        if (_options.Locked == locked)
+        {
+            RefreshClickThrough();
+            return;
+        }
+        _options.Locked = locked;
+        // A lock by itself need not move the window or restart the active lyric.
+        RefreshClickThrough();
+        UpdateButtons();
+        EmitConfigChanged();
+        OptionsChanged?.Invoke();
     }
 
     private void SettingsBtn_Click(object sender, RoutedEventArgs e) => OpenSettings();
+    internal void ClosePreferences() => _preferences?.Close();
+    internal Action? FocusEmbeddedPreferences { get; set; }
+
     internal void OpenSettings()
     {
+        if (_isClickThrough) return;
+        if (FocusEmbeddedPreferences is { } focus)
+        {
+            focus();
+            return;
+        }
         if (_preferences != null) { _preferences.Activate(); return; }
         _preferences = new DesktopLyricsPreferences(_options, OptionsUpdated) { Owner = this };
         _preferences.Closed += (_, _) => _preferences = null;
@@ -176,9 +198,19 @@ public partial class DesktopLyricsWindow
 
     private void CloseControls()
     {
-        if (_menu != null) _menu.IsOpen = false;
+        if (_menu is { } menu)
+        {
+            menu.IsHitTestVisible = false;
+            menu.IsOpen = false;
+        }
         _preferences?.Close();
         ShowToolbar(false);
+        if (Mouse.Captured is Thumb grip && Handles.IsAncestorOf(grip)) grip.CancelDrag();
+        if (_preview >= 0)
+        {
+            ResetPreview();
+            if (IsVisible) Redraw(false);
+        }
     }
 
     private void ShowToolbar(bool show)
@@ -187,6 +219,10 @@ public partial class DesktopLyricsWindow
         if (show && (!IsVisible || _isClickThrough || _dragging)) return;
         HoverFrameBorder.Opacity = show ? 1 : 0;
         ResizeCornerThumb.Opacity = show ? 1 : 0;
+        // The floating toolbar has its own HWND. Do not leave an interactive
+        // fade-out area over another application after the lyrics are locked.
+        ControlBar.PopupAnimation = _isClickThrough ? PopupAnimation.None : PopupAnimation.Fade;
+        ControlBar.Child.IsHitTestVisible = !_isClickThrough;
         ControlBar.IsOpen = show;
         if (show) _hover.Start();
     }
@@ -203,7 +239,6 @@ public partial class DesktopLyricsWindow
     {
         if (_isClickThrough || e.Handled || e.LeftButton != MouseButtonState.Pressed) return;
         if (e.ClickCount == 2) { RestoreMainRequested?.Invoke(); return; }
-        if (_options.Locked) return;
         _dragging = true;
         ShowToolbar(false);
         try { DragMove(); }
@@ -213,6 +248,7 @@ public partial class DesktopLyricsWindow
 
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (_isClickThrough) return;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {
             e.Handled = true;
@@ -245,6 +281,11 @@ public partial class DesktopLyricsWindow
 
     private void ResizeThumb_DragStarted(object sender, DragStartedEventArgs e)
     {
+        if (_isClickThrough)
+        {
+            ((Thumb)sender).CancelDrag();
+            return;
+        }
         _dragging = true;
         ShowToolbar(false);
     }
@@ -254,6 +295,7 @@ public partial class DesktopLyricsWindow
     private void EndDrag()
     {
         _dragging = false;
+        if (_isClickThrough) return;
         FitToScreen(true);
         EmitConfigChanged();
         if (IsMouseOver) ShowToolbar(true);
@@ -261,6 +303,7 @@ public partial class DesktopLyricsWindow
 
     private void ResizeTopThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
+        if (_isClickThrough) return;
         double minH = MinHeight;
         double maxH = MaxHeight;
         double nextH = Math.Clamp(Height - e.VerticalChange, minH, maxH);
@@ -271,11 +314,13 @@ public partial class DesktopLyricsWindow
 
     private void ResizeRightThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
+        if (_isClickThrough) return;
         Width = Math.Clamp(Width + e.HorizontalChange, MinWidth, MaxWidth);
     }
 
     private void ResizeLeftThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
+        if (_isClickThrough) return;
         double nextW = Math.Clamp(Width - e.HorizontalChange, MinWidth, MaxWidth);
         double actualDelta = Width - nextW;
         Left += actualDelta;
@@ -284,6 +329,7 @@ public partial class DesktopLyricsWindow
 
     private void ResizeBottomThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
+        if (_isClickThrough) return;
         double minH = MinHeight;
         double maxH = MaxHeight;
         Height = Math.Clamp(Height + e.VerticalChange, minH, maxH);
@@ -291,6 +337,7 @@ public partial class DesktopLyricsWindow
 
     private void ResizeCornerThumb_DragDelta(object sender, DragDeltaEventArgs e)
     {
+        if (_isClickThrough) return;
         double minH = MinHeight;
         double maxH = MaxHeight;
         Width = Math.Clamp(Width + e.HorizontalChange, MinWidth, MaxWidth);

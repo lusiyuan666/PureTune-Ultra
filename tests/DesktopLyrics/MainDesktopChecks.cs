@@ -2,6 +2,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using CloudLitePlayer.Models;
@@ -48,7 +52,30 @@ public partial class MainWindow
             _lyricOffset = TimeSpan.FromMilliseconds(250);
             var originalWords = Lines(true);
             ApplyTrackLyrics(first, originalWords);
-            SetDesktopLyricsEnabled(true, false);
+            static void Click(ButtonBase control) => control.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Click(MiniDesktopLyricsButton);
+            Expect(DesktopScreenActive.Visibility == Visibility.Visible && DesktopLyricsSwitch.IsChecked == true &&
+                DesktopLyricsToggleBtn.Content.Equals("桌面歌词 · 开"), "play bar toggle failed to sync");
+            foreach (double width in new[] { 920, 940, 1008, 1160 })
+            {
+                Width = width;
+                UpdateTopBarCompactLayout();
+                pump(90);
+                UpdateLayout();
+                Console.WriteLine($"Rail at {ActualWidth} DIP: {MiniProgressTrack.ActualWidth:F1} DIP");
+                Expect(MiniDesktopLyricsButton.ActualWidth >= 27 && MiniQualityBadge.ActualWidth >= 35 &&
+                    MiniProgressTrack.ActualWidth >= 160 && MiniTransport.ActualWidth + MiniActions.ActualWidth +
+                    LyricsEntry.ActualWidth <= NormalPlayerControls.ActualWidth + 1, $"clipped controls at {width}");
+                foreach (var button in new[] { MiniQualityBadge, MiniDesktopLyricsButton, MiniAddBtn, QueueBtn })
+                {
+                    var point = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), NormalPlayerControls);
+                    Expect(!IsLyricsEntry(point), $"button opens lyrics at {width}");
+                }
+            }
+            Click(DesktopLyricsToggleBtn);
+            Expect(!IsDesktopLyricsEnabled && DesktopScreenOutline.Visibility == Visibility.Visible &&
+                DesktopLyricsSwitch.IsChecked == false, "lyrics page switch failed to sync");
+            Click(DesktopLyricsSwitch);
             pump(100);
             var window = _desktopLyricsWindow ?? throw new InvalidOperationException("No desktop window");
             Expect(window.IsVisible && !window.IsHitTestVisible && !window.IsRendering, "paused passthrough");
@@ -116,7 +143,10 @@ public partial class MainWindow
             _desktopPausedAt = Environment.TickCount64 - 1100;
             CheckDesktopVisibility();
             Expect(!window.IsVisible && IsDesktopLyricsEnabled, "pause timeout");
+            SetDesktopLocked(true);
+            Expect(options.Locked && DesktopLocked.IsChecked == true, "paused lock");
             HandleGlobalHotkeyAction(HotkeyAction.DesktopLyrics);
+            Expect(!options.Locked && DesktopLocked.IsChecked == false, "hotkey did not release lock");
             Expect(window.IsVisible && window.IsHitTestVisible && !_settings.DesktopLyricsClickThrough &&
                 _desktopRevealUntil > Environment.TickCount64 && options.PauseHideSeconds == 1,
                 "shortcut should recover without changing auto-hide policy");
@@ -133,6 +163,56 @@ public partial class MainWindow
                 !ReferenceEquals(restored, window) && restored.ActiveText?.Text == untimed[0].Text &&
                 _desktopLyricIndex == 0 && ReferenceEquals(_desktopLines, untimed) && _lyricsLookup == null,
                 "recovery after system close should restore current song without fetching");
+            // Open preferences with lyrics disabled, then apply the saved layout live.
+            Click(MiniDesktopLyricsButton);
+            Click(SettingsBtn);
+            pump(300);
+            Click(DesktopSettingsEntry);
+            pump(120);
+            var editor = (DesktopLyricsEditor)DesktopEditorHost.Content;
+            Expect(editor.IsVisible && editor.Sections.Children.Count == 5 && !SettingsScroll.IsVisible &&
+                !IsDesktopLyricsEnabled && !_desktopLyricsWindow!.IsVisible, "embedded editor started disabled lyrics");
+            static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject
+            {
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+                {
+                    var child = VisualTreeHelper.GetChild(root, i);
+                    if (child is T match) yield return match;
+                    foreach (var descendant in Children<T>(child)) yield return descendant;
+                }
+            }
+            Children<RadioButton>(editor.LayoutPage).Single(b => AutomationProperties.GetName(b) == "游戏静态").IsChecked = true;
+            Expect(options.Layout == "Game" && !IsDesktopLyricsEnabled, "offline layout edit");
+            Click(DesktopEnabled);
+            var active = _desktopLyricsWindow!;
+            Expect(active.IsVisible && DesktopScreenActive.Visibility == Visibility.Visible, "enable in editor");
+            DesktopLocked.IsChecked = true;
+            Click(DesktopLocked);
+            Expect(!active.IsHitTestVisible && options.Locked && !DesktopPassThrough.IsEnabled &&
+                DesktopEditorHost.Content == editor && !_settings.DesktopLyricsClickThrough, "embedded lock");
+            DesktopLocked.IsChecked = false;
+            Click(DesktopLocked);
+            Expect(active.IsHitTestVisible && !options.Locked && DesktopPassThrough.IsEnabled, "embedded unlock");
+            DesktopPassThrough.IsChecked = true;
+            Click(DesktopPassThrough);
+            SetDesktopLocked(true);
+            SetDesktopLocked(false);
+            Expect(!active.IsHitTestVisible && DesktopPassThrough.IsChecked == true &&
+                _settings.DesktopLyricsClickThrough, "lock overwrote manual click-through");
+            DesktopPassThrough.IsChecked = false;
+            Click(DesktopPassThrough);
+            Expect(active.IsHitTestVisible, "manual click-through could not be cleared");
+            active.SelectLayout("Single");
+            Expect(DesktopSettingsSummary.Text.Contains("极简单行") && DesktopEditorHost.Content != editor,
+                "toolbar did not refresh embedded editor");
+            Click(DesktopSettingsBack);
+            Expect(SettingsScroll.IsVisible && DesktopEditorHost.Content == null &&
+                active.FocusEmbeddedPreferences == null, "settings navigation left editor attached");
+            Click(DesktopSettingsEntry);
+            CloseSettingsPanel();
+            pump(340);
+            Expect(!SettingsOverlay.IsVisible && DesktopEditorHost.Content == null, "stale editor after close");
+            Console.WriteLine("PASS play bar 920–1160 DIP, settings navigation, live editing, unlock and recovery");
             // The app-level Offline listener rejects any network request, including a cache miss.
             void WaitFor(Func<bool> done)
             {

@@ -15,6 +15,7 @@ internal sealed class HdrHighlights : IDisposable
     private readonly Window _window;
     private readonly double _dpi;
     private readonly float _lyricLight, _coverLight;
+    private readonly float[] _coverage = new float[256];
     private Tile? _art;
     private ImageSource? _image;
     private int _artSize;
@@ -49,6 +50,7 @@ internal sealed class HdrHighlights : IDisposable
         _window = window;
         _dpi = VisualTreeHelper.GetDpi(window).DpiScaleX;
         _lyricLight = LyricExtra(screen, lyric, peakNits);
+        HdrInk.Fill(_coverage, _lyricLight);
         _coverLight = Extra(screen, Math.Clamp(cover, 0, 150));
         _scene = new HighlightScene(hwnd);
     }
@@ -192,6 +194,7 @@ internal sealed class HdrHighlights : IDisposable
     {
         private Tile? _tile;
         private int _w, _h, _x, _y;
+        private float _phaseX, _phaseY;
         private byte[] _mask = [];
         private Half[] _rgba = [];
         private float _edge = float.NaN;
@@ -212,8 +215,13 @@ internal sealed class HdrHighlights : IDisposable
                 return;
             }
             double scale = owner._dpi;
+            float lift = (float)((slice?.Motion.Y ?? 0) * scale);
             if (_tile == null)
             {
+                // Match the subpixel origin of the base run without filtering
+                // its mask twice. Animate the cached tile, never snap the word.
+                _phaseX = matrix.M31 - MathF.Round(matrix.M31);
+                _phaseY = matrix.M32 + lift - MathF.Round(matrix.M32 + lift);
                 _x = (int)Math.Floor(bounds.X * scale) - 2;
                 _y = (int)Math.Floor(bounds.Y * scale) - 2;
                 _w = (int)Math.Ceiling(bounds.Right * scale) - _x + 2;
@@ -224,7 +232,7 @@ internal sealed class HdrHighlights : IDisposable
                 TextOptions.SetTextHintingMode(glyph, TextHintingMode.Animated);
                 using (var dc = glyph.RenderOpen())
                 {
-                    dc.PushTransform(new TranslateTransform(-_x / scale, -_y / scale));
+                    dc.PushTransform(new TranslateTransform((_phaseX - _x) / scale, (_phaseY - _y) / scale));
                     if (run == null) dc.DrawText(layout, new Point());
                     else dc.DrawGlyphRun(Brushes.White, run);
                     dc.Pop();
@@ -234,10 +242,10 @@ internal sealed class HdrHighlights : IDisposable
                 _tile = new Tile(owner._scene, _w, _h);
             }
 
-            var offset = Matrix3x2.CreateTranslation(_x, _y + (float)((slice?.Motion.Y ?? 0) * scale));
+            var offset = Matrix3x2.CreateTranslation(_x - _phaseX, _y + lift - _phaseY);
             _tile.Move(offset * matrix);
             _tile.SetOpacity(opacity);
-            float edge = slice == null ? _w + 1 : (float)(slice.Ink.EndPoint.X * scale - _x);
+            float edge = slice == null ? _w + 1 : (float)(slice.Ink.EndPoint.X * scale - _x + _phaseX);
             if (edge == _edge) return;
             _edge = edge;
             float feather = slice == null ? 1 : Math.Max(1, (float)((slice.Ink.EndPoint.X - slice.Ink.StartPoint.X) * scale));
@@ -247,9 +255,7 @@ internal sealed class HdrHighlights : IDisposable
                 float level = owner._lyricLight * Smooth((edge - x - .5f) / feather);
                 for (int i = x * 4; i < _mask.Length; i += _w * 4)
                 {
-                    // Preserve the antialias fringe without dimming narrow strokes.
-                    float coverage = _mask[i+3] / 255f;
-                    float value = level * coverage * MathF.Sqrt(coverage);
+                    float value = level * owner._coverage[_mask[i+3]];
                     _rgba[i] = (Half)(value * c.ScR);
                     _rgba[i+1] = (Half)(value * c.ScG);
                     _rgba[i+2] = (Half)(value * c.ScB);

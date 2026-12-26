@@ -114,6 +114,20 @@ public partial class DesktopLyricsWindow
         }
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
+        void CheckPointer(bool through, string stage)
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var style = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+            Check(hwnd != IntPtr.Zero && _isClickThrough == through && IsHitTestVisible == !through &&
+                ((style & WS_EX_TRANSPARENT) != 0) == through, $"native/WPF hit testing: {stage}");
+            Check(Handles.Visibility == (through ? Visibility.Collapsed : Visibility.Visible), $"resize handles: {stage}");
+            if (through)
+                Check(!ControlBar.IsOpen && !ControlBar.Child.IsHitTestVisible &&
+                    ControlBar.PopupAnimation == System.Windows.Controls.Primitives.PopupAnimation.None &&
+                    _menu?.IsOpen != true && _preferences == null &&
+                    HoverFrameBorder.Opacity == 0 && ResizeCornerThumb.Opacity == 0, $"controls open: {stage}");
+        }
+
         var o = new DesktopLyricsOptions();
         ApplyOptions(o);
         ApplySavedConfig("Classic", 29, 23, .88, 722, 144, 461, 354, -30000, 30000, true, false);
@@ -177,12 +191,31 @@ public partial class DesktopLyricsWindow
         Check(o.Sweep is "Real" or "Smart", "independent activation from main line mode");
         Click(ModeToggleBtn);
         Pump(50);
-        Check(_menu?.Items.Count == 6, "layout menu");
-        _menu!.IsOpen = false;
+        Check(_menu is { IsOpen: true } && _menu.Items.Count == 6, "layout menu");
+        var openedMenu = _menu!;
+        Click(LockButton);
+        Check(o.Locked && !openedMenu.IsOpen && !openedMenu.IsHitTestVisible,
+            "lock did not immediately dismiss an existing popup");
+        CheckPointer(true, "lock button");
+        SetClickThrough(false);
+        Window_MouseEnter(this, new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount));
+        CheckPointer(true, "mouse enter while locked");
+        ShowMore(true);
+        CheckPointer(true, "context menu while locked");
+        Click(ModeToggleBtn);
+        CheckPointer(true, "layout menu while locked");
+        Click(LockButton);
+        Click(SettingsBtn);
+        Pump(80);
+        CheckPointer(true, "hover, context menu and queued toolbar clicks while locked");
+        SetLocked(false);
+        CheckPointer(false, "unlock with interactive preference");
+        ShowToolbar(true);
+        Check(ControlBar.IsOpen && ControlBar.Child.IsHitTestVisible, "toolbar unavailable after unlock");
         Click(SettingsBtn);
         Pump(100);
         var preferences = _preferences!;
-        Check(preferences.IsVisible && preferences.Sections.Children.Count == 5, "preferences");
+        Check(preferences.IsVisible && preferences.Editor.Sections.Children.Count == 5, "preferences");
         static IEnumerable<T> Find<T>(DependencyObject root) where T : FrameworkElement
         {
             foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<FrameworkElement>())
@@ -192,10 +225,10 @@ public partial class DesktopLyricsWindow
             }
         }
         static string Label(DependencyObject item) => System.Windows.Automation.AutomationProperties.GetName(item);
-        var sections = preferences.Sections.Children.Cast<RadioButton>().ToArray();
-        StackPanel[] pages = [preferences.LayoutPage, preferences.MotionPage, preferences.FontPage,
-            preferences.ColorPage, preferences.VisibilityPage];
-        var scroll = preferences.Scroller;
+        var sections = preferences.Editor.Sections.Children.Cast<RadioButton>().ToArray();
+        StackPanel[] pages = [preferences.Editor.LayoutPage, preferences.Editor.MotionPage, preferences.Editor.FontPage,
+            preferences.Editor.ColorPage, preferences.Editor.VisibilityPage];
+        var scroll = preferences.Editor.Scroller;
         int updates = 0;
         void Changed() => ++updates;
         OptionsChanged += Changed;
@@ -213,7 +246,7 @@ public partial class DesktopLyricsWindow
                 Pump(45);
                 Check(page.IsVisible && pages.Count(p => p.IsVisible) == 1 && scroll.VerticalOffset < 1,
                     $"page did not open at the top: {page.Name}");
-                var font = page == preferences.FontPage ? Find<ComboBox>(page).Single() : null;
+                var font = page == preferences.Editor.FontPage ? Find<ComboBox>(page).Single() : null;
                 if (font != null)
                 {
                     var wait = Stopwatch.StartNew();
@@ -243,14 +276,14 @@ public partial class DesktopLyricsWindow
                 if (pass != 0) continue;
                 int before = updates;
                 void Choose(string name) => controls.OfType<RadioButton>().Single(c => Label(c) == name).IsChecked = true;
-                if (page == preferences.LayoutPage)
+                if (page == preferences.Editor.LayoutPage)
                 {
                     Choose("游戏静态");
                     Check(o.Layout == "Game" && VisibleRows == 1, "game layout choice");
                     sections[1].IsChecked = true;
                     Pump(40);
-                    Check(preferences.MotionPage.Children.Cast<UIElement>().Count(c => c.IsVisible) == 1 &&
-                        !Find<RadioButton>(preferences.MotionPage).Any(c => c.IsVisible),
+                    Check(preferences.Editor.MotionPage.Children.Cast<UIElement>().Count(c => c.IsVisible) == 1 &&
+                        !Find<RadioButton>(preferences.Editor.MotionPage).Any(c => c.IsVisible),
                         "static mode exposed animated controls");
                     sections[0].IsChecked = true;
                     Pump(40);
@@ -258,7 +291,7 @@ public partial class DesktopLyricsWindow
                     Check(o.Layout == "Double" && VisibleRows == 2, "layout change");
                     Choose("极简单行");
                 }
-                else if (page == preferences.MotionPage)
+                else if (page == preferences.Editor.MotionPage)
                 {
                     string previous = o.Sweep;
                     Choose("整句");
@@ -277,28 +310,43 @@ public partial class DesktopLyricsWindow
                     Check(Current.FontSize == old + 2 && ActiveText?.FontSize == old + 2, "font slider");
                     size.Value = old;
                 }
-                else if (page == preferences.ColorPage)
+                else if (page == preferences.Editor.ColorPage)
                 {
                     Click(controls.OfType<Button>().Single(c => Label(c) == "选取颜色 #FF88AD"));
-                    Check(o.SungColor == "#FF88AD" && preferences.Hex.Text == o.SungColor &&
+                    Check(o.SungColor == "#FF88AD" && preferences.Editor.Hex.Text == o.SungColor &&
                         ActiveText?.Accent == Color.FromRgb(255, 136, 173), "swatch");
                     Click(controls.OfType<Button>().Single(c => Label(c) == "选取颜色 #FFFFFF"));
                 }
                 else
                 {
-                    var locked = controls.OfType<CheckBox>().Single(c => Equals(c.Content, "锁定位置和窗口大小"));
-                    locked.IsChecked = true;
-                    locked.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-                    Check(o.Locked && Handles.Visibility == Visibility.Collapsed, "lock switch");
-                    locked.IsChecked = false;
-                    locked.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    var snap = controls.OfType<CheckBox>().Single(c => Equals(c.Content, "靠近屏幕边缘时自动吸附"));
+                    bool original = o.Snap;
+                    snap.IsChecked = !original;
+                    snap.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    Check(o.Snap != original, "snap switch");
+                    snap.IsChecked = original;
+                    snap.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                 }
                 Check(updates > before, $"no change callback: {page.Name}");
             }
         }
+        // Lock last: applying the preference also dismisses its own editor.
+        var locked = Find<CheckBox>(preferences.Editor.VisibilityPage).Single(c =>
+            c.Content is string label && label.StartsWith("锁定", StringComparison.Ordinal));
+        int beforeLock = updates;
+        locked.IsChecked = true;
+        locked.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Check(updates > beforeLock && o.Locked && !preferences.IsVisible, "lock switch and editor dismissal");
+        CheckPointer(true, "preferences lock");
+        SetLocked(false);
+        SetClickThrough(true);
+        SetLocked(true);
+        SetLocked(false);
+        CheckPointer(true, "unlock with independent click-through preference");
+        SetClickThrough(false);
+        CheckPointer(false, "interactive again");
         OptionsChanged -= Changed;
         Console.WriteLine("PASS 5 desktop preference pages, callbacks, async font loading, narrow layout and scrolling");
-        preferences.Close();
         Width = 310;
         EmitConfigChanged();
         Pump(70);
@@ -330,6 +378,25 @@ public partial class DesktopLyricsWindow
         o.Hdr = true;
         o.Sweep = "Real";
         SelectLayout("Game");
+        // Use the test host as a stand-in target, never a user's foreground window.
+        var game = new WindowInteropHelper(Application.Current.MainWindow!).Handle;
+        Check(game != IntPtr.Zero && game != new WindowInteropHelper(this).Handle, "missing test game target");
+        SetLocked(true);
+        SetGameOverlay(game, false, false);
+        SetLocked(false);
+        SetClickThrough(false);
+        CheckPointer(true, "unlock during fullscreen");
+        Check(Topmost, "unlock dropped game pin");
+        SetGameOverlay(IntPtr.Zero, false, false);
+        CheckPointer(false, "game exited after unlock");
+        SetGameOverlay(game, false, false);
+        SetLocked(true);
+        SetGameOverlay(IntPtr.Zero, false, false);
+        Check(!Topmost && o.Locked, "game exit lost lock or kept forced pin");
+        CheckPointer(true, "game exited before unlock");
+        SetLocked(false);
+        CheckPointer(false, "unlock after fullscreen");
+        Console.WriteLine("PASS native lock, popup suppression, click-through preferences and game overlap");
         UpdateActiveLine(6, lines[6]);
         SyncPosition(TimeSpan.FromSeconds(24.2), true);
         Pump(60);

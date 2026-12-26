@@ -1914,7 +1914,7 @@ public partial class MainWindow
             Point At(FrameworkElement b) => b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),NormalPlayerControls);
             foreach(var c in new FrameworkElement[]{MiniCoverImage,MiniTitleText,CurrentTimeText,TotalTimeText,LyricsEntry})
                 AssertLook(IsLyricsEntry(At(c)),c.Name+" must open lyrics");
-            foreach(var c in new FrameworkElement[]{PlayPauseBtn,MiniProgressTrack,MuteBtn,MiniExclusiveButton,MiniQualityBadge,MiniAddBtn,MiniCommentsButton,QueueBtn})
+            foreach(var c in new FrameworkElement[]{PlayPauseBtn,MiniProgressTrack,MuteBtn,MiniExclusiveButton,MiniQualityBadge,MiniDesktopLyricsButton,MiniAddBtn,MiniCommentsButton,QueueBtn})
                 AssertLook(!IsLyricsEntry(At(c)),c.Name+" forbidden");
             AssertLook(MiniProgressTrack.ActualWidth>=160 && MiniTransport.ActualWidth+MiniActions.ActualWidth+LyricsEntry.ActualWidth<=NormalPlayerControls.ActualWidth+1,"control overlap");
             Click(MuteBtn);
