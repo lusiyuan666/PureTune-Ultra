@@ -18,6 +18,31 @@ float falloff(float2 p, float3 spot)
     return exp2(-0.72134752 * dot(diff, diff));
 }
 
+// Use the same threshold for all channels. Screen coordinates keep the pattern
+// stationary as the lighting moves. Shuffle the 4 strata in each 2x2 group,
+// then stagger the groups so each 4x4 area samples all 16 strata exactly once.
+float threshold(float2 pixel, float3 glow)
+{
+    float2 cell = floor(pixel * 0.5);
+    float3 h = frac(cell.xyx * float3(0.1031, 0.1030, 0.0973));
+    h += dot(h, h.yzx + 33.33);
+    float2 flip = floor(2.0 * frac((h.xx + h.yz) * h.zy));
+    float2 lane = frac((pixel + flip) * 0.5);
+    float rank = frac(lane.x + lane.y) + 0.5 * lane.y;
+
+    float2 k = frac(floor(cell * 0.5) * float2(0.1031, 0.13787));
+    float jitter = frac(53.0 * dot(k, k.yx + 0.5));
+    float2 sub = frac(cell * 0.5);
+    float u = rank + 0.25 * frac(frac(sub.x + sub.y) + 0.5 * sub.x + jitter);
+
+    // Uniform rounding loses all texture near integer levels, revealing bands
+    // in slow dark ramps. Inverse CDF of U[0,1] + U[-.36,.36] when lit.
+    // Keep an unlit solid fill exact and fade the extra spread in smoothly.
+    float tail = max(0.0, 0.6 - sqrt(min(u, 1.0 - u)));
+    float lit = saturate(dot(abs(glow), float3(0.5, 0.5, 0.5)));
+    return u + sign(u - 0.5) * tail * tail * lit;
+}
+
 float4 main(float2 uv : TEXCOORD) : COLOR
 {
     float2 p = (uv - 0.5) * Extent + float2(580, 370);
@@ -27,9 +52,6 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float v = p.y / 740.0 - 0.46;
     float shade = (1 - light) * (0.16 + 0.17 * v * v);
     float3 rgb = lerp(Base + glow, float3(7, 9, 15), shade);
-    // Screen-space interleaved gradient noise. A single achromatic quantization
-    // threshold per physical pixel, anchored independently of the moving lights.
-    float2 pixel = floor(uv * Pixels);
-    float noise = frac(52.982 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    float noise = threshold(floor(uv * Pixels), glow);
     return float4(saturate(floor(rgb + noise) / 255.0), 1.0);
 }

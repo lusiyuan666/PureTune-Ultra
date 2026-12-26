@@ -212,6 +212,33 @@ def stats(img, ref):
     result['flat8_pixel_share_pct'] = round(50 * sum(streaks), 4)
     return result
 
+def check_dark_ramp(dev, ps):
+    """Full-resolution dark teal gradient near the foot of the 4K lyrics view."""
+    w, h = 3840, 2160
+    a = params(w, h, True)
+    a[0, :3] = [15, 26, 33]
+    a[1:5, :3] = [[2, 12, 17], [4, 6, 8], [14, 35, 18], [0, 15, 3]]
+    frame, _, changes = render(dev, ps, w, h, a, np.zeros((185, 290, 3), 'B'))
+    # Include the original marked strip and the adjoining rows above and below it.
+    area = np.s_[1912:2032, 760:3200]
+    delta = frame[area] - reference(w, h, a)[area]
+    error = delta @ np.array([0.2126, 0.7152, 0.0722], 'f')
+    rms = float(np.sqrt(np.mean(error ** 2)))
+    # Regular threshold patterns can repeat in both axes and diagonally.
+    peaks = []
+    for dy, dx in [(1, 3), (0, 9), (13, 0), (8, 8), (4, 0), (0, 4)]:
+        shifted = error[dy:, dx:]
+        origin = error[:shifted.shape[0], :shifted.shape[1]]
+        peaks.append(abs(float(np.mean(shifted * origin))) / max(rms ** 2, 1e-9))
+    texture = error.reshape(15, 8, 305, 8).std((1, 3))
+    variation = float(texture.std()) / max(float(texture.mean()), 1e-9)
+    row_step = float(np.abs(np.diff(error.mean(1))).max())
+    print(json.dumps(dict(fixture='4K dark ramp', changed_pixels=changes, rms=rms,
+                          peak=max(peaks), texture_cv=variation, max_row_step=row_step)), flush=True)
+    return (changes == 0 and 0.30 < rms < 0.48 and max(peaks) < 0.08
+            and variation < 0.15 and row_step < 0.08)
+
+
 def check(src):
     bytecode = Path(src).read_bytes()
     print('shader', hashlib.sha256(bytecode).hexdigest(), flush=True)
@@ -230,6 +257,8 @@ def check(src):
         if not np.all(known == 84) or diff or flat_errors:
             ok = False
         del flat, known
+        if not check_dark_ramp(dev, ps):
+            ok = False
         for dim in [True, False]:
             small = reference(290, 185, params(290, 185, dim))
             old = np.floor(small + threshold[:, :, None]).clip(0, 255).astype('B')
@@ -240,7 +269,11 @@ def check(src):
                 prior = stats(prev, ref)
                 actual = stats(new, ref)
                 print(json.dumps(dict(fixture='dim' if dim else 'color', size=f'{w}x{h}', changed_pixels=changes, previous=prior, shader=actual)), flush=True)
-                if changes or actual['pixel_abs_max'] > 1.05 or actual['patch8_rmse'] > prior['patch8_rmse'] * 0.5 or (actual['flat8_pixel_share_pct'] >= prior['flat8_pixel_share_pct'] * 0.5):
+                # A lit ramp adds at most 0.36 levels beyond ordinary rounding.
+                # Bound patch error and bias as well as individual samples.
+                if (changes or actual['pixel_abs_max'] > 1.361 or abs(actual['pixel_bias']) > 0.003
+                        or actual['patch8_rmse'] > min(0.035, prior['patch8_rmse'] * 0.5)
+                        or actual['flat8_pixel_share_pct'] >= prior['flat8_pixel_share_pct'] * 0.5):
                     ok = False
                 del new, prev, ref
     finally:
