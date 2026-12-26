@@ -75,6 +75,23 @@ internal sealed partial class HighlightScene : IDisposable
         private readonly IDCompositionSurface _surface;
         private readonly int _width, _height;
         private Matrix3x2 _matrix;
+        private IDCompositionEffectGroup? _fade;
+        private float _opacity = 1;
+
+        // Animate the compositor, never re-upload an unchanged glyph or cover.
+        internal void SetOpacity(float opacity)
+        {
+            opacity = Math.Clamp(opacity, 0, 1);
+            if (opacity == _opacity) return;
+            if (_fade == null)
+            {
+                _fade = _scene._composition.CreateEffectGroup();
+                _visual.SetEffect(_fade).CheckError();
+            }
+            _fade.SetOpacity(opacity).CheckError();
+            _opacity = opacity;
+            _scene._dirty = true;
+        }
 
         internal Tile(HighlightScene scene, int width, int height)
         {
@@ -125,6 +142,7 @@ internal sealed partial class HighlightScene : IDisposable
         {
             _scene._root.RemoveVisual(_visual);
             _scene._dirty = true;
+            _fade?.Dispose();
             _visual.Dispose();
             _surface.Dispose();
         }

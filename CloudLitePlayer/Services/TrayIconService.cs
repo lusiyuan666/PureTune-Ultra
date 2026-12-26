@@ -34,6 +34,7 @@ public sealed class TrayIconService : IDisposable
     private const uint CMD_PLAY_PAUSE = 2;
     private const uint CMD_NEXT = 3;
     private const uint CMD_EXIT = 4;
+    private const uint CMD_DESKTOP_LYRICS = 5;
 
     private readonly IntPtr _hwnd;
     private readonly Func<bool> _isPlayingProvider;
@@ -47,6 +48,7 @@ public sealed class TrayIconService : IDisposable
     public event Action? RestoreRequested;
     public event Action? PlayPauseRequested;
     public event Action? NextTrackRequested;
+    public event Action? DesktopLyricsRequested;
     public event Action? ExitRequested;
     public event Action<bool>? VisibilityChanged;
 
@@ -146,6 +148,7 @@ public sealed class TrayIconService : IDisposable
             AppendMenuW(menu, MF_STRING, (UIntPtr)CMD_RESTORE, "显示 PureTune");
             AppendMenuW(menu, MF_STRING, (UIntPtr)CMD_PLAY_PAUSE, playing ? "暂停播放" : "继续播放");
             AppendMenuW(menu, MF_STRING, (UIntPtr)CMD_NEXT, "下一首");
+            AppendMenuW(menu, MF_STRING, (UIntPtr)CMD_DESKTOP_LYRICS, "找回桌面歌词");
             AppendMenuW(menu, MF_SEPARATOR, UIntPtr.Zero, null);
             AppendMenuW(menu, MF_STRING, (UIntPtr)CMD_EXIT, "退出 PureTune");
 
@@ -164,6 +167,9 @@ public sealed class TrayIconService : IDisposable
                     break;
                 case CMD_NEXT:
                     NextTrackRequested?.Invoke();
+                    break;
+                case CMD_DESKTOP_LYRICS:
+                    DesktopLyricsRequested?.Invoke();
                     break;
                 case CMD_EXIT:
                     ExitRequested?.Invoke();

@@ -107,7 +107,10 @@ public class AppSettings
     public int LyricsSizePercent { get; set; } = 100;
     public bool EnableHdrHighlights { get; set; }
     public int HdrLyricBoost { get; set; } = 45;
+    internal static bool IsManualLyricPeak(int nits) => nits is 800 or 1000 or 1200 or 1500 or 2000 or 2500 or 3000;
+    public int HdrLyricPeakNits { get; set; } // 0 follows the display, preset values refer to the signal.
     public int HdrCoverBoost { get; set; } = 65;
+    public int HdrGlassBoost { get; set; } = 35;
     public int LyricOffsetStepMs { get; set; } = 100;
     public int GlobalLyricOffsetSteps { get; set; }
     public Dictionary<string, int> SongLyricOffsetSteps { get; set; } = [];
@@ -126,6 +129,7 @@ public class AppSettings
     public string HotkeyPrev { get; set; } = "Ctrl+Shift+Left";
     public string HotkeyVolUp { get; set; } = "Ctrl+Shift+Up";
     public string HotkeyVolDown { get; set; } = "Ctrl+Shift+Down";
+    public string HotkeyDesktopLyrics { get; set; } = "Ctrl+Shift+L";
     public double Volume { get; set; } = 0.75;
     public bool IsMuted { get; set; } = false;
     public SavedTrackSnapshot? LastTrack { get; set; }
@@ -174,8 +178,9 @@ public class AppSettings
     public bool? DesktopLyricsOnMinimize { get; set; }
     // 鼠标穿透模式（开启后悬停不显示任何按钮/背板，鼠标直接穿透点击底层应用）
     public bool DesktopLyricsClickThrough { get; set; } = false;
-    // "Immersive"（歌词页滚动多行模式）或 "Classic"（传统单行模式）
-    public string DesktopLyricsStyle { get; set; } = "Immersive";
+    // Keep the old style and dimensions until the desktop window imports them.
+    public string DesktopLyricsStyle { get; set; } = "Single";
+    public DesktopLyricsOptions DesktopLyrics { get; set; } = new() { HideOnFullscreen = true };
     public double DesktopLyricsFontSize { get; set; } = 26.0;
     public double DesktopLyricsImmersiveFontSize { get; set; } = 22.0;
     public double DesktopLyricsOpacity { get; set; } = 0.92;
@@ -301,7 +306,19 @@ public static class AppSettingsService
                 PerformancePolicy.Select(settings, settings.Profile);
                 settings.GamePrograms = PerformancePolicy.CleanNames(settings.GamePrograms);
                 settings.HdrLyricBoost = Math.Clamp(settings.HdrLyricBoost, 0, 100);
+                if (!AppSettings.IsManualLyricPeak(settings.HdrLyricPeakNits))
+                    settings.HdrLyricPeakNits = 0;
                 settings.HdrCoverBoost = Math.Clamp(settings.HdrCoverBoost, 0, 150);
+                settings.HdrGlassBoost = Math.Clamp(settings.HdrGlassBoost, 0, 100);
+                settings.DesktopLyrics ??= new();
+                settings.DesktopLyrics.Normalize();
+                // Older installs stored this preference only on the main settings page.
+                if (doc.RootElement.TryGetProperty(nameof(AppSettings.DesktopLyrics), out var desktop) &&
+                    desktop.ValueKind == JsonValueKind.Object &&
+                    desktop.TryGetProperty(nameof(DesktopLyricsOptions.HideOnFullscreen), out _))
+                    settings.HideLyricsInFullscreen = settings.DesktopLyrics.HideOnFullscreen;
+                else
+                    settings.DesktopLyrics.HideOnFullscreen = settings.HideLyricsInFullscreen;
                 settings.SongLyricOffsetSteps ??= [];
                 settings.SongSweepModes ??= [];
             settings.SourceLocks ??= [];

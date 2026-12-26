@@ -9,7 +9,8 @@ public enum HotkeyAction
     NextTrack = 2,
     PrevTrack = 3,
     VolumeUp = 4,
-    VolumeDown = 5
+    VolumeDown = 5,
+    DesktopLyrics = 6
 }
 
 /// <summary>
@@ -50,6 +51,7 @@ public sealed class GlobalHotkeyService : IDisposable
         TryRegister(HotkeyAction.PrevTrack, settings.HotkeyPrev, "上一首", failed);
         TryRegister(HotkeyAction.VolumeUp, settings.HotkeyVolUp, "音量+", failed);
         TryRegister(HotkeyAction.VolumeDown, settings.HotkeyVolDown, "音量-", failed);
+        TryRegister(HotkeyAction.DesktopLyrics, settings.HotkeyDesktopLyrics, "找回桌面歌词", failed);
         return failed;
     }
 

@@ -362,7 +362,8 @@ public partial class MainWindow : Window
                     _trayIcon.RestoreRequested += () => Dispatcher.BeginInvoke(RestoreFromTray);
                     _trayIcon.PlayPauseRequested += () => Dispatcher.BeginInvoke(() => PlayPauseBtn_Click(this, new RoutedEventArgs()));
                     _trayIcon.NextTrackRequested += () => Dispatcher.BeginInvoke(() => NextBtn_Click(this, new RoutedEventArgs()));
-                    _trayIcon.ExitRequested += () => Dispatcher.BeginInvoke(ExitFromTray);
+                    _trayIcon.DesktopLyricsRequested += () => Dispatcher.BeginInvoke(RestoreDesktopLyrics);
+                _trayIcon.ExitRequested += () => Dispatcher.BeginInvoke(ExitFromTray);
                     _trayIcon.VisibilityChanged += visible =>
                     {
                         if (!visible && _isHiddenToTray && !_isReallyExiting)
@@ -822,7 +823,7 @@ public partial class MainWindow : Window
 
         // 恢复上次退出前播放栏显示的歌曲与队列（保持暂停状态、零音频流开销，点播放即可直接续听）
         RestoreLastPlayedTrack(cached);
-        RefreshDesktopMonitor();
+        CheckDesktopVisibility();
         if (DesktopLyricsActive) ShowDesktopLyricsWindow();
 
         // 2. Refresh user profile, playlists, and rich discover sections concurrently
@@ -5881,7 +5882,10 @@ public partial class MainWindow : Window
         var sampled = await Task.Run(() => ColorExtractor.SampleAlbumInk(cover), ct);
         if (generation == _artworkGeneration && !ct.IsCancellationRequested &&
             ReferenceEquals(BigCoverImage.Source, cover) && sampled.HasValue)
+        {
             UpdateAlbumInk(sampled);
+            SetDesktopAlbumColor(sampled);
+        }
     }
 
     private async Task LoadArtworkAndAmbientAsync(TrackItem track, CancellationToken ct)
@@ -5890,7 +5894,7 @@ public partial class MainWindow : Window
         _lyricsCoverUrl = null;
         _lyricsCoverUpgradeDeferred = false;
         _artworkDeferred = PlaybackVisualsSuspended;
-        if (_artworkDeferred && _smtc == null) return;
+        if (_artworkDeferred && _smtc == null && !DesktopWantsAlbumColor) return;
         if (track.OfflineOnly)
         {
             await ResolveOfflineArtworkAsync(track, generation, ct);
@@ -5932,6 +5936,11 @@ public partial class MainWindow : Window
         if (PlaybackVisualsSuspended)
         {
             _artworkDeferred = true;
+            if (!placeholder && bmp != null && DesktopWantsAlbumColor)
+            {
+                var ink = await Task.Run(() => ColorExtractor.SampleAlbumInk(bmp), ct);
+                if (generation == _artworkGeneration && !ct.IsCancellationRequested) SetDesktopAlbumColor(ink);
+            }
             return;
         }
         _artworkDeferred = false;
@@ -5997,6 +6006,7 @@ public partial class MainWindow : Window
         _lastCoverSourceForGlass = null;
         _albumBackdrops = null;
         _lyricAlbumColor = null;
+        SetDesktopAlbumColor(null);
         LyricsMeshPrevImage.BeginAnimation(OpacityProperty, null);
         LyricsMeshImage1.BeginAnimation(OpacityProperty, null);
         LyricsMeshPrevImage.Source = LyricsMeshImage1.Source = LyricsMeshImage2.Source = null;
@@ -6018,6 +6028,7 @@ public partial class MainWindow : Window
                 return (ambient, ink, AlbumBackdrops.Create(bmp, ct, classic));
             }, ct);
             if (ct.IsCancellationRequested || generation != _artworkGeneration) return;
+            SetDesktopAlbumColor(sampled);
             if (PlaybackVisualsSuspended) { _artworkDeferred = true; return; }
             _lastCoverSourceForGlass = bmp;
             _lyricAlbumColor = sampled;
@@ -6141,6 +6152,7 @@ public partial class MainWindow : Window
     {
         _lyricsLookup?.Cancel();
         _rawSweep = [];
+        if (_desktopSource != null) ClearDesktopLyricsList(_lyricsTarget);
         if (_lyrics.Count == 0 && !_lyricsBound)
         {
             if (_lyricsTarget != null) _lyricsReleased = true;
@@ -6212,18 +6224,23 @@ public partial class MainWindow : Window
     private List<LyricLine> _rawSweep = [];
     private bool _usingEstimatedSweep;
 
-    private void SetLyricSweep(List<LyricLine> lines, long durationMs)
+    private static List<LyricLine> BuildSweep(List<LyricLine> lines, long durationMs, int mode)
     {
-        _rawSweep = lines;
-        int mode = EffectiveSweepMode;
         if (mode == 2)
             lines = lines.Select(l => new LyricLine
             {
                 Time = l.Time, Text = l.Text, IsCredit = l.IsCredit, Translation = l.Translation, Romanization = l.Romanization,
                 ShowTranslation = l.ShowTranslation, ShowRomanization = l.ShowRomanization
             }).ToList();
-        _lyrics = LyricSweep.Create(lines, durationMs, mode == 0);
-        _usingEstimatedSweep = !ReferenceEquals(lines, _lyrics);
+        return LyricSweep.Create(lines, durationMs, mode == 0);
+    }
+
+    private void SetLyricSweep(List<LyricLine> lines, long durationMs)
+    {
+        _rawSweep = lines;
+        int mode = EffectiveSweepMode;
+        _lyrics = BuildSweep(lines, durationMs, mode);
+        _usingEstimatedSweep = mode == 0 && !ReferenceEquals(lines, _lyrics);
         int timed = _lyrics.Count(l => l.Words.Count != 0);
         LyricTimingSource.Text = _lyrics.Count == 0 ? "暂无歌词"
             : timed == 0 ? "逐行歌词" : _usingEstimatedSweep ? "逐字高亮 · 按行估算" : "逐字高亮 · 原始时间";
@@ -6287,7 +6304,11 @@ public partial class MainWindow : Window
     private void RebuildSweep()
     {
         RefreshSweepChoice();
-        if (_lyrics.Count == 0 || _rawSweep.Count == 0) return;
+        if (_lyrics.Count == 0 || _rawSweep.Count == 0)
+        {
+            _desktopLyricsWindow?.SetMainSweepMode(EffectiveSweepMode);
+            return;
+        }
         CancelLyricCue();
         _wordClock.Stop();
         _activeLyricIndex = -1;
@@ -6305,7 +6326,7 @@ public partial class MainWindow : Window
     private Task LoadLyricsAsync(TrackItem track, CancellationToken ct)
     {
         if (ct.IsCancellationRequested || LyricTimingKey(track) != _lyricTimingTrackKey) return Task.CompletedTask;
-        if (PlaybackVisualsSuspended && !DesktopLyricsActive)
+        if (PlaybackVisualsSuspended && !DesktopLyricsActive && !_desktopWaitingForLyrics)
         {
             _lyricsReleased = true;
             return Task.CompletedTask;
@@ -6337,8 +6358,8 @@ public partial class MainWindow : Window
             UpdateActiveLyric(LyricPlaybackPosition);
         }
 
-        if (_desktopLyricsWindow?.IsVisible == true)
-            SyncDesktopLyricsContent(reloadList: true);
+        if (IsDesktopLyricsEnabled) CheckDesktopVisibility();
+        SyncDesktopLyricsContent(reloadList: true);
     }
 
     private void LyricsTranslationBtn_Click(object sender, RoutedEventArgs e)
@@ -6347,8 +6368,6 @@ public partial class MainWindow : Window
         foreach (var line in _lyrics)
             line.ShowTranslation = _settings.ShowLyricsTranslation;
         UpdateLyricLanguage();
-        if (_desktopLyricsWindow?.IsVisible == true)
-            SyncDesktopLyricsContent(reloadList: false);
     }
 
     private void LyricsRomanizationBtn_Click(object sender, RoutedEventArgs e)
@@ -6469,12 +6488,8 @@ public partial class MainWindow : Window
         MiniTitleText.BeginAnimation(OpacityProperty, fade);
         BigTitleText.BeginAnimation(OpacityProperty, fade);
 
-        _desktopLyricIndex = -1;
-        if (_desktopLyricsWindow?.IsVisible == true)
-        {
-            _desktopLyricsWindow.SetLyricsList([], track);
-            _desktopLyricsWindow.UpdateActiveLine(-1, null);
-        }
+        _lyricsReleased = false;
+        ResetDesktopLyricsTrack(track);
     }
 
     private void OnPlayStateChanged(bool isPlaying)
@@ -6549,12 +6564,9 @@ public partial class MainWindow : Window
             dur = TimeSpan.FromMilliseconds(resume.DurationMs);
         }
         UpdatePlaybackCheckpoint(pos);
+        UpdateDesktopLyricPosition(pos, discontinuity: _seekingTrack);
         if (PlaybackVisualsSuspended || WindowState == WindowState.Minimized)
-        {
-            if (_desktopLyricsWindow?.IsVisible == true)
-                UpdateDesktopLyricPosition(pos);
             return;
-        }
 
         _lyricTrackDurationMs = dur.TotalMilliseconds;
         if (!_isDraggingSlider && dur.TotalSeconds > 0)
@@ -6584,11 +6596,6 @@ public partial class MainWindow : Window
 
         if (_isLyricsViewOpen)
             UpdateActiveLyric(pos, _seekingTrack);
-
-        if (_desktopLyricsWindow?.IsVisible == true)
-        {
-            UpdateDesktopLyricPosition(pos);
-        }
     }
 
     private void UpdateProgressBarVisuals(double ratio, bool animate = false)
@@ -6956,7 +6963,8 @@ public partial class MainWindow : Window
         ClosePlayerFlyouts();
         EndBatchForNavigation();
         _isLyricsViewOpen = true;
-        RefreshHdrHighlights();
+        if (IsDesktopLyricsEnabled) CheckDesktopVisibility();
+        EnsureHdrScene();
         EndQueueFill();
         SetFlowPaused(true);
         int animGen = ++_lyricsTransitionGeneration;
@@ -7158,7 +7166,8 @@ public partial class MainWindow : Window
         int animGen = ++_lyricsTransitionGeneration;
         ClosePlayerFlyouts();
         _isLyricsViewOpen = false;
-        StopHdrRendering();
+        if (IsDesktopLyricsEnabled) CheckDesktopVisibility();
+        UpdateHdrCompareButton();
         SetFlowPaused(false);
         UpdateFlowMotion();
         SweepPopup.IsOpen = false;
@@ -7343,9 +7352,14 @@ public partial class MainWindow : Window
         bool preparing = IsPreparingTrack || _player.IsWaitingForSeek;
         bool pause = TransportWantsPlay;
         _taskbarPreview.SetPlaying(pause);
+        if (IsDesktopLyricsEnabled && _settings.DesktopLyrics.PauseHideSeconds > 0)
+            CheckDesktopVisibility();
         _desktopLyricsWindow?.SetPlayState(pause);
+        if (_desktopLyricsWindow?.IsVisible == true)
+            UpdateDesktopLyricPosition(LyricPlaybackPosition, discontinuity: _seekingTrack);
         if (Application.Current.Resources[pause ? "IconPauseGeometry" : "IconPlayGeometry"] is Geometry icon)
         {
+            if (PlayPauseIcon.Data != icon) WakeHdrChrome();
             PlayPauseIcon.Data = BigPlayPauseIcon.Data = icon;
             PlayPauseIcon.Margin = pause ? default : new Thickness(1.5, 0, 0, 0);
             BigPlayPauseIcon.Margin = pause ? default : new Thickness(2, 0, 0, 0);
@@ -8185,7 +8199,7 @@ public partial class MainWindow : Window
         _isHiddenToTray = false;
         if (IsDesktopLyricsEnabled)
         {
-            RefreshDesktopMonitor();
+            CheckDesktopVisibility();
             if (DesktopLyricsActive) ShowDesktopLyricsWindow();
         }
         ShowInTaskbar = true;
@@ -8670,6 +8684,7 @@ public partial class MainWindow : Window
         if (_isInLowPowerBackground || _isReallyExiting)
             return;
 
+        if (IsDesktopLyricsEnabled) CheckDesktopVisibility();
         if (sustained) SuspendPlaybackVisuals();
         else ResumePlaybackVisuals();
         SyncAmbientClock();
@@ -8937,6 +8952,7 @@ public partial class MainWindow : Window
         _isInLowPowerBackground = shouldSleep;
         if (shouldSleep) _freeListenClock?.Stop();
         else FreeListenResumed();
+        if (IsDesktopLyricsEnabled) CheckDesktopVisibility();
         bool showDesktopLyrics = DesktopLyricsActive;
 
         if (shouldSleep)
@@ -8963,10 +8979,10 @@ public partial class MainWindow : Window
             LyricsMeshPrevImage.Source = null;
             LyricsMeshImage1.Source = null;
             LyricsMeshImage2.Source = null;
-            if (!showDesktopLyrics)
-                ReleaseLyricsCache();
-            else
+            if (showDesktopLyrics)
                 ShowDesktopLyricsWindow();
+            else if (!_desktopWaitingForLyrics)
+                ReleaseLyricsCache();
         }
         else
         {
@@ -8993,7 +9009,8 @@ public partial class MainWindow : Window
     private void SetDesktopLyricsEnabled(bool enabled, bool showToast)
     {
         _settings.DesktopLyricsOnMinimize = enabled;
-        RefreshDesktopMonitor();
+        if (!enabled) _desktopRevealUntil = 0;
+        CheckDesktopVisibility();
         AppSettingsService.SaveAsync(_settings);
 
         if (DesktopLyricsActive)
@@ -9012,9 +9029,9 @@ public partial class MainWindow : Window
         UpdateDesktopLyricsToggleVisual();
         if (showToast)
         {
-            ShowToast(enabled
-                ? "已开启桌面歌词（不最小化也可悬浮显示）"
-                : "已关闭桌面歌词");
+            ShowToast(!enabled ? "已关闭桌面歌词" : _deskSuppressed
+                ? "桌面歌词已开启，当前按设置隐藏，可从托盘找回"
+                : "已开启桌面歌词");
         }
     }
 
@@ -9034,7 +9051,7 @@ public partial class MainWindow : Window
         if (showToast)
         {
             ShowToast(enabled
-                ? "已开启桌面歌词鼠标穿透（仅悬浮显示，可直接点击后方应用）"
+                ? "已开启鼠标穿透，右键托盘图标可找回桌面歌词"
                 : "已关闭鼠标穿透（悬停歌词可拖动、缩放和调透明度）");
         }
     }
@@ -9064,6 +9081,8 @@ public partial class MainWindow : Window
         if (_desktopLyricsWindow == null)
         {
             _desktopLyricsWindow = new DesktopLyricsWindow();
+            _desktopLyricsWindow.Closed += DesktopLyricsWindow_Closed;
+            _desktopLyricsWindow.ApplyOptions(_settings.DesktopLyrics);
             _desktopLyricsWindow.ApplyPin(_settings.PinDesktopLyrics);
             _desktopLyricsWindow.PinRequested += () =>
             {
@@ -9074,14 +9093,13 @@ public partial class MainWindow : Window
             _desktopLyricsWindow.PrevRequested += () => PrevBtn_Click(this, new RoutedEventArgs());
             _desktopLyricsWindow.PlayPauseRequested += () => PlayPauseBtn_Click(this, new RoutedEventArgs());
             _desktopLyricsWindow.NextRequested += () => NextBtn_Click(this, new RoutedEventArgs());
-            _desktopLyricsWindow.TranslateToggleRequested += () => LyricsTranslationBtn_Click(this, new RoutedEventArgs());
+            _desktopLyricsWindow.OptionsChanged += DesktopLyricsOptionsChanged;
             _desktopLyricsWindow.ClickThroughRequested += () => SetDesktopLyricsClickThrough(true, showToast: false);
             _desktopLyricsWindow.RestoreMainRequested += () =>
             {
-                if (WindowState == WindowState.Minimized)
-                    WindowState = WindowState.Normal;
-                Activate();
-                _desktopLyricsWindow?.EnsureTopmostNoActivate();
+                RestoreFromTray();
+                if (_desktopLyricsWindow?.IsVisible == true)
+                    _desktopLyricsWindow.EnsureTopmostNoActivate();
             };
             _desktopLyricsWindow.HideRequested += () =>
             {
@@ -9099,78 +9117,38 @@ public partial class MainWindow : Window
                 _settings.DesktopLyricsImmersiveHeight = cfg.ImmersiveHeight;
                 _settings.DesktopLyricsLeft = cfg.Left;
                 _settings.DesktopLyricsTop = cfg.Top;
-                AppSettingsService.SaveAsync(_settings);
+                ScheduleDesktopSettingsSave();
             };
+            _desktopLyricsWindow.ApplySavedConfig(
+                _settings.DesktopLyricsStyle,
+                _settings.DesktopLyricsFontSize,
+                _settings.DesktopLyricsImmersiveFontSize,
+                _settings.DesktopLyricsOpacity,
+                _settings.DesktopLyricsWidth,
+                _settings.DesktopLyricsHeight,
+                _settings.DesktopLyricsImmersiveWidth,
+                _settings.DesktopLyricsImmersiveHeight,
+                _settings.DesktopLyricsLeft,
+                _settings.DesktopLyricsTop,
+                _settings.ShowLyricsTranslation,
+                _settings.DesktopLyricsClickThrough);
         }
 
-        _desktopLyricsWindow.ApplySavedConfig(
-            _settings.DesktopLyricsStyle,
-            _settings.DesktopLyricsFontSize,
-            _settings.DesktopLyricsImmersiveFontSize,
-            _settings.DesktopLyricsOpacity,
-            _settings.DesktopLyricsWidth,
-            _settings.DesktopLyricsHeight,
-            _settings.DesktopLyricsImmersiveWidth,
-            _settings.DesktopLyricsImmersiveHeight,
-            _settings.DesktopLyricsLeft,
-            _settings.DesktopLyricsTop,
-            _settings.ShowLyricsTranslation,
-            _settings.DesktopLyricsClickThrough);
-
         _desktopLyricsWindow.SetPlayState(TransportWantsPlay);
-        if (_lyricsReleased)
-            ReloadLyricsIfReleased();
-        else if (_lyrics.Count == 0 && _player.CurrentTrack is TrackItem curTrack)
-            _ = LoadLyricsAsync(curTrack, _playTrackCts?.Token ?? CancellationToken.None);
+        _desktopLyricsWindow.SetAlbumColor(_desktopAlbumColor);
+        ReloadLyricsIfReleased();
 
+        // Prime the correct cue before Show can draw the prior, hidden frame.
+        SyncDesktopLyricsContent(reloadList: true);
         _desktopLyricsWindow.Show();
         _desktopLyricsWindow.EnsureTopmostNoActivate();
-        SyncDesktopLyricsContent(reloadList: true);
+        _ = RefreshDesktopAlbumColorAsync();
     }
 
     private void HideDesktopLyricsWindow()
     {
         if (_desktopLyricsWindow != null && _desktopLyricsWindow.IsVisible)
             _desktopLyricsWindow.Hide();
-    }
-
-    private void SyncDesktopLyricsContent(bool reloadList)
-    {
-        if (_desktopLyricsWindow == null || !_desktopLyricsWindow.IsVisible)
-            return;
-
-        if (reloadList)
-            _desktopLyricsWindow.SetLyricsList(_lyrics, _player.CurrentTrack);
-
-        bool hasTrans = _lyrics.Any(l => l.HasTranslation);
-        _desktopLyricsWindow.SetTrackFallback(_player.CurrentTrack, hasTrans);
-        _desktopLyricsWindow.SetTranslationState(_settings.ShowLyricsTranslation, hasTrans);
-        _desktopLyricIndex = -2;
-        UpdateDesktopLyricPosition(LyricPlaybackPosition);
-    }
-
-    private void UpdateDesktopLyricPosition(TimeSpan pos)
-    {
-        if (_desktopLyricsWindow == null || !_desktopLyricsWindow.IsVisible)
-            return;
-
-        if (_lyrics.Count == 0)
-        {
-            if (_desktopLyricIndex != -1)
-            {
-                _desktopLyricIndex = -1;
-                _desktopLyricsWindow.UpdateActiveLine(-1, null);
-            }
-            return;
-        }
-
-        int newIndex = FindActiveLyric(pos);
-
-        if (newIndex == _desktopLyricIndex)
-            return;
-
-        _desktopLyricIndex = newIndex;
-        _desktopLyricsWindow.UpdateActiveLine(newIndex, newIndex >= 0 ? _lyrics[newIndex] : null);
     }
 
     private void SyncSidebarPlaylistGroups()
@@ -9518,6 +9496,7 @@ public partial class MainWindow : Window
     private void ApplyGlassMaterialStyling()
     {
         if (SidebarGlassTint == null || PlayerPillGlassTint == null) return;
+        SyncHdrGlass();
 
         bool off = NormalizedGlassIntensity == "Off";
         bool clear = NormalizedGlassIntensity == "High";
@@ -10535,6 +10514,7 @@ public partial class MainWindow : Window
         _fullscreenWatchTimer.Stop();
         ReadFallback.ProxyFailure -= OnProxyFailure;
         _deskProbe?.Stop();
+        _desktopSettingsSave?.Stop();
         _usageTimer?.Stop();
         StopIdleProbe();
         _backgroundTrim?.Stop();
@@ -11402,6 +11382,9 @@ public partial class MainWindow : Window
             case HotkeyAction.VolumeDown:
                 AdjustVolumeByDelta(-2);
                 break;
+            case HotkeyAction.DesktopLyrics:
+                RestoreDesktopLyrics();
+                break;
         }
     }
 
@@ -11458,6 +11441,7 @@ public partial class MainWindow : Window
         StyleBtn(HotkeyBtnPrev, HotkeyAction.PrevTrack, _settings.HotkeyPrev);
         StyleBtn(HotkeyBtnVolUp, HotkeyAction.VolumeUp, _settings.HotkeyVolUp);
         StyleBtn(HotkeyBtnVolDown, HotkeyAction.VolumeDown, _settings.HotkeyVolDown);
+        StyleBtn(HotkeyBtnDesktopLyrics, HotkeyAction.DesktopLyrics, _settings.HotkeyDesktopLyrics);
     }
 
     private void GlobalHotkeysToggle_Changed(object sender, RoutedEventArgs e)
@@ -11508,10 +11492,11 @@ public partial class MainWindow : Window
         _settings.HotkeyPrev = "Ctrl+Shift+Left";
         _settings.HotkeyVolUp = "Ctrl+Shift+Up";
         _settings.HotkeyVolDown = "Ctrl+Shift+Down";
+        _settings.HotkeyDesktopLyrics = "Ctrl+Shift+L";
         AppSettingsService.SaveAsync(_settings);
         UpdateGlobalHotkeyVisuals();
         ApplyGlobalHotkeys(showConflictToast: true);
-        ShowToast("全局快捷键已恢复默认（Ctrl + Shift + 方向键/空格）");
+        ShowToast("全局快捷键已恢复默认（Ctrl + Shift + 方向键 / 空格 / L）");
     }
 
     private bool DismissTopPopup()
@@ -11582,6 +11567,7 @@ public partial class MainWindow : Window
                     case HotkeyAction.PrevTrack: _settings.HotkeyPrev = combo; break;
                     case HotkeyAction.VolumeUp: _settings.HotkeyVolUp = combo; break;
                     case HotkeyAction.VolumeDown: _settings.HotkeyVolDown = combo; break;
+                    case HotkeyAction.DesktopLyrics: _settings.HotkeyDesktopLyrics = combo; break;
                 }
                 _recordingHotkeyAction = null;
                 AppSettingsService.SaveAsync(_settings);

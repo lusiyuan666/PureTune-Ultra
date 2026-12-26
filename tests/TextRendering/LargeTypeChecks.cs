@@ -59,15 +59,17 @@ internal static class LargeTypeChecks
         // Start on a dense display while the player stays on a low-DPI display.
         VisualTreeHelper.SetRootDpi(desktop, new DpiScale(2, 2));
         w.ApplyDesktopFont(desktop);
-        Must(!desktop.MainLyricText.FontFamily.Source.Contains("Source Han Sans"), "desktop follows wrong monitor");
+        Must(!desktop.MainFace.Source.Contains("Source Han Sans"), "desktop follows wrong monitor");
         VisualTreeHelper.SetRootDpi(desktop, new DpiScale(scale, scale));
-        Must(desktop.MainLyricText.FontFamily == PlayerFonts.BuiltIn &&
-             desktop.TransLyricText.FontFamily == PlayerFonts.BuiltIn, "desktop did not switch to low-DPI font");
-        desktop.ImmersiveLyricsContainer.Visibility = Visibility.Collapsed;
-        desktop.ClassicLyricsContainer.Visibility = Visibility.Visible;
-        desktop.MainLyricText.Text = "光落在窗边";
+        Must(desktop.MainFace == PlayerFonts.BuiltIn &&
+             desktop.TranslationFace == PlayerFonts.BuiltIn, "desktop did not switch to low-DPI font");
+        var cue = new CloudLitePlayer.Models.LyricLine { Text = "光落在窗边" };
+        desktop.SetLyricsList([cue], null);
+        desktop.UpdateActiveLine(0, cue);
         var root = (Grid)desktop.Content;
         root.Background = Brushes.Black;
+        // Normalize the user opacity so the white > 240 threshold measures glyph coverage.
+        desktop.LyricsContentContainer.Opacity = 1;
         // Offscreen rendering starts below the window. Include its visual hint as on screen.
         TextOptions.SetTextHintingMode(root, TextOptions.GetTextHintingMode(desktop));
         VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
@@ -82,14 +84,14 @@ internal static class LargeTypeChecks
         }
 
         var current = Measure();
-        TextOptions.SetTextHintingMode(desktop.LyricsContentContainer, TextHintingMode.Fixed);
+        TextOptions.SetTextHintingMode(desktop.ActiveText!, TextHintingMode.Animated);
         var reference = Measure();
         VisualTreeHelper.SetRootDpi(desktop, new DpiScale(1.5, 1.5));
-        Must(!desktop.TransLyricText.FontFamily.Source.Contains("Source Han Sans"), "desktop did not restore native font");
+        Must(!desktop.TranslationFace.Source.Contains("Source Han Sans"), "desktop did not restore native font");
         desktop.Close();
         Console.WriteLine($"Desktop lyric {scale * 100}% hard edges {reference.hard} -> {current.hard}, intermediate {reference.partial} -> {current.partial}");
         Must(current.white > 200 && current.partial > 200, "desktop lyric missing or indistinct");
-        Must(current.hard < reference.hard && current.partial > reference.partial, "desktop lyric edge regression");
+        Must(current.hard < reference.hard && current.partial >= current.white * .55, "desktop lyric edge regression");
     }
 
     internal static void Render(MainWindow w, double scale, string dir)
@@ -280,12 +282,12 @@ internal static class LargeTypeChecks
         Must(restored.FontFamily.Source==w.FontFamily.Source && restored.LyricsItemsControl.FontFamily.Source==w.LyricsItemsControl.FontFamily.Source,"new window restored preferences");
         var desktop = new DesktopLyricsWindow();
         w.ApplyDesktopFont(desktop);
-        Must(desktop.MainLyricText.FontFamily.Source.Contains("Source Han Sans"), "desktop lyric selection");
+        Must(desktop.MainFace.Source.Contains("Source Han Sans"), "desktop lyric selection");
         w.SetPlayerFont(true, PlayerFonts.Follow);
         Must(w.LyricsItemsControl.FontFamily==w.FontFamily,"follow interface");
         w.ApplyDesktopFont(desktop);
         VisualTreeHelper.SetRootDpi(desktop, new DpiScale(1, 1));
-        Must(desktop.MainLyricText.FontFamily == w.FontFamily, "DPI switch replaced follow-interface choice");
+        Must(desktop.MainFace == w.FontFamily, "DPI switch replaced follow-interface choice");
         desktop.Close();
         w.SettingsOverlay.Visibility=Visibility.Visible;
         w.ChooseLyricsFont.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

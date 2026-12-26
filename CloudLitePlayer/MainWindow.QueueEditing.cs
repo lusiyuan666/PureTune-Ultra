@@ -194,7 +194,9 @@ public partial class MainWindow
         CancelLyricCue();
         _wordClock.Stop();
         _lyrics = [];
+        _lyricsReleased = false;
         _lyricsBound = false;
+        ResetDesktopLyricsTrack(null);
         DropHiddenLyrics();
         BigTitleText.Text = "未播放音乐";
         SetMiniCredits(null);

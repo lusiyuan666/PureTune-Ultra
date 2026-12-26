@@ -459,10 +459,8 @@ public class AudioPlayerService : IDisposable
     public void SetBackgroundMode(bool isMinimized, bool keepLyricTicks = false)
     {
         _uiUpdatesSuspended = isMinimized && !keepLyricTicks;
-        // 最小化且无需桌面歌词时降为 1 秒低频 tick；开启桌面歌词时保持 150ms 轻量节拍兼顾省电与歌词精准同步
-        _timer.Interval = isMinimized
-            ? (keepLyricTicks ? TimeSpan.FromMilliseconds(150) : TimeSpan.FromSeconds(1))
-            : TimeSpan.FromMilliseconds(50);
+        // 可见桌面歌词与主页面使用相同的 50ms 节拍，避免超过逐字时钟的 85ms 插值上限。
+        _timer.Interval = _uiUpdatesSuspended ? TimeSpan.FromSeconds(1) : TimeSpan.FromMilliseconds(50);
         if ((!isMinimized || keepLyricTicks) && IsPlaying)
             PositionUpdated?.Invoke(ReadProgressPosition(), Duration);
     }

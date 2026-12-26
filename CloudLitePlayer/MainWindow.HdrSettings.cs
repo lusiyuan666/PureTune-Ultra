@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using CloudLitePlayer.Helpers;
 using CloudLitePlayer.Services;
@@ -13,6 +14,9 @@ public partial class MainWindow
     {
         HdrLyricBoostSlider.Value = _settings.HdrLyricBoost;
         HdrCoverBoostSlider.Value = _settings.HdrCoverBoost;
+        HdrGlassBoostSlider.Value = _settings.HdrGlassBoost;
+        foreach (RadioButton option in HdrLyricPeaks.Children)
+            option.IsChecked = int.TryParse(option.Tag as string, out int nits) && nits == _settings.HdrLyricPeakNits;
         ChkHdrHighlights.IsChecked = _settings.EnableHdrHighlights;
     }
 
@@ -29,11 +33,18 @@ public partial class MainWindow
         else if (!display.Enabled)
             ShowHdrStatus(display.Status ?? "正在检测当前显示器的 HDR 状态…");
         else if (HdrHighlights.LyricExtra(display, 100) <= 0)
-            ShowHdrStatus("当前屏幕没有足够的高光余量");
+            ShowHdrStatus($"Windows {display.Status}\n可用高光余量不足 20 尼特，已保持普通亮度。");
         else
         {
-            double target = display.PaperWhite + 80 * HdrHighlights.LyricExtra(display, _settings.HdrLyricBoost);
-            string lyric = _settings.HdrLyricBoost == 0 ? "歌词高亮已关闭" : $"白色歌词目标峰值约 {target:0} 尼特";
+            // Use the same scRGB headroom as the renderer (1.0 = 80 nits).
+            double PeakAt(int percent) => display.PaperWhite + 80 * HdrHighlights.LyricExtra(display, percent, _settings.HdrLyricPeakNits);
+            int strength = _settings.HdrLyricBoost;
+            string lyric = strength == 0 ? "歌词高亮已关闭" : $"白色歌词信号约 {PeakAt(strength):0} 尼特";
+            if (strength is > 0 and < 100) lyric += $"（满格 {PeakAt(100):0} 尼特）";
+            if (strength > 0 && PeakAt(strength) > display.Peak)
+                lyric += " · 实际亮度由屏幕映射";
+            else if (strength > 0 && PeakAt(100) <= display.PaperWhite)
+                lyric = "所选档位没有足够的高光余量，歌词保持普通亮度";
             ShowHdrStatus($"Windows {display.Status}\n{lyric}");
         }
     }
@@ -47,14 +58,28 @@ public partial class MainWindow
         RefreshHdrHighlights();
     }
 
+    private void HdrPeak_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_initializingSettings || sender is not RadioButton { Tag: string value } ||
+            !int.TryParse(value, out int peak) || _settings.HdrLyricPeakNits == peak) return;
+        _settings.HdrLyricPeakNits = peak;
+        ApplyHdrStrength();
+    }
+
     private void HdrBoost_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_initializingSettings || !_settings.EnableHdrHighlights) return;
         _settings.HdrLyricBoost = (int)Math.Round(HdrLyricBoostSlider.Value);
         _settings.HdrCoverBoost = (int)Math.Round(HdrCoverBoostSlider.Value);
+        _settings.HdrGlassBoost = (int)Math.Round(HdrGlassBoostSlider.Value);
+        ApplyHdrStrength();
+    }
+
+    private void ApplyHdrStrength()
+    {
         UpdateHdrStatus();
-        // The overlay already hides both highlights. Its closing event applies
-        // the final slider values without querying the display on every step.
+        // Apply the final values when the overlay closes, without querying
+        // the display on every slider step.
         if (!SettingsOverlay.IsVisible) RefreshHdrHighlights();
 
         if (_hdrSettingsSaveTimer == null)

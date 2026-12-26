@@ -101,7 +101,9 @@ public partial class MainWindow
     // Desktop lyrics can be visible even with a manual power profile or a second monitor.
     // Monitor the foreground only while this feature is enabled, independently of game budgets.
     private DispatcherTimer? _deskProbe;
-    private bool _deskSuppressed;
+    private bool _deskSuppressed, _desktopWaitingForLyrics;
+    private long? _desktopPausedAt;
+    private long _desktopRevealUntil;
     private bool DesktopLyricsActive => IsDesktopLyricsEnabled && !_isSilentStartup && !_deskSuppressed;
 
     private void DesktopPreference_Click(object sender, RoutedEventArgs e)
@@ -109,16 +111,37 @@ public partial class MainWindow
         _settings.PinDesktopLyrics = PinLyricsBox.IsChecked == true;
         _settings.HideLyricsInGames = HideGameLyricsBox.IsChecked == true;
         _settings.HideLyricsInFullscreen = HideFullLyricsBox.IsChecked == true;
+        _settings.DesktopLyrics.HideOnFullscreen = _settings.HideLyricsInFullscreen;
         _desktopLyricsWindow?.ApplyPin(_settings.PinDesktopLyrics);
-        RefreshDesktopMonitor();
+        CheckDesktopVisibility();
         AppSettingsService.SaveAsync(_settings);
     }
 
-    private void RefreshDesktopMonitor()
+    private void CheckDesktopVisibility()
     {
-        bool watch = IsDesktopLyricsEnabled && !_isReallyExiting &&
-            (_settings.HideLyricsInGames || _settings.HideLyricsInFullscreen);
-        if (watch)
+        if (_isReallyExiting) return;
+        var options = _settings.DesktopLyrics;
+        bool enabled = IsDesktopLyricsEnabled && !_isSilentStartup;
+        long now = Environment.TickCount64;
+        if (!enabled || options.PauseHideSeconds <= 0 || TransportWantsPlay)
+            _desktopPausedAt = null;
+        else
+            _desktopPausedAt ??= now;
+        bool pauseTimeout = _desktopPausedAt is long since && now - since >= 1000L * options.PauseHideSeconds;
+        bool watchExternal = enabled && (_settings.HideLyricsInGames || _settings.HideLyricsInFullscreen);
+        bool editing = enabled && _desktopLyricsWindow is { IsVisible: true, IsEditing: true };
+        bool reveal = enabled && now < _desktopRevealUntil;
+        bool hide = enabled && !editing && !reveal &&
+            (pauseTimeout || options.HideOnLyricsPage && _isLyricsViewOpen && !PlaybackVisualsSuspended ||
+             watchExternal && GameForeground(forDesktop: true) != IntPtr.Zero);
+
+        // Missing text is different from an inactive window. Allow the lookup
+        // to finish even in the tray, otherwise this setting hides every next song.
+        _desktopWaitingForLyrics = enabled && !hide && options.HideWithoutLyrics && _lyrics.Count == 0;
+        ApplyDesktopSuppression(hide || _desktopWaitingForLyrics && !editing && !reveal);
+        if (_desktopWaitingForLyrics && _lyricsReleased) ReloadLyricsIfReleased();
+
+        if (watchExternal || reveal || editing || _desktopPausedAt.HasValue && !pauseTimeout)
         {
             if (_deskProbe == null)
             {
@@ -128,15 +151,6 @@ public partial class MainWindow
             _deskProbe.Start();
         }
         else _deskProbe?.Stop();
-        CheckDesktopVisibility();
-    }
-
-    private void CheckDesktopVisibility()
-    {
-        if (_isReallyExiting) return;
-        bool hide = IsDesktopLyricsEnabled && (_settings.HideLyricsInGames || _settings.HideLyricsInFullscreen)
-            && GameForeground(forDesktop: true) != IntPtr.Zero;
-        ApplyDesktopSuppression(hide);
     }
 
     private void ApplyDesktopSuppression(bool hide)

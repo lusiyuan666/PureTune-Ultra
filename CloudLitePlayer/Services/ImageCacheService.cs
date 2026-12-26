@@ -140,8 +140,9 @@ public sealed class ImageCacheService : IDisposable
     }
 
     // A previously visible playlist row may have left only a small bitmap on disk.
-    // Reuse it even without a connection. Never start network requests for thumbnail sizes.
-    internal Task<BitmapImage?> ReadOfflinePreviewAsync(string url, CancellationToken ct, bool skipFull = false) => Task.Run(async () =>
+    // Cache-only, including when the caller wants the 400px file decoded here.
+    internal Task<BitmapImage?> ReadOfflinePreviewAsync(string url, CancellationToken ct,
+        bool skipFull = false, bool includeFull = false) => Task.Run(async () =>
     {
         // Include the scaled list and sidebar thumbnails used at common Windows DPIs.
         foreach (int size in new[] { 400, 320, 256, 240, 220, 200, 192, 176, 160, 144, 128, 120, 112, 104, 96, 88, 80, 72, 64, 56, 48 })
@@ -152,7 +153,7 @@ public sealed class ImageCacheService : IDisposable
             string key = $"{AppendResizeParam(url, size)}#{size}";
             var file = Path.Combine(_diskCacheDir, $"{HashKey(key)}.jpg");
             if (!File.Exists(file)) continue;
-            if (size == 400) return null; // The standard loader handles the full-sized file.
+            if (size == MaxDecodeSize && !includeFull) return null; // Normally left to the standard loader.
             try
             {
                 var bytes = await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);

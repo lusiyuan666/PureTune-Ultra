@@ -12,6 +12,7 @@ namespace CloudLitePlayer.Helpers;
 internal sealed class HdrHighlights : IDisposable
 {
     private readonly HighlightScene _scene;
+    internal HighlightScene Scene => _scene;
     private readonly Window _window;
     private readonly double _dpi;
     private readonly float _lyricLight, _coverLight;
@@ -30,18 +31,25 @@ internal sealed class HdrHighlights : IDisposable
         screen.Enabled ? (float)Math.Max(0, Math.Min(screen.PaperWhite * boost / 100,
             0.90 * screen.Peak - screen.PaperWhite) / 80) : 0;
 
-    // A white glyph already contains Windows SDR white. Use the available
-    // highlight range for the slider, keeping headroom for display tone mapping.
-    // Cover controls retain their independent, relative-to-white gain.
-    internal static float LyricExtra(HdrDisplay screen, int strength) =>
-        screen.Enabled ? (float)(Math.Max(0, .90 * screen.Peak - screen.PaperWhite)
-            * Math.Clamp(strength, 0, 100) / (100 * 80)) : 0;
+    // SDR already contributes paper white. Only add available headroom
+    // in linear scRGB. This targets signal luminance, not panel output.
+    internal static float LyricExtra(HdrDisplay screen, int strength, int peakNits = 0)
+    {
+        // Manual targets are scRGB content levels. Only the display can
+        // decide how much of an over-range highlight to map or clip.
+        double automatic = Math.Min(screen.Peak, 1000);
+        if (!screen.Enabled || automatic - screen.PaperWhite < 20) return 0;
+        double peak = AppSettings.IsManualLyricPeak(peakNits) ? peakNits : automatic;
+        double room = peak - screen.PaperWhite;
+        return room >= 20
+            ? (float)(room * Math.Clamp(strength, 0, 100) / 8000) : 0;
+    }
 
-    internal HdrHighlights(Window window, IntPtr hwnd, HdrDisplay screen, int lyric, int cover)
+    internal HdrHighlights(Window window, IntPtr hwnd, HdrDisplay screen, int lyric, int cover, int peakNits = 0)
     {
         _window = window;
         _dpi = VisualTreeHelper.GetDpi(window).DpiScaleX;
-        _lyricLight = LyricExtra(screen, lyric);
+        _lyricLight = LyricExtra(screen, lyric, peakNits);
         _coverLight = Extra(screen, Math.Clamp(cover, 0, 150));
         _scene = new HighlightScene(hwnd);
     }
@@ -132,9 +140,9 @@ internal sealed class HdrHighlights : IDisposable
         return data;
     }
 
-    private void UpdateLyric(KaraokeText? text)
+    private void UpdateLyric(KaraokeText? text, float opacity)
     {
-        if (_lyricLight == 0 || text is not { Singing: true, IsVisible: true,
+        if (opacity <= 0 || _lyricLight == 0 || text is not { Singing: true, IsVisible: true,
             HighlightLayout: { } layout, Highlight: SolidColorBrush accent } ||
             !text.IsArrangeValid || !text.IsMeasureValid)
         {
@@ -143,13 +151,22 @@ internal sealed class HdrHighlights : IDisposable
         }
 
         var transform = ToWindow(text);
-        // Suppress the overlay while the old soft row is coming into focus.
-        if (transform.M11 < .985f || accent.Color.ScA < .95f)
+        // The transform already tracks the active line's 0.92 -> 1 focus
+        // animation. Scaling its light again would delay the first syllable.
+        if (accent.Color.ScA < .95f)
         {
             ClearLine();
             return;
         }
         var parts = text.HighlightRuns;
+        // OnRender may still be shaping the new syllables. Never substitute
+        // an all-white line for a timed line during its first frame.
+        if (text.DataContext is Models.LyricLine { Words.Count: > 0 } &&
+            (parts == null || parts.Layout != layout || parts.Parts.Count == 0))
+        {
+            ClearLine();
+            return;
+        }
         object key = (object?)parts ?? layout;
         if (_line != key || _accent != accent.Color)
         {
@@ -169,7 +186,7 @@ internal sealed class HdrHighlights : IDisposable
             else
                 _ink.Add(new Ink(new Rect(0, 0, layout.Width, layout.Height), null, null));
         }
-        foreach (var ink in _ink) ink.Update(this, layout, transform, text.HighlightPosition);
+        foreach (var ink in _ink) ink.Update(this, layout, transform, text.HighlightPosition, opacity);
     }
 
     private sealed class Ink(Rect bounds, GlyphRun? run, KaraokeText.Slice? slice)
@@ -188,7 +205,7 @@ internal sealed class HdrHighlights : IDisposable
             _edge = float.NaN;
         }
 
-        internal void Update(HdrHighlights owner, FormattedText layout, Matrix3x2 matrix, double ms)
+        internal void Update(HdrHighlights owner, FormattedText layout, Matrix3x2 matrix, double ms, float opacity)
         {
             if (slice?.IsUnsung(ms) == true)
             {
@@ -220,6 +237,7 @@ internal sealed class HdrHighlights : IDisposable
 
             var offset = Matrix3x2.CreateTranslation(_x, _y + (float)((slice?.Motion.Y ?? 0) * scale));
             _tile.Move(offset * matrix);
+            _tile.SetOpacity(opacity);
             float edge = slice == null ? _w + 1 : (float)(slice.Ink.EndPoint.X * scale - _x);
             if (edge == _edge) return;
             _edge = edge;
@@ -230,9 +248,9 @@ internal sealed class HdrHighlights : IDisposable
                 float level = owner._lyricLight * Smooth((edge - x - .5f) / feather);
                 for (int i = x * 4; i < _mask.Length; i += _w * 4)
                 {
-                    // Keep the SDR antialias fringe intact, lift the interior.
+                    // Preserve the antialias fringe without dimming narrow strokes.
                     float coverage = _mask[i+3] / 255f;
-                    float value = level * coverage * coverage;
+                    float value = level * coverage * MathF.Sqrt(coverage);
                     _rgba[i] = (Half)(value * c.ScR);
                     _rgba[i+1] = (Half)(value * c.ScG);
                     _rgba[i+2] = (Half)(value * c.ScB);
@@ -242,10 +260,12 @@ internal sealed class HdrHighlights : IDisposable
         }
     }
 
-    internal void Render(FrameworkElement cover, ImageSource? source, double radius, KaraokeText? text)
+    internal void Render(FrameworkElement cover, ImageSource? source, double radius, KaraokeText? text,
+        float lyricOpacity = 1, float coverOpacity = 1)
     {
         UpdateCover(cover, source, radius);
-        UpdateLyric(text);
+        _art?.SetOpacity(coverOpacity);
+        UpdateLyric(text, lyricOpacity);
         _scene.SetVisible(true);
         _scene.Commit();
     }

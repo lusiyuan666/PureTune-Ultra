@@ -95,7 +95,7 @@ public partial class MainWindow
         CancelLyricCue();
         var position = LyricPlaybackPosition;
         if (_isLyricsViewOpen) UpdateActiveLyric(position);
-        UpdateDesktopLyricPosition(position);
+        UpdateDesktopLyricPosition(position, discontinuity: true);
         AppSettingsService.SaveAsync(_settings);
     }
 
@@ -104,10 +104,11 @@ public partial class MainWindow
 
     // Keep the rolling lead-in when there is space between lines, but never
     // take focus away from the final word while its highlight is still moving.
-    private TimeSpan LyricCueTime(int index)
+    private TimeSpan LyricCueTime(int index, List<LyricLine>? lines = null)
     {
-        var start = LyricAudioTime(_lyrics[index]);
-        if (index == 0 || _lyrics[index - 1].Words is not { Count: > 0 } words)
+        lines ??= _lyrics;
+        var start = LyricAudioTime(lines[index]);
+        if (index == 0 || lines[index - 1].Words is not { Count: > 0 } words)
             return start - LyricCueLead;
         var last = words[^1];
         var end = TimeSpan.FromMilliseconds((long)last.StartMs + last.DurationMs) + _lyricOffset;
@@ -115,13 +116,14 @@ public partial class MainWindow
         return end > start - LyricCueLead ? end : start - LyricCueLead;
     }
 
-    private int FindActiveLyric(TimeSpan audioPosition)
+    private int FindActiveLyric(TimeSpan audioPosition, List<LyricLine>? lines = null)
     {
-        int lo = 0, hi = _lyrics.Count;
+        lines ??= _lyrics;
+        int lo = 0, hi = lines.Count;
         while (lo < hi)
         {
             int mid = lo + (hi - lo) / 2;
-            if (LyricCueTime(mid) <= audioPosition) lo = mid + 1;
+            if (LyricCueTime(mid, lines) <= audioPosition) lo = mid + 1;
             else hi = mid;
         }
         return lo - 1;

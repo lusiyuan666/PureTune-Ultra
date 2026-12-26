@@ -4482,17 +4482,20 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="更细腻的流光" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="支持硬件加速时，歌词背景按窗口像素绘制，减轻暗色区域的色块与颗粒。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="五种桌面歌词布局" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="新增极简单行、上下双行和交替双行，保留原文与译文和沉浸滚动。每种布局记住自己的位置、大小和字号。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="歌单切换" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="切换歌单时复用歌曲行，并分批准备屏幕外的内容，减少开头的停顿。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="逐字开关独立可调" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="桌面歌词可以单独选择智能逐字、仅真实逐字、整句，或跟随主歌词页。右键点击「逐字」可切换策略。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="歌词页进出更连贯" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="展开和收起歌词时保留流光的位置，快速返回时继续原有的动画。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="长句与外观" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="极简单行不会换行。可选择缩小或滚动查看长句，调整字距、描边、配色与动效。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="高刷滚动" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="歌单滚动跟随窗口刷新，滑动时优先绘制可见歌曲，切换歌单时停止上一页的惯性。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="HDR 歌词与玻璃高光" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                <TextBlock Text="主歌词高光随入场动画亮起，可选自动或 800 至 3000 尼特信号。封面和玻璃单独调节，桌面歌词的 HDR 在桌面歌词设置中开启。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
+                <TextBlock Text="随时找回桌面歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="开启鼠标穿透后，可通过托盘菜单或全局快捷键找回桌面歌词。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -5263,6 +5266,46 @@
                                     <StackPanel Margin="0,0,0,10" Visibility="{Binding IsChecked, ElementName=ChkHdrHighlights, Converter={StaticResource BoolToVis}}">
                                         <TextBlock x:Name="HdrStatusText" Text="正在检测当前显示器的 HDR 状态…" TextWrapping="Wrap" Margin="0,0,0,4"
                                                    AutomationProperties.LiveSetting="Polite" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
+                                        <TextBlock Text="主歌词满格信号（尼特）" FontSize="12" Margin="0,6,0,4" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                        <Border CornerRadius="9" Padding="3" Background="{DynamicResource ThemeSurfaceBrush}">
+                                            <UniformGrid x:Name="HdrLyricPeaks" Rows="2" Columns="4">
+                                                <UniformGrid.Resources>
+                                                    <Style TargetType="RadioButton">
+                                                        <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+                                                        <Setter Property="FontSize" Value="12"/>
+                                                        <Setter Property="Template">
+                                                            <Setter.Value>
+                                                                <ControlTemplate TargetType="RadioButton">
+                                                                    <Border x:Name="Choice" CornerRadius="7" Background="Transparent" Padding="0,5">
+                                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                    </Border>
+                                                                    <ControlTemplate.Triggers>
+                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                            <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ThemeHoverBrush}"/>
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsChecked" Value="True">
+                                                                            <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ThemeAccentBrush}"/>
+                                                                            <Setter Property="Foreground" Value="{DynamicResource ThemeAccentInk}"/>
+                                                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                        </Trigger>
+                                                                    </ControlTemplate.Triggers>
+                                                                </ControlTemplate>
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                    </Style>
+                                                </UniformGrid.Resources>
+                                                <RadioButton Content="自动" Tag="0" Checked="HdrPeak_Changed" ToolTip="跟随显示器，最高 1000 尼特"/>
+                                                <RadioButton Content="800" Tag="800" Checked="HdrPeak_Changed"/>
+                                                <RadioButton Content="1000" Tag="1000" Checked="HdrPeak_Changed"/>
+                                                <RadioButton Content="1200" Tag="1200" Checked="HdrPeak_Changed"/>
+                                                <RadioButton Content="1500" Tag="1500" Checked="HdrPeak_Changed"/>
+                                                <RadioButton Content="2000" Tag="2000" Checked="HdrPeak_Changed"/>
+                                                <RadioButton Content="2500" Tag="2500" Checked="HdrPeak_Changed"/>
+                                                <RadioButton Content="3000" Tag="3000" Checked="HdrPeak_Changed"/>
+                                            </UniformGrid>
+                                        </Border>
+                                        <TextBlock Text="自动档最高 1000 尼特。超过屏幕峰值时，亮部可能失去层次。"
+                                                   TextWrapping="Wrap" FontSize="11" Margin="0,4,0,5" Foreground="{DynamicResource GlassDetailText}"/>
                                         <DockPanel Margin="0,3">
                                             <TextBlock Text="歌词高亮强度" Width="90" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                             <TextBlock Text="{Binding Value, ElementName=HdrLyricBoostSlider, StringFormat='{}{0:0}%'}" DockPanel.Dock="Right" TextAlignment="Right"
@@ -5277,6 +5320,15 @@
                                             <Slider x:Name="HdrCoverBoostSlider" AutomationProperties.Name="封面亮部亮度提升百分比" Minimum="0" Maximum="150"
                                                     TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="HdrBoost_Changed" Style="{StaticResource AppleSliderStyle}"/>
                                         </DockPanel>
+                                        <DockPanel Margin="0,3">
+                                            <TextBlock Text="全局玻璃高光" Width="90" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <TextBlock Text="{Binding Value, ElementName=HdrGlassBoostSlider, StringFormat='{}{0:0}%'}" DockPanel.Dock="Right" TextAlignment="Right"
+                                                       Width="56" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                            <Slider x:Name="HdrGlassBoostSlider" AutomationProperties.Name="全局玻璃高光强度百分比，零为关闭" Minimum="0" Maximum="100"
+                                                    TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="HdrBoost_Changed" Style="{StaticResource AppleSliderStyle}"/>
+                                        </DockPanel>
+                                        <TextBlock Text="玻璃高光调至 0% 可单独关闭。歌词目标峰值为软件输出信号，屏幕实际亮度受系统和显示器影响。"
+                                                   TextWrapping="Wrap" Margin="0,4,0,0" FontSize="11" Foreground="{DynamicResource GlassDetailText}"/>
                                     </StackPanel>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
@@ -5669,6 +5721,13 @@
                                         <Grid Margin="0,3">
                                             <TextBlock Text="音量 -2" FontSize="12" Foreground="{DynamicResource GlassDetailText}" VerticalAlignment="Center"/>
                                             <Button x:Name="HotkeyBtnVolDown" Content="Ctrl + Alt + ↓" Tag="VolumeDown"
+                                                    HorizontalAlignment="Right" Padding="11,4" FontSize="11.5"
+                                                    Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
+                                                    ToolTip="点击后直接按下新的组合键" Style="{StaticResource IconButtonStyle}" Click="HotkeyRecordBtn_Click"/>
+                                        </Grid>
+                                        <Grid Margin="0,3">
+                                            <TextBlock Text="找回桌面歌词" FontSize="12" Foreground="{DynamicResource GlassDetailText}" VerticalAlignment="Center"/>
+                                            <Button x:Name="HotkeyBtnDesktopLyrics" Content="Ctrl + Shift + L" Tag="DesktopLyrics"
                                                     HorizontalAlignment="Right" Padding="11,4" FontSize="11.5"
                                                     Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}"
                                                     ToolTip="点击后直接按下新的组合键" Style="{StaticResource IconButtonStyle}" Click="HotkeyRecordBtn_Click"/>
