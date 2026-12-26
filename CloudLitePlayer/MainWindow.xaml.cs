@@ -439,6 +439,7 @@ public partial class MainWindow : Window
 
         InitializeUpdates();
         Loaded += MainWindow_Loaded;
+        WireHdrHighlights();
         ContentRendered += AfterInitialLayout;
         LocationChanged += (_, _) => { if (!_inSizeMove) RefreshCurrentMonitorHz(); };
         DpiChanged += (_, args) =>
@@ -568,6 +569,7 @@ public partial class MainWindow : Window
         RefreshSweepChoice();
         SweepMode.SelectedIndex = _settings.LineLyrics ? 2 : _settings.EstimateLyricSweep ? 0 : 1;
         SyncLyricBlurStrength();
+        InitializeHdrSettings();
         SyncLyricTimingControls();
         if (ChkCoverRhythm != null)
             ChkCoverRhythm.IsChecked = _settings.EnableCoverRhythm;
@@ -642,6 +644,7 @@ public partial class MainWindow : Window
                 return;
 
             _currentMonitorHandle = hMon;
+            if (_settings.EnableHdrHighlights) RefreshHdrHighlights();
             int hz = AppSettingsService.GetMonitorRefreshRateForHandle(hMon);
             if (hz != _monitorRefreshHz || force)
             {
@@ -6953,6 +6956,7 @@ public partial class MainWindow : Window
         ClosePlayerFlyouts();
         EndBatchForNavigation();
         _isLyricsViewOpen = true;
+        RefreshHdrHighlights();
         EndQueueFill();
         SetFlowPaused(true);
         int animGen = ++_lyricsTransitionGeneration;
@@ -7154,6 +7158,7 @@ public partial class MainWindow : Window
         int animGen = ++_lyricsTransitionGeneration;
         ClosePlayerFlyouts();
         _isLyricsViewOpen = false;
+        StopHdrRendering();
         SetFlowPaused(false);
         UpdateFlowMotion();
         SweepPopup.IsOpen = false;
@@ -8801,6 +8806,7 @@ public partial class MainWindow : Window
 
     private void SuspendPlaybackVisuals()
     {
+        StopHdrRendering();
         ReleasePreferenceCache();
         _usageTimer?.Stop();
         StartIdleProbe();
@@ -8833,6 +8839,7 @@ public partial class MainWindow : Window
 
     private void ResumePlaybackVisuals()
     {
+        RefreshHdrHighlights();
         _backgroundTrim?.Stop();
         StopIdleProbe();
         RefreshTrayState();

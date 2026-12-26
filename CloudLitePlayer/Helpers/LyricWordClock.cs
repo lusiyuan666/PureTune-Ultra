@@ -98,11 +98,15 @@ public sealed class LyricWordClock
     }
 
     private TimeSpan? _rendered;
-    private void Render(object? sender, EventArgs e)
+    private void Render(object? sender, EventArgs e) =>
+        EnsureRendered(((RenderingEventArgs)e).RenderingTime);
+
+    // Both WPF and the optional HDR overlay must sample the same word position
+    // even after pause or seek changes the order of Rendering subscriptions.
+    internal void EnsureRendered(TimeSpan stamp)
     {
         // Layout and window position changes can trigger several callbacks for one presentation.
-        var stamp = ((RenderingEventArgs)e).RenderingTime;
-        if (_rendered == stamp) return;
+        if (!_subscribed || _rendered == stamp) return;
         _rendered = stamp;
         if (_measure) MeasureTick();
         _target?.ShowPosition(Position);

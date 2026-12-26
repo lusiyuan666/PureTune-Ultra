@@ -1,0 +1,19 @@
+# Windows .NET 10 desktop SDK; dependencies must already be in the local NuGet cache.
+# .\Test-Hdr.ps1 [-RequireHdr] | .\Test-Hdr.ps1 -Demo
+[CmdletBinding()]
+param([switch] $Demo, [switch] $RequireHdr, [string] $OutputDirectory = [IO.Path]::GetTempPath())
+$ErrorActionPreference = 'Stop'
+if ($env:PURETUNE_LAUNCHER -or $env:PURETUNE_DATA) { throw 'Run outside the PureTune launcher.' }
+$project = Join-Path $PSScriptRoot '..\..\CloudLitePlayer\CloudLitePlayer.csproj'
+$targets = Join-Path $PSScriptRoot 'HdrChecks.targets'
+$run = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) ('PureTune-Hdr-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory("$run\offline")
+Write-Output "Isolated test directory $run"
+dotnet build $project -c Release --artifacts-path "$run\build" --source "$run\offline" -p:NuGetAudit=false -v:q `
+    "-p:CustomBeforeMicrosoftCommonTargets=$targets" -p:OutputType=Exe -p:DisableWinExeOutputInference=true
+if ($LASTEXITCODE -ne 0) { throw 'HDR checks failed to build. Verify the local NuGet cache.' }
+$options = @('--data-dir', "$run\player", '/NOLAUNCH')
+if ($Demo) { $options += '--demo' }
+if ($RequireHdr) { $options += '--require-hdr' }
+& "$run\build\bin\CloudLitePlayer\release\PureTune.exe" @options
+if ($LASTEXITCODE -ne 0) { throw "HDR checks failed ($LASTEXITCODE) in $run" }

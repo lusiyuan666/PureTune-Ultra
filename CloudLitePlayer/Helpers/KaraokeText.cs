@@ -212,6 +212,11 @@ public sealed class KaraokeText : Control
         if (IsVisible) Clock.Attach(this);
     }
 
+    // The HDR pass consumes this exact shaped layout, including wrapped and fallback runs.
+    internal Prepared? HighlightRuns => _singingRuns;
+    internal FormattedText? HighlightLayout => _layout;
+    internal double HighlightPosition => _lastPosition;
+
     internal sealed class Prepared(FormattedText layout)
     {
         internal FormattedText Layout { get; } = layout;

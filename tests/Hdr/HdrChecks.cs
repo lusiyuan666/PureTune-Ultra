@@ -1,0 +1,286 @@
+using System.Diagnostics;
+using System.Diagnostics.Tracing;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using CloudLitePlayer.Helpers;
+using CloudLitePlayer.Models;
+using CloudLitePlayer.Services;
+
+namespace CloudLitePlayer;
+
+internal static class HdrChecks
+{
+    // Skip the player mutex, setup, launcher, sign-in, and application-level startup.
+    private sealed class TestApp : App { protected override void OnStartup(StartupEventArgs e) { } }
+
+    // Fail the isolated process before a managed network operation can leave the machine.
+    private sealed class Offline : EventListener
+    {
+        protected override void OnEventSourceCreated(EventSource source)
+        {
+            if (source.Name is "System.Net.Http" or "System.Net.NameResolution" or "System.Net.Sockets")
+                EnableEvents(source, EventLevel.Informational);
+        }
+
+        protected override void OnEventWritten(EventWrittenEventArgs e)
+        {
+            if (e.EventName is not ("RequestStart" or "ResolutionStart" or "ConnectStart")) return;
+            Console.Error.WriteLine($"Unexpected {e.EventSource.Name} operation in offline HDR check.");
+            Environment.Exit(2);
+        }
+    }
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        // Double-clicking the standalone demo must never reuse the installed
+        // player profile. Start with an explicit, empty, per-run data directory.
+        if (args.Length == 0 && Environment.ProcessPath is { } exe &&
+            !Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        {
+            var data = Path.Combine(Path.GetTempPath(), "PureTune-Hdr-" + Guid.NewGuid().ToString("N"));
+            using var child = Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                ArgumentList = { "--data-dir", data, "/NOLAUNCH", "--demo" }
+            });
+            return child == null ? 1 : 0;
+        }
+        using var offline = new Offline();
+        if (args.Length < 2 || args[0] != "--data-dir" || !Path.IsPathFullyQualified(args[1]) ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PURETUNE_LAUNCHER")) ||
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PURETUNE_DATA")) ||
+            !Path.GetFullPath(args[1]).Equals(AppPaths.DataDirectory, StringComparison.OrdinalIgnoreCase) ||
+            Directory.Exists(AppPaths.DataDirectory))
+        {
+            Console.Error.WriteLine("A fresh, absolute --data-dir outside the launcher is required.");
+            return 1;
+        }
+        Directory.CreateDirectory(AppPaths.DataDirectory);
+        File.WriteAllText(Path.Combine(AppPaths.DataDirectory, "settings.json"), """
+            {
+              "AutoCheckUpdates": false, "AutoMatchLocalLyrics": false, "KeepSignedIn": false,
+              "EnableCoverRhythm": false, "EnableLyricsVisualizer": false, "AutoHideImmersiveControls": false,
+              "Appearance": { "LyricsBackdrop": "CinematicCover" }
+            }
+            """);
+        var app = new TestApp { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.InitializeComponent();
+        app.Dispatcher.InvokeAsync(async () =>
+        {
+            try
+            {
+                await new MainWindow().CheckHdrAsync(args.Contains("--demo"), args.Contains("--require-hdr"));
+                app.Shutdown(0);
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
+        });
+        return app.Run();
+    }
+}
+
+public partial class MainWindow
+{
+    // Do not register a tray icon, hotkeys, or system media controls.
+    protected override void OnSourceInitialized(EventArgs e) => ApplyTextDpi(VisualTreeHelper.GetDpi(this));
+
+    private static BitmapSource HdrSampleCover()
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var sky = new LinearGradientBrush(Color.FromRgb(20, 21, 62), Color.FromRgb(234, 94, 100), 80);
+            var glow = new RadialGradientBrush(Color.FromRgb(255, 249, 220), Colors.Transparent);
+            dc.DrawRectangle(sky, null, new Rect(0, 0, 640, 640));
+            dc.DrawEllipse(glow, null, new Point(362, 244), 298, 298);
+            dc.DrawEllipse(Brushes.White, null, new Point(362, 244), 92, 92);
+            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(20, 23, 51)), null, new Point(186, 814), 680, 414);
+        }
+        var image = new RenderTargetBitmap(640, 640, 96, 96, PixelFormats.Pbgra32);
+        image.Render(visual);
+        image.Freeze();
+        return image;
+    }
+
+    internal async Task CheckHdrAsync(bool demo, bool requireHdr)
+    {
+        static void Check(bool pass, string what)
+        {
+            if (!pass) throw new InvalidOperationException(what);
+        }
+
+        Loaded -= MainWindow_Loaded;
+        ContentRendered -= AfterInitialLayout;
+        Activated -= Window_Activated;
+        PreviewKeyDown -= Window_PreviewKeyDown;
+        _fullscreenWatchTimer.Stop();
+        Closing -= Window_Closing;
+        ((UIElement)Content).IsHitTestVisible = demo;
+        var time = new Stopwatch();
+        if (demo) Title = "PureTune · HDR 高亮对照";
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Closed += (_, _) => done.TrySetResult();
+        PreviewKeyDown += (_, key) =>
+        {
+            key.Handled = true;
+            if (key.Key == Key.Escape) done.TrySetResult();
+            if (demo && !key.IsRepeat && key.Key == Key.F11) ToggleLyricsFullscreen();
+            if (demo && !key.IsRepeat && key.Key == Key.P)
+            {
+                if (time.IsRunning) time.Stop(); else time.Start();
+            }
+            if (demo && !key.IsRepeat && key.Key == Key.Space)
+                ChkHdrHighlights.IsChecked = !ChkHdrHighlights.IsChecked;
+        };
+
+        var reference = new HdrDisplay(true, 400, 1000, "");
+        Check(HdrHighlights.Extra(reference with { Enabled = false }, 100) == 0 &&
+              HdrHighlights.Extra(reference with { Peak = 400 }, 150) == 0 &&
+              HdrHighlights.Extra(reference, 150) == 6.25f, "Incorrect SDR or peak limit");
+        Half[] light = new Half[16];
+        HdrHighlights.MapCover([0,0,0,255, 150,150,150,255, 255,255,255,255, 255,255,255,0], light, 3);
+        Check(light[8] == (Half)3 && light.Count(v => v != (Half)0) == 3, "Unexpected dark or transparent boost");
+        Check(!_settings.EnableHdrHighlights && ChkHdrHighlights.IsChecked == false &&
+              HdrLyricBoostSlider.Value == 45 && HdrCoverBoostSlider.Value == 65, "Incorrect HDR defaults");
+        Show();
+        var cover = HdrSampleCover();
+        MiniCoverImage.Source = cover;
+        BigCoverImage.Source = cover;
+        BigCoverImage.Opacity = 1;
+        BigCoverPrevImage.Opacity = 0;
+        await UseCoverPaletteAsync(cover, _artworkGeneration, false, CancellationToken.None);
+        string[] phrases = ["屋顶落了一层蓝", "海边亮起第一盏灯", "我把窗口开一点", "晚风带来盐的味道",
+                            "月亮停在水面上", "远处的小船慢慢靠岸", "夜色沿着石阶生长"];
+        const int period = 3600;
+        _lyrics = phrases.Select((text, i) => new LyricLine
+        {
+            Time = TimeSpan.FromMilliseconds(i * period), Text = text,
+            Words = text.Select((_, j) => new LyricWord(j, 1, i * period + j * 360, 360)).ToList()
+        }).ToList();
+        _lyricsBound = false;
+        OpenLyricsView_Click(this, new RoutedEventArgs());
+        BigTitleText.Text = "月亮停在水面上";
+        ImmersiveCreditsText.Text = demo ? "空格切换高亮   ·   P 定格   ·   Esc 退出" : "HDR 高亮自动检查";
+        void Frame(long ms)
+        {
+            OnPositionUpdated(TimeSpan.FromMilliseconds(ms), TimeSpan.FromMilliseconds(period * phrases.Length));
+            string label = ChkHdrHighlights.IsChecked == true ? HdrStatusText.Text : "HDR 高亮已关闭";
+            if (ImmersiveAlbumRun.Text != label) ImmersiveAlbumRun.Text = label;
+        }
+        await Task.Delay(550);
+        Frame(2 * period + 1900);
+        await Task.Delay(500);
+        Check(_activeLyricIndex == 2 && ImmersiveLyricsLayer.IsVisible && ImmersiveLyricsLayer.Opacity == 1 &&
+              _hdrRenderer == null, "Initial SDR layout or current lyric missing");
+        var screen = HdrDisplay.Read(new WindowInteropHelper(this).Handle);
+        bool hdr = HdrHighlights.Extra(screen, 45) > 0;
+        Console.WriteLine($"{screen.Status} | Layered={AllowsTransparency}");
+        Check(hdr || !requireHdr, "An HDR monitor with available headroom is required.");
+        if (!demo) HighlightScene.VerifyPixels = true;
+        ChkHdrHighlights.IsChecked = true;
+        if (demo)
+        {
+            ImmersiveContentGrid.IsHitTestVisible = false;
+            ImmersiveTransportPanel.Visibility = Visibility.Collapsed;
+            ImmersiveTopBar.Children.Clear();
+            var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            ImmersiveTopBar.Children.Add(bar);
+            Button Add(string caption, Action click)
+            {
+                var button = new Button { Content = caption, Style = (Style)FindResource("LyricsToolbarButton") };
+                button.Click += (_, _) => click();
+                bar.Children.Add(button);
+                return button;
+            }
+            var toggle = Add("关闭高亮", () => ChkHdrHighlights.IsChecked = !ChkHdrHighlights.IsChecked);
+            var pause = Add("定格画面", () => { if (time.IsRunning) time.Stop(); else time.Start(); });
+            var full = Add("全屏  F11", ToggleLyricsFullscreen);
+            Add("退出对照", () => done.TrySetResult());
+            time.Start();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+            timer.Tick += (_, _) =>
+            {
+                toggle.Content = ChkHdrHighlights.IsChecked == true ? "关闭高亮" : "开启高亮";
+                full.Content = IsLyricsFullscreen ? "退出全屏  F11" : "全屏  F11";
+                pause.Content = time.IsRunning ? "定格画面" : "继续演示";
+                Frame((2 * period + 1900 + time.ElapsedMilliseconds) % (period * phrases.Length));
+            };
+            timer.Start();
+            await done.Task;
+            timer.Stop();
+            return;
+        }
+
+        async Task Verify(int lyric, int art)
+        {
+            HdrLyricBoostSlider.Value = lyric;
+            HdrCoverBoostSlider.Value = art;
+            await Task.Delay(550);
+            bool on = ChkHdrHighlights.IsChecked == true;
+            Console.WriteLine($"On={on} Lyric={lyric}/{_hdrRenderer?.HasLyric} Cover={art}/{_hdrRenderer?.HasCover} {HdrStatusText.Text}");
+            Check((_hdrRenderer?.HasLyric == true) == (on && hdr && lyric > 0) &&
+                  (_hdrRenderer?.HasCover == true) == (on && hdr && art > 0), "Unexpected HDR layers");
+            // Wait for both the debounce and the off-thread write.
+            var limit = Stopwatch.StartNew();
+            while (true)
+            {
+                var saved = AppSettingsService.Load();
+                if (saved.EnableHdrHighlights == on && saved.HdrLyricBoost == lyric && saved.HdrCoverBoost == art) break;
+                Check(limit.Elapsed < TimeSpan.FromSeconds(3), "HDR settings were not saved");
+                await Task.Delay(40);
+            }
+        }
+        await Verify(45, 65);
+        // Exercise closing and re-entering the actual immersive view.
+        CloseLyricsView_Click(this, new RoutedEventArgs());
+        Check(_hdrRenderer == null && !_hdrAttached, "Stale HDR layer after leaving lyrics");
+        await Task.Delay(480);
+        OpenLyricsView_Click(this, new RoutedEventArgs());
+        BigCoverImage.Source = cover;
+        Frame(2 * period + 1900);
+        await Task.Delay(550);
+        await Verify(45, 65);
+        ToggleLyricsFullscreen();
+        Check(IsLyricsFullscreen, "Could not enter full screen");
+        await Verify(45, 65);
+        var dpi = VisualTreeHelper.GetDpi(this);
+        Console.WriteLine($"Fullscreen {ActualWidth * dpi.DpiScaleX:0}x{ActualHeight * dpi.DpiScaleY:0}");
+        ToggleLyricsFullscreen();
+        Check(!IsLyricsFullscreen, "Could not leave full screen");
+        await Verify(45, 65);
+        SetCoverFocusMode(true, animate: false);
+        await Task.Delay(110);
+        Check(_hdrRenderer?.HasLyric != true, "Lyrics still lit in focus mode");
+        SetCoverFocusMode(false, animate: true);
+        Frame(2 * period + 1900);
+        await Task.Delay(40);
+        if (ImmersiveRightLyricsColumn.Opacity < .999)
+            Check(_hdrRenderer?.HasLyric != true, "Lyric light appeared before the text");
+        await Task.Delay(500);
+        await Verify(45, 65);
+        SettingsOverlay.Visibility = Visibility.Visible;
+        await Task.Delay(150);
+        Check(_hdrRenderer == null, "HDR rendered across the settings overlay");
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        await Verify(0, 150);
+        await Verify(100, 0);
+        if (hdr) Check(HighlightScene.ArtVerified && HighlightScene.TextVerified,
+            "Missing GPU verification of the two FP16 surfaces");
+        ChkHdrHighlights.IsChecked = false;
+        await Verify(100, 0);
+        Check(_hdrRenderer == null && BigCoverImage.Source == cover && _lyrics[2].IsActive, "SDR restore failed");
+        ChkHdrHighlights.IsChecked = true;
+        HdrLyricBoostSlider.Value = 38;
+        HdrCoverBoostSlider.Value = 49;
+        ChkHdrHighlights.IsChecked = false;
+        await Verify(38, 49);
+        Check(!_hdrAttached && _hdrPoll?.IsEnabled != true, "Disabled HDR still polling or rendering");
+        Console.WriteLine(hdr ? "PASS: HDR layer switching and settings" : "PASS: SDR fallback and settings (HDR layers not tested)");
+    }
+}

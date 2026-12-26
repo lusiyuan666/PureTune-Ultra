@@ -105,6 +105,9 @@ public class AppSettings
     public bool EnableLyricBlur { get; set; } = true;
     public int LyricBlurStrengthPercent { get; set; } = 100;
     public int LyricsSizePercent { get; set; } = 100;
+    public bool EnableHdrHighlights { get; set; }
+    public int HdrLyricBoost { get; set; } = 45;
+    public int HdrCoverBoost { get; set; } = 65;
     public int LyricOffsetStepMs { get; set; } = 100;
     public int GlobalLyricOffsetSteps { get; set; }
     public Dictionary<string, int> SongLyricOffsetSteps { get; set; } = [];
@@ -297,6 +300,8 @@ public static class AppSettingsService
                     settings.FreeSnapshotLimitMb = FreeSnapshotStore.DefaultLimitMb;
                 PerformancePolicy.Select(settings, settings.Profile);
                 settings.GamePrograms = PerformancePolicy.CleanNames(settings.GamePrograms);
+                settings.HdrLyricBoost = Math.Clamp(settings.HdrLyricBoost, 0, 100);
+                settings.HdrCoverBoost = Math.Clamp(settings.HdrCoverBoost, 0, 150);
                 settings.SongLyricOffsetSteps ??= [];
                 settings.SongSweepModes ??= [];
             settings.SourceLocks ??= [];

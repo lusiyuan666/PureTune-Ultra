@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
+    <StartupObject>CloudLitePlayer.HdrChecks</StartupObject>
+    <OutputType>Exe</OutputType>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
+    <Compile Include="$(MSBuildThisFileDirectory)HdrChecks.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)VerifyUpload.cs" />
+  </ItemGroup>
+</Project>

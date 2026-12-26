@@ -1,0 +1,132 @@
+using System.Numerics;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DirectComposition;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+
+namespace CloudLitePlayer.Helpers;
+
+// No screen capture or 4K copies. Keep the WPF scene intact; send only extra
+// linear light to the compositor in small premultiplied scRGB surfaces.
+internal sealed partial class HighlightScene : IDisposable
+{
+    private readonly ID3D11Device _device;
+    private readonly ID3D11DeviceContext _context;
+    private readonly IDCompositionDevice _composition;
+    private readonly IDCompositionTarget _target;
+    private readonly IDCompositionVisual _root;
+    private bool _dirty;
+    private bool _visible = true;
+
+    internal HighlightScene(IntPtr window)
+    {
+        try
+        {
+            _device = D3D11.D3D11CreateDevice(DriverType.Hardware,
+                DeviceCreationFlags.BgraSupport, [FeatureLevel.Level_11_0]);
+            _context = _device.ImmediateContext;
+            using var dxgi = _device.QueryInterface<IDXGIDevice>();
+            _composition = DComp.DCompositionCreateDevice<IDCompositionDevice>(dxgi);
+            _composition.CreateTargetForHwnd(window, false, out _target).CheckError();
+            _root = _composition.CreateVisual();
+            _target.SetRoot(_root).CheckError();
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    internal void SetVisible(bool visible)
+    {
+        if (visible == _visible) return;
+        _target.SetRoot(visible ? _root : null!).CheckError();
+        _visible = visible;
+        _dirty = true;
+    }
+
+    internal void Commit()
+    {
+        if (!_dirty) return;
+        _composition.Commit().CheckError();
+        _dirty = false;
+    }
+
+    public void Dispose()
+    {
+        _target?.SetRoot(null!);
+        _composition?.Commit();
+        _root?.Dispose();
+        _target?.Dispose();
+        _composition?.Dispose();
+        _context?.Dispose();
+        _device?.Dispose();
+    }
+
+    // Implemented only in the isolated integration checks, compiled out of the player.
+    partial void VerifyUpload(ID3D11Texture2D texture, Box box, Half[] pixels, int width, int height);
+
+    internal sealed class Tile : IDisposable
+    {
+        private readonly HighlightScene _scene;
+        private readonly IDCompositionVisual _visual;
+        private readonly IDCompositionSurface _surface;
+        private readonly int _width, _height;
+        private Matrix3x2 _matrix;
+
+        internal Tile(HighlightScene scene, int width, int height)
+        {
+            _scene = scene;
+            _width = width;
+            _height = height;
+            try
+            {
+                _visual = scene._composition.CreateVisual();
+                scene._composition.CreateSurface((uint)width, (uint)height, Format.R16G16B16A16_Float,
+                    AlphaMode.Premultiplied, out _surface).CheckError();
+                _visual.SetContent(_surface).CheckError();
+                scene._root.AddVisual(_visual, true, null!).CheckError();
+            }
+            catch
+            {
+                _surface?.Dispose();
+                _visual?.Dispose();
+                throw;
+            }
+        }
+
+        internal void Move(Matrix3x2 matrix)
+        {
+            if (_matrix == matrix) return;
+            _visual.SetTransform(matrix).CheckError();
+            _matrix = matrix;
+            _scene._dirty = true;
+        }
+
+        internal void Paint(Half[] rgba)
+        {
+            if (rgba.Length != 4 * _width * _height) throw new ArgumentException(nameof(rgba));
+            using var region = _surface.BeginDraw<IDXGISurface>(null, out var point);
+            try
+            {
+                // DirectComposition can place this update anywhere in a shared atlas.
+                using var texture = region.QueryInterface<ID3D11Texture2D>();
+                var box = new Box(point.X, point.Y, 0, point.X + _width, point.Y + _height, 1);
+                _scene._context.UpdateSubresource<Half>(rgba, texture, 0, (uint)_width * 8, 0, box);
+                _scene.VerifyUpload(texture, box, rgba, _width, _height);
+            }
+            finally { _surface.EndDraw().CheckError(); }
+            _scene._dirty = true;
+        }
+
+        public void Dispose()
+        {
+            _scene._root.RemoveVisual(_visual);
+            _scene._dirty = true;
+            _visual.Dispose();
+            _surface.Dispose();
+        }
+    }
+}
