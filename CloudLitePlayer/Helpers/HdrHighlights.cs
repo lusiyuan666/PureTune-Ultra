@@ -12,7 +12,6 @@ namespace CloudLitePlayer.Helpers;
 internal sealed class HdrHighlights : IDisposable
 {
     private readonly HighlightScene _scene;
-    internal HighlightScene Scene => _scene;
     private readonly Window _window;
     private readonly double _dpi;
     private readonly float _lyricLight, _coverLight;

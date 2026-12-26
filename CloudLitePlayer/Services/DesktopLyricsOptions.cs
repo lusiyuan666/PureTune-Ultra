@@ -56,7 +56,7 @@ public sealed class DesktopLyricsOptions
         static double Limit(double value, double low, double high, double fallback = 0) =>
             double.IsFinite(value) ? Math.Clamp(value, low, high) : fallback;
 
-        if (Layout is not ("Single" or "Double" or "Alternate" or "Classic" or "Immersive")) Layout = "";
+        if (Layout is not ("Single" or "Double" or "Alternate" or "Classic" or "Immersive" or "Game")) Layout = "";
         if (Sweep is not ("Real" or "Smart" or "Follow" or "Line")) Sweep = "Real";
         if (LastSweep is not ("Real" or "Smart" or "Follow")) LastSweep = "Real";
         if (Effect is not ("Lift" or "Sweep" or "Soft" or "Immersive")) Effect = "Lift";

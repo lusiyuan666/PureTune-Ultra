@@ -113,7 +113,8 @@ public partial class DesktopLyricsWindow
     public void UpdateActiveLine(int index, LyricLine? line)
     {
         int next = line == null || index < 0 || index >= _lines.Count ? -1 : index;
-        bool animate = _index >= 0 && next == _index + 1;
+        // Single replaces the row in place. Word highlighting and horizontal follow use their own clock.
+        bool animate = _layout is not ("Single" or "Game") && _index >= 0 && next == _index + 1;
         _index = next;
         if (_preview < 0) Redraw(animate);
     }
@@ -199,7 +200,7 @@ public partial class DesktopLyricsWindow
             stack.Effect = !primary && immersive && _options.Blur ? new BlurEffect { Radius = 1 + distance } : null;
             stack.LayoutTransform = Transform.Identity;
             row.Text.Configure(_options, only ? sub : face, size * scale, only ? _translation : _sung, alignment, active && !only, wrap, only);
-            row.Text.SetLine(text, active && !only ? line?.Words : null, start, end);
+            row.Text.SetLine(text, active && !only && _layout != "Game" ? line?.Words : null, start, end);
             row.Text.ShowPosition(position);
             void Auxiliary(DesktopLyricText target, string content)
             {
@@ -212,6 +213,9 @@ public partial class DesktopLyricsWindow
             Auxiliary(row.Translation, trans);
             if (active && !only) ActiveText = row.Text;
 
+            // A new text run invalidates the child first. Measure the parent now
+            // so the next line uses its own height and overflow on its first frame.
+            if (!row.Text.IsMeasureValid) stack.InvalidateMeasure();
             stack.Measure(new Size(width, double.PositiveInfinity));
             double band = height / count;
             double factor = Math.Min(1, band / Math.Max(1, stack.DesiredSize.Height));
@@ -261,6 +265,13 @@ public partial class DesktopLyricsWindow
             _playing = playing;
             ApplyPlaybackOpacity();
         }
+        // Game has no word clock, marquee or HDR surface. Only a cue change or a
+        // cancelled preview needs a redraw, even while the player ticks in the tray.
+        if (_layout == "Game")
+        {
+            if (discontinuity) Redraw(false);
+            return;
+        }
         _clock.Sync(adjusted.TotalMilliseconds, playing);
         if (discontinuity) Redraw(false);
         UpdateFrames();
@@ -268,15 +279,16 @@ public partial class DesktopLyricsWindow
 
     private void UpdateFrames()
     {
-        bool hdr = IsVisible && _options.Hdr && ActiveText != null && _options.HdrStrength > 0;
-        if (IsVisible) ActiveText?.ShowPosition(_clock.Position);
+        bool animated = _layout != "Game";
+        bool hdr = animated && IsVisible && _options.Hdr && ActiveText != null && _options.HdrStrength > 0;
+        if (animated && IsVisible) ActiveText?.ShowPosition(_clock.Position);
         if (hdr)
         {
             _hdr ??= new DesktopLyricHighlights(this);
             _hdr.Update(ActiveText, _options.HdrStrength);
         }
         else _hdr?.Update(null, 0);
-        bool need = IsVisible && ((_playing && ActiveText?.NeedsAnimation == true) ||
+        bool need = animated && IsVisible && ((_playing && ActiveText?.NeedsAnimation == true) ||
             (hdr && _animateUntil > Environment.TickCount64));
         if (need == _frames) return;
         _frames = need;

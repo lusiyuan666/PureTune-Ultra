@@ -61,7 +61,16 @@ public partial class MainWindow
             UpdateDesktopLyricPosition(LyricPlaybackPosition, discontinuity: true);
             Expect(_desktopLyricIndex == 0 && !window.IsRendering, "paused reverse seek");
 
-            options.Sweep = "Follow";
+            window.SelectLayout("Game");
+        Expect(ReferenceEquals(_desktopLines, originalWords) && options.Sweep == "Real",
+            "static layout rebuilt word cues or changed timing preference");
+        UpdateDesktopLyricPosition(TimeSpan.FromSeconds(2.3), discontinuity: true);
+        Expect(_desktopLyricIndex == 1 && window.ActiveText?.Text == "右岸" && !window.IsRendering,
+            "static seek failed or restarted the word clock");
+        window.SelectLayout("Single");
+        Expect(_desktopLyricIndex == 0 && options.Sweep == "Real", "static exit lost mode or playback position");
+
+        options.Sweep = "Follow";
             DesktopLyricsOptionsChanged();
             Expect(ReferenceEquals(_desktopLines, _lyrics) && _desktopLyricIndex == 1, "follow line mode");
             _settings.LineLyrics = false;

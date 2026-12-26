@@ -20,7 +20,6 @@ public partial class MainWindow
 
     private void WireHdrHighlights()
     {
-        WireHdrChromeActivity();
         Loaded += (_, _) => RefreshHdrHighlights();
         HdrCompareSlot.SizeChanged += (_, _) => UpdateHdrCompareButton();
         SettingsOverlay.IsVisibleChanged += (_, _) => RefreshHdrHighlights();
@@ -79,19 +78,32 @@ public partial class MainWindow
     {
         if (!HdrWanted || _hdrFailed || SettingsOverlay.IsVisible ||
             HdrHighlights.LyricExtra(_hdrDisplay, 100) <= 0) return;
-        bool lyrics = _settings.HdrLyricBoost > 0 || _settings.HdrCoverBoost > 0;
-        if (!lyrics && !HdrGlassEnabled) return;
+        if (HdrHighlights.LyricExtra(_hdrDisplay, _settings.HdrLyricBoost, _settings.HdrLyricPeakNits) <= 0 &&
+            HdrHighlights.Extra(_hdrDisplay, _settings.HdrCoverBoost) <= 0) return;
         try
         {
-            bool fresh = _hdrRenderer == null;
             _hdrRenderer ??= new HdrHighlights(this, new WindowInteropHelper(this).Handle,
                 _hdrDisplay, _settings.HdrLyricBoost, _settings.HdrCoverBoost, _settings.HdrLyricPeakNits);
             // A monitor poll must not restart an already parked homepage.
-            if (_isLyricsViewOpen || ImmersiveLyricsLayer.IsVisible || (fresh && HdrGlassEnabled))
+            if (_isLyricsViewOpen || ImmersiveLyricsLayer.IsVisible)
                 StartHdrFrames();
             UpdateHdrCompareButton();
         }
         catch (Exception error) { FailHdr(error); }
+    }
+
+    private void StartHdrFrames()
+    {
+        if (_hdrAttached) return;
+        CompositionTarget.Rendering += RenderHdr;
+        _hdrAttached = true;
+    }
+
+    private void PauseHdrFrames()
+    {
+        if (!_hdrAttached) return;
+        CompositionTarget.Rendering -= RenderHdr;
+        _hdrAttached = false;
     }
 
     private void FailHdr(Exception error)
@@ -106,7 +118,6 @@ public partial class MainWindow
     {
         // The optional button must never displace playback or window controls.
         HdrCompareButton.Visibility = _isLyricsViewOpen && _hdrAttached &&
-            (_settings.HdrLyricBoost > 0 || _settings.HdrCoverBoost > 0 || HdrGlassEnabled) &&
             HdrCompareSlot.ActualWidth >= 70
             ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -119,7 +130,6 @@ public partial class MainWindow
         UpdateHdrCompareButton();
         _hdrText = null;
 
-        DisposeHdrChrome();
         var old = _hdrRenderer;
         _hdrRenderer = null;
         old?.Dispose();
@@ -154,6 +164,16 @@ public partial class MainWindow
                 StopHdrRendering();
                 return;
             }
+            // A flyout may still be up on the last frame. Clear the page's surfaces
+            // before testing occlusion, leaving just a warm device for the next entry.
+            if (!ImmersiveLyricsLayer.IsVisible)
+            {
+                _hdrRenderer.Render(BigCoverContainer, null, BigCoverClip.RadiusX, null);
+                _hdrText = null;
+                if (!_isLyricsViewOpen) PauseHdrFrames();
+                UpdateHdrCompareButton();
+                return;
+            }
             // These WPF overlays belong to the same HWND and must cover the
             // highlights too. A popup HWND already occludes the composition.
             if (SettingsOverlay.IsVisible || LoginOverlay.IsVisible || WhatsNewOverlay.IsVisible ||
@@ -161,21 +181,16 @@ public partial class MainWindow
                 QueueOverlay.IsVisible || QualityCard.IsVisible || _inSizeMove)
             {
                 _hdrRenderer.Hide();
-                if (!_isLyricsViewOpen && !ImmersiveLyricsLayer.IsVisible && !_inSizeMove)
-                    PauseHdrFrames();
                 return;
             }
-            bool page = ImmersiveLyricsLayer.IsVisible;
-            float fade = page ? (float)ImmersiveLyricsLayer.Opacity : 0;
-            if (HdrGlassEnabled)
-                UpdateHdrChrome(_hdrRenderer, page, page ? fade : 1);
+            float fade = (float)ImmersiveLyricsLayer.Opacity;
             bool artReady = fade > 0 && BigCoverImage.IsVisible && BigCoverImage.Opacity >= .999 &&
                 BigCoverPrevImage.Opacity < .001 && !CoverQueuePanel.IsVisible &&
                 Math.Abs(BigCoverNextScale.ScaleX - 1) < .001 && Math.Abs(BigCoverNextTranslate.Y) < .1 &&
                 !HdrOccluded(BigCoverContainer);
             KaraokeText? active = null;
             float rowLight = 1;
-            if (page && !_isCoverFocusMode && !_browsingLyrics && LyricsItemsControl.IsVisible &&
+            if (!_isCoverFocusMode && !_browsingLyrics && LyricsItemsControl.IsVisible &&
                 ImmersiveRightLyricsColumn.Opacity > 0 &&
                 (uint)_activeLyricIndex < (uint)_lyrics.Count && _settings.HdrLyricBoost > 0)
             {
@@ -205,15 +220,6 @@ public partial class MainWindow
             float lyricFade = 1 - (1 - fade) * (1 - fade);
             _hdrRenderer.Render(BigCoverContainer, artReady ? BigCoverImage.Source : null,
                 BigCoverClip.RadiusX, active, lyricFade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity, fade);
-            if (page)
-                _hdrChromeIdleAt = Environment.TickCount64 + ChromeSettleMs;
-            else
-            {
-                _hdrText = null;
-                if (!_isLyricsViewOpen && (!HdrGlassEnabled ||
-                    (Environment.TickCount64 >= _hdrChromeIdleAt && _hdrChrome?.Animating != true && !_isSidebarAnimating)))
-                    PauseHdrFrames();
-            }
         }
         catch (Exception error) { FailHdr(error); }
     }

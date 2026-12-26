@@ -14,7 +14,9 @@ public partial class MainWindow
     private Color? _desktopAlbumColor;
     private bool _desktopAlbumTheme;
 
-    private int DesktopSweepMode => _settings.DesktopLyrics.Sweep switch
+    // Reuse the provider list for static cues. The desktop renderer ignores its word timings.
+    private const int DesktopStaticCues = 3;
+    private int DesktopSweepMode => _settings.DesktopLyrics.Layout == "Game" ? DesktopStaticCues : _settings.DesktopLyrics.Sweep switch
     {
         "Follow" => EffectiveSweepMode,
         "Smart" => 0,
@@ -158,7 +160,7 @@ public partial class MainWindow
         {
             _desktopSource = source;
             _desktopSweepMode = mode;
-            _desktopLines = mode == EffectiveSweepMode ? _lyrics :
+            _desktopLines = mode == DesktopStaticCues ? source : mode == EffectiveSweepMode ? _lyrics :
                 BuildSweep(source, track?.DurationMs ?? 0, mode);
             window.SetLyricsList(_desktopLines, track);
             _desktopLyricIndex = -1;

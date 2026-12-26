@@ -29,7 +29,7 @@ public partial class MainWindow
 
     internal static bool CanParkGraphics(bool hidden, bool covered, bool deep,
         long quietMs, bool audioSafe, bool desktopLyrics, bool interacting) =>
-        deep && (hidden || covered) && quietMs >= 8000 && audioSafe && !desktopLyrics && !interacting;
+        deep && (hidden || covered && !desktopLyrics) && quietMs >= 8000 && audioSafe && !interacting;
 
     private static void RebindTarget(HwndTarget target, RenderMode mode)
     {
@@ -105,6 +105,9 @@ public partial class MainWindow
     private long? _desktopPausedAt;
     private long _desktopRevealUntil;
     private bool DesktopLyricsActive => IsDesktopLyricsEnabled && !_isSilentStartup && !_deskSuppressed;
+    // An animated overlay shares the compositor. Static game text can use
+    // the normal full-cover budget, as long as the main HWND stays covered.
+    private bool ProtectDesktopAnimations => DesktopLyricsActive && _settings.DesktopLyrics.Layout != "Game";
 
     private void DesktopPreference_Click(object sender, RoutedEventArgs e)
     {
@@ -128,17 +131,29 @@ public partial class MainWindow
         else
             _desktopPausedAt ??= now;
         bool pauseTimeout = _desktopPausedAt is long since && now - since >= 1000L * options.PauseHideSeconds;
-        bool watchExternal = enabled && (_settings.HideLyricsInGames || _settings.HideLyricsInFullscreen);
+        bool gameLayout = enabled && options.Layout == "Game";
+        bool watchExternal = enabled && (gameLayout || _settings.HideLyricsInGames || _settings.HideLyricsInFullscreen);
         bool editing = enabled && _desktopLyricsWindow is { IsVisible: true, IsEditing: true };
         bool reveal = enabled && now < _desktopRevealUntil;
+        // Game temporarily overrides both fullscreen hide preferences. Never
+        // persist the forced pin or pass-through in the user's ordinary layout.
+        var foreground = watchExternal && !reveal
+            ? GameForeground(forDesktop: true, gameOverlay: gameLayout) : IntPtr.Zero;
+        bool overlay = gameLayout && foreground != IntPtr.Zero;
         bool hide = enabled && !editing && !reveal &&
-            (pauseTimeout || options.HideOnLyricsPage && _isLyricsViewOpen && !PlaybackVisualsSuspended ||
-             watchExternal && GameForeground(forDesktop: true) != IntPtr.Zero);
+            (pauseTimeout || !overlay && (options.HideOnLyricsPage && _isLyricsViewOpen && !PlaybackVisualsSuspended ||
+             foreground != IntPtr.Zero));
 
         // Missing text is different from an inactive window. Allow the lookup
         // to finish even in the tray, otherwise this setting hides every next song.
         _desktopWaitingForLyrics = enabled && !hide && options.HideWithoutLyrics && _lyrics.Count == 0;
         ApplyDesktopSuppression(hide || _desktopWaitingForLyrics && !editing && !reveal);
+        if (_desktopLyricsWindow is { } desk)
+        {
+            bool force = overlay && DesktopLyricsActive && desk.IsVisible && !desk.IsConfiguring;
+            desk.SetGameOverlay(force ? foreground : IntPtr.Zero,
+                _settings.PinDesktopLyrics, _settings.DesktopLyricsClickThrough);
+        }
         if (_desktopWaitingForLyrics && _lyricsReleased) ReloadLyricsIfReleased();
 
         if (watchExternal || reveal || editing || _desktopPausedAt.HasValue && !pauseTimeout)
@@ -163,7 +178,7 @@ public partial class MainWindow
         _player.SetBackgroundMode(true, keepLyricTicks: DesktopLyricsActive);
     }
 
-    private IntPtr GameForeground(bool forDesktop = false)
+    private IntPtr GameForeground(bool forDesktop = false, bool gameOverlay = false)
     {
         if ((!forDesktop && !DetectingGames) || IsActive) return IntPtr.Zero;
         var hwnd = GetForegroundWindow();
@@ -175,7 +190,7 @@ public partial class MainWindow
         if (name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
             (GetExtendedStyle(hwnd, -20) & (0x20 | 0x80000)) != 0) return IntPtr.Zero;
         if (!forDesktop) _matchedProgram = false;
-        if ((!forDesktop || _settings.HideLyricsInGames) && _settings.GamePrograms.Length != 0)
+        if ((!forDesktop || gameOverlay || _settings.HideLyricsInGames) && _settings.GamePrograms.Length != 0)
         {
             try
             {
@@ -193,8 +208,8 @@ public partial class MainWindow
         // Covers both exclusive D3D and borderless fullscreen. A maximized
         // application with a visible taskbar does not span the monitor.
         if (SHQueryUserNotificationState(out int state) == 0 && state == 3)
-            return !forDesktop || _settings.HideLyricsInGames ? hwnd : IntPtr.Zero;
-        if (forDesktop && !_settings.HideLyricsInFullscreen) return IntPtr.Zero;
+            return !forDesktop || gameOverlay || _settings.HideLyricsInGames ? hwnd : IntPtr.Zero;
+        if (forDesktop && !gameOverlay && !_settings.HideLyricsInFullscreen) return IntPtr.Zero;
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         return GetMonitorInfo(MonitorFromWindow(hwnd, 0), ref info) &&
             TryGetVisibleBounds(hwnd, out var rect) && FullyCovers(info.rcMonitor, rect)
@@ -234,7 +249,7 @@ public partial class MainWindow
 
     internal static bool AllowResidentRelease(bool hidden, bool coveredByFullscreen,
         long quietMs, long cooldownMs, long workingSet, bool deep, bool audioSafe, bool desktopLyrics) =>
-        (hidden || coveredByFullscreen) && !desktopLyrics && audioSafe &&
+        (hidden || coveredByFullscreen && !desktopLyrics) && audioSafe &&
         quietMs >= (deep ? 8000 : 18000) && cooldownMs >= 180000 &&
         workingSet >= (deep ? 104 : 120) * IdleMiB;
 
@@ -274,8 +289,11 @@ public partial class MainWindow
             ScheduleBackgroundTrim(200);
             return;
         }
-        if (!deep || DesktopLyricsActive) ResumeGameGraphics();
-        if (DesktopLyricsActive || _inSizeMove || _isSilentStartup) return;
+        // Parking the hidden main HWND leaves the standalone desktop window alive.
+        // Preserve animated overlays when the main player is only occluded.
+        bool protectDesktop = ProtectDesktopAnimations && !_isInLowPowerBackground;
+        if (!deep || protectDesktop) ResumeGameGraphics();
+        if (protectDesktop || _inSizeMove || _isSilentStartup || _desktopLyricsWindow?.IsEditing == true) return;
         bool covered = _coverAnimationsSuspended && deep &&
             _lastCoveringWindow != IntPtr.Zero && GetCoveringWindow() == _lastCoveringWindow;
         var elapsed = now - _quietSince;
@@ -288,7 +306,7 @@ public partial class MainWindow
         // Private commit and working-set eviction have independent lifetimes.
         // A recent trim must not block parking again after an Alt+Tab cycle.
         if (CanParkGraphics(_isInLowPowerBackground, covered && !IsActive, deep,
-                elapsed, safe, DesktopLyricsActive, _inSizeMove))
+                elapsed, safe, ProtectDesktopAnimations, _inSizeMove))
             ParkGameGraphics();
         if (_parkedTarget != null)
         {
@@ -302,7 +320,7 @@ public partial class MainWindow
         }
         if (_residentAttempted || !AllowResidentRelease(_isInLowPowerBackground, covered, elapsed,
                 _lastResidentTrim == 0 ? long.MaxValue : now - _lastResidentTrim,
-                Environment.WorkingSet, deep, safe, DesktopLyricsActive)) return;
+                Environment.WorkingSet, deep, safe, ProtectDesktopAnimations)) return;
 
         // One advisory trim of this process only. No persistent working-set
         // ceiling, CPU affinity, priority, timer resolution or audio changes.

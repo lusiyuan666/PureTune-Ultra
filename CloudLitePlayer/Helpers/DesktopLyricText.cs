@@ -54,7 +54,8 @@ public sealed class DesktopLyricText : FrameworkElement
         var style = new LyricStyle(family, Math.Clamp(fontSize, 1, 512), Math.Clamp(options.Weight, 1, 999),
             Math.Clamp(options.Spacing, 0, 20), sung, ParseColor(options.UnsungColor),
             Math.Clamp(options.Outline, 0, 12), Math.Clamp(options.Shadow, 0, 1),
-            options.Effect, options.LongLine, alignment, active && !translation, wrap,
+            options.Effect, options.Layout == "Game" ? "Shrink" : options.LongLine, alignment,
+            active && !translation && options.Layout != "Game", wrap,
             options.ReducedMotion || !SystemParameters.ClientAreaAnimation);
         if (_style == style) return;
         _style = style;

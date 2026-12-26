@@ -12,7 +12,8 @@ public partial class DesktopLyricsWindow
     private DesktopLyricsPreferences? _preferences;
     private ContextMenu? _menu;
     private readonly DispatcherTimer _hover = new() { Interval = TimeSpan.FromMilliseconds(1500) };
-    internal bool IsEditing => _preferences != null || _dragging || _menu?.IsOpen == true || ControlBar.IsOpen;
+    internal bool IsConfiguring => _preferences != null || _dragging || _menu?.IsOpen == true;
+    internal bool IsEditing => IsConfiguring || ControlBar.IsOpen;
     private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(198, 38, 69));
 
     private void ConfigureToolbar()
@@ -40,6 +41,7 @@ public partial class DesktopLyricsWindow
             ? "M4,7 V5 A4,4 0 0 1 12,5 V7 M3,7 H13 V15 H3 Z M8,10 V12"
             : "M4,7 V5 A4,4 0 0 1 12,5 M3,7 H13 V15 H3 Z M8,10 V12");
         bool words = _options.Sweep != "Line" && !(_options.Sweep == "Follow" && _mainSweep == 2);
+        SweepBtn.Visibility = _layout == "Game" ? Visibility.Collapsed : Visibility.Visible;
         SweepBtn.Background = words ? Accent : Brushes.Transparent;
         string mode = Strategies[_options.Sweep];
         if (words && _lines.Count > 0 && !_lines.Any(l => l.Words.Count != 0))
@@ -83,7 +85,7 @@ public partial class DesktopLyricsWindow
         OpenMenu(mouse ? Root : MoreBtn, mouse,
         [
             ("桌面歌词设置…", OpenSettings, false),
-            ("逐字方式…", ShowStrategies, false),
+            .. (_layout == "Game" ? Array.Empty<(string, Action?, bool)>() : [("逐字方式…", ShowStrategies, false)]),
             ("上一首", () => PrevRequested?.Invoke(), false),
             ("下一首", () => NextRequested?.Invoke(), false),
             ("", null, false),

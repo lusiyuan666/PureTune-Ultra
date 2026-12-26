@@ -70,6 +70,12 @@ public partial class DesktopLyricsPreferences : Window
         foreach (var panel in _pages) panel.Visibility = panel == page ? Visibility.Visible : Visibility.Collapsed;
         Scroller.ScrollToTop();
         if (page == FontPage) BuildFonts();
+        if (page == MotionPage)
+        {
+            bool game = _options.Layout == "Game";
+            foreach (UIElement child in MotionPage.Children)
+                child.Visibility = ReferenceEquals(child, _staticHint) == game ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
@@ -167,7 +173,9 @@ public partial class DesktopLyricsPreferences : Window
         bool first = true;
         var choices = Choices(modes, o.Layout == "" ? "Single" : o.Layout, v => o.Layout = v,
             ("Single", "极简单行"), ("Double", "上下双行"), ("Alternate", "交替双行"),
-            ("Classic", "原文译文"), ("Immersive", "沉浸滚动"));
+            ("Classic", "原文译文"), ("Immersive", "沉浸滚动"), ("Game", "游戏静态"));
+        choices.Rows = 2;
+        choices.Columns = 3;
         LayoutPage.Children.Add(detail);
         foreach (RadioButton choice in choices.Children)
         {
@@ -175,6 +183,7 @@ public partial class DesktopLyricsPreferences : Window
             (int, int, double)[] lines = choices.Children.IndexOf(choice) switch
             {
                 0 => new[] { (31, 11, 1.0) },
+                5 => [(39, 11, 1.0)],
                 1 => [(34, 6, 1.0), (25, 16, .48)],
                 2 => [(23, 6, 1.0), (23, 16, .48)],
                 3 => [(34, 7, 1.0), (20, 15, .63)],
@@ -202,6 +211,12 @@ public partial class DesktopLyricsPreferences : Window
         void LayoutDetails()
         {
             detail.Children.Clear();
+            if (o.Layout == "Game")
+            {
+                var game = Card(detail, "游戏静态");
+                Hint(game, "单行原位换句，长句自动缩小。暂停逐字、滚动和桌面 HDR，切换布局后恢复。");
+                Hint(game, "外部应用全屏或指定游戏在前台时，临时置顶并穿透鼠标，忽略游戏和全屏隐藏选项。独占全屏可能挡住歌词，建议使用无边框全屏。");
+            }
             var align = Card(detail, "文字对齐");
             (string, string)[] positions = [("Left", "左对齐"), ("Center", "居中"), ("Right", "右对齐")];
             if (o.Layout == "Alternate") positions = [.. positions, ("Alternate", "左右交替")];
@@ -217,7 +232,7 @@ public partial class DesktopLyricsPreferences : Window
                     ("Both", "原译"), ("Roman", "原音"), ("All", "原音译"), ("Only", "仅译文"));
                 Hint(translation, "原、音、译分别代表原文、音译和译文。");
             }
-            else
+            else if (o.Layout != "Game")
             {
                 var overflow = Card(detail, "长句处理");
                 Choices(overflow, o.LongLine, v => o.LongLine = v,
@@ -237,9 +252,13 @@ public partial class DesktopLyricsPreferences : Window
         }
     }
 
+    private TextBlock? _staticHint;
+
     private void BuildMotion()
     {
         var o = _options;
+        _staticHint = Hint(MotionPage, "游戏静态只在换句时更新文字。切回其他布局即可使用原来的逐字、动效和桌面 HDR 设置。");
+        _staticHint.Visibility = Visibility.Collapsed;
         var timing = Card(MotionPage, "逐字时机");
         var effect = Card(MotionPage, "高亮动效");
         var description = new TextBlock { Style = (Style)FindResource("Hint") };
@@ -351,6 +370,7 @@ public partial class DesktopLyricsPreferences : Window
         var hide = Card(VisibilityPage, "自动隐藏");
         Switch(hide, "打开播放页时隐藏", o.HideOnLyricsPage, v => o.HideOnLyricsPage = v);
         Switch(hide, "其他应用全屏时隐藏", o.HideOnFullscreen, v => o.HideOnFullscreen = v);
+        Hint(hide, "游戏静态布局下，游戏和全屏隐藏设置暂不生效。");
         Switch(hide, "没有歌词时隐藏", o.HideWithoutLyrics, v => o.HideWithoutLyrics = v);
         var pause = Card(VisibilityPage, "暂停播放");
         Switch(pause, "暂停时调暗", o.DimOnPause, v => o.DimOnPause = v);

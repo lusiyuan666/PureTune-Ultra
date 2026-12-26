@@ -7359,7 +7359,6 @@ public partial class MainWindow : Window
             UpdateDesktopLyricPosition(LyricPlaybackPosition, discontinuity: _seekingTrack);
         if (Application.Current.Resources[pause ? "IconPauseGeometry" : "IconPlayGeometry"] is Geometry icon)
         {
-            if (PlayPauseIcon.Data != icon) WakeHdrChrome();
             PlayPauseIcon.Data = BigPlayPauseIcon.Data = icon;
             PlayPauseIcon.Margin = pause ? default : new Thickness(1.5, 0, 0, 0);
             BigPlayPauseIcon.Margin = pause ? default : new Thickness(2, 0, 0, 0);
@@ -8713,10 +8712,11 @@ public partial class MainWindow : Window
     private bool CanCompactBackground()
     {
         if (!_settings.AutoBackgroundSaver || _player.IsFadingOut || _inSizeMove ||
-            DesktopLyricsActive && _player.IsPlaying)
+            _desktopLyricsWindow?.IsEditing == true ||
+            (ProtectDesktopAnimations && !_isInLowPowerBackground && _player.IsPlaying))
             return false;
         if (!_player.IsPlaying) return true;
-        if (!_player.IsCurrentTrackLoaded || _player.ExclusiveActive) return false;
+        if (!_player.IsCurrentTrackLoaded || _player.IsWaitingForSeek || _seekingTrack || _player.ExclusiveActive) return false;
         var position = _player.Position;
         var duration = _player.Duration;
         return position.TotalSeconds >= 2 && duration - position > TimeSpan.FromSeconds(3);
@@ -8734,6 +8734,8 @@ public partial class MainWindow : Window
             _playlistMemoryCache.Clear();
             if (_isInLowPowerBackground)
             {
+                if (_lyricsBound || LyricsItemsControl.ItemsSource != null)
+                    DetachLyricRows();
                 _qq.TrimLyrics(deep ? 0 : 3);
             }
             // A covered window can be uncovered at any time. Keep its last
@@ -8810,8 +8812,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Never queue a blocking collection that could run after window restore.
-        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        // A blocking compaction can miss multiple 160 Hz lyric frames. Only
+        // compact synchronously if the desktop has no active animation.
+        if (DesktopLyricsActive && _desktopLyricsWindow?.IsRendering == true)
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+        else
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         _pendingImageRelease = 0;
         _lastBackgroundCollection = Environment.TickCount64;
         _backgroundHeapBaseline = GC.GetTotalMemory(false);
@@ -9496,7 +9502,6 @@ public partial class MainWindow : Window
     private void ApplyGlassMaterialStyling()
     {
         if (SidebarGlassTint == null || PlayerPillGlassTint == null) return;
-        SyncHdrGlass();
 
         bool off = NormalizedGlassIntensity == "Off";
         bool clear = NormalizedGlassIntensity == "High";

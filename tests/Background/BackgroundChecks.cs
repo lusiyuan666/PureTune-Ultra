@@ -415,7 +415,8 @@ public partial class MainWindow
             !AllowResidentRelease(true, false, 17999, 200000, bigSet, false, true, false) &&
             !AllowResidentRelease(true, false, 40000, 179999, bigSet, true, true, false) &&
             !AllowResidentRelease(true, false, 40000, 200000, bigSet, true, false, false) &&
-            !AllowResidentRelease(true, false, 40000, 200000, bigSet, true, true, true) &&
+            !AllowResidentRelease(false, true, 40000, 200000, bigSet, true, true, true) &&
+            AllowResidentRelease(true, false, 40000, 200000, bigSet, true, true, true) &&
             !AllowResidentRelease(true, false, 40000, 200000, 92L * 1024 * 1024, true, true, false),
             "Unsafe working-set release");
         Check(AllowResidentRelease(false, true, 8000, 200000, bigSet, true, true, false) &&
@@ -428,7 +429,8 @@ public partial class MainWindow
               !CanParkGraphics(true, false, false, 60000, true, false, false) &&
               !CanParkGraphics(true, false, true, 7999, true, false, false) &&
               !CanParkGraphics(true, false, true, 9000, false, false, false) &&
-              !CanParkGraphics(true, false, true, 9000, true, true, false) &&
+              !CanParkGraphics(false, true, true, 9000, true, true, false) &&
+            CanParkGraphics(true, false, true, 9000, true, true, false) &&
               !CanParkGraphics(false, true, true, 9000, true, false, true),
               "Graphics must never park on a visible window, brief overlay or unsafe audio");
         Check(_settings.Profile == PowerProfile.Adaptive && new AppSettings().Profile == PowerProfile.Adaptive

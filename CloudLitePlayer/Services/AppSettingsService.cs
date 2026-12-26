@@ -110,7 +110,6 @@ public class AppSettings
     internal static bool IsManualLyricPeak(int nits) => nits is 800 or 1000 or 1200 or 1500 or 2000 or 2500 or 3000;
     public int HdrLyricPeakNits { get; set; } // 0 follows the display, preset values refer to the signal.
     public int HdrCoverBoost { get; set; } = 65;
-    public int HdrGlassBoost { get; set; } = 35;
     public int LyricOffsetStepMs { get; set; } = 100;
     public int GlobalLyricOffsetSteps { get; set; }
     public Dictionary<string, int> SongLyricOffsetSteps { get; set; } = [];
@@ -309,7 +308,6 @@ public static class AppSettingsService
                 if (!AppSettings.IsManualLyricPeak(settings.HdrLyricPeakNits))
                     settings.HdrLyricPeakNits = 0;
                 settings.HdrCoverBoost = Math.Clamp(settings.HdrCoverBoost, 0, 150);
-                settings.HdrGlassBoost = Math.Clamp(settings.HdrGlassBoost, 0, 100);
                 settings.DesktopLyrics ??= new();
                 settings.DesktopLyrics.Normalize();
                 // Older installs stored this preference only on the main settings page.

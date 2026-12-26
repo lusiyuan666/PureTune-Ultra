@@ -77,6 +77,12 @@ public partial class MainWindow
     private void DropHiddenLyrics()
     {
         if (_isLyricsViewOpen || ImmersiveLyricsLayer.Visibility == Visibility.Visible) return;
+        DetachLyricRows();
+    }
+
+    // Drop WPF rows independently of the timeline used by the desktop overlay.
+    private void DetachLyricRows()
+    {
         _lyricFollow.Clear();
         if (LyricsItemsControl.ItemsSource != null) LyricsItemsControl.ItemsSource = null;
         _lyricsBound = false;

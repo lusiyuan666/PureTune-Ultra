@@ -53,7 +53,7 @@ public partial class DesktopLyricsWindow : Window
     private static readonly Dictionary<string, string> Layouts = new()
     {
         ["Single"] = "极简单行", ["Double"] = "上下双行", ["Alternate"] = "交替双行",
-        ["Classic"] = "原文与译文", ["Immersive"] = "沉浸滚动"
+        ["Classic"] = "原文与译文", ["Immersive"] = "沉浸滚动", ["Game"] = "游戏静态"
     };
     private DesktopLyricsOptions _options = new();
     private string _layout = "Single";
@@ -126,6 +126,7 @@ public partial class DesktopLyricsWindow : Window
                 b.Left = b.Top = null;
         }
         Add("Single", 800, 76, 30);
+        Add("Game", 800, 70, 26);
         Add("Double", 800, 124, 30);
         Add("Alternate", 800, 128, 30);
         Add("Classic", 740, 152, 26);
@@ -182,7 +183,7 @@ public partial class DesktopLyricsWindow : Window
     {
         var lines = _layout switch
         {
-            "Single" => 1, "Double" or "Alternate" => 2, "Immersive" => 3,
+            "Single" or "Game" => 1, "Double" or "Alternate" => 2, "Immersive" => 3,
             _ => _options.Translation switch { "Only" or "Original" => 1, "All" => 3, _ => 2 }
         };
         MinHeight = Math.Max(_layout == "Immersive" ? 180 : 50,
@@ -252,6 +253,7 @@ public partial class DesktopLyricsWindow : Window
             RememberBounds();
             ResetPreview();
             _layout = _options.Layout;
+            if (_layout == "Game") _clock.Stop();
             _options.Alignment = Current.Alignment is "Left" or "Center" or "Right" or "Alternate"
                 ? Current.Alignment : (_layout == "Alternate" ? "Alternate" : "Center");
             ApplyWindowBounds();
@@ -283,6 +285,43 @@ public partial class DesktopLyricsWindow : Window
         if (_albumColor == color) return;
         _albumColor = color;
         if (_options.Theme == "Album") UpdateAppearance();
+    }
+
+    private IntPtr _gameTarget;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+
+    private bool IsAboveLyrics(IntPtr foreground)
+    {
+        const int topmost = 0x00000008; // WS_EX_TOPMOST
+        if ((GetWindowLongPtr(foreground, GWL_EXSTYLE).ToInt64() & topmost) == 0) return false;
+        const uint previous = 3; // GW_HWNDPREV in the topmost band.
+        var hwnd = new WindowInteropHelper(this).Handle;
+        for (int i = 0; i < 64 && hwnd != IntPtr.Zero; i++)
+        {
+            hwnd = GetWindow(hwnd, previous);
+            if (hwnd == foreground) return true;
+        }
+        return false;
+    }
+
+    internal void SetGameOverlay(IntPtr foreground, bool pinned, bool clickThrough)
+    {
+        if (foreground == _gameTarget)
+        {
+            // A game can promote its existing HWND after its intro. Reassert only
+            // if it has actually covered us, never on every playback tick.
+            if (foreground == IntPtr.Zero) return;
+            if (!_isClickThrough) SetClickThrough(true);
+            if (!Topmost) ApplyPin(true);
+            else if (IsAboveLyrics(foreground)) EnsureTopmostNoActivate();
+            return;
+        }
+        _gameTarget = foreground;
+        bool active = foreground != IntPtr.Zero;
+        SetClickThrough(active || clickThrough);
+        ApplyPin(active || pinned);
     }
 
     public void SetClickThrough(bool enabled)

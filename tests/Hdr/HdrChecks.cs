@@ -164,7 +164,7 @@ public partial class MainWindow
         HdrHighlights.MapCover([0,0,0,255, 150,150,150,255, 255,255,255,255, 255,255,255,0], light, 3);
         Check(light[8] == (Half)3 && light.Count(v => v != (Half)0) == 3, "Unexpected dark or transparent boost");
         Check(!_settings.EnableHdrHighlights && ChkHdrHighlights.IsChecked == false &&
-              HdrLyricBoostSlider.Value == 45 && HdrCoverBoostSlider.Value == 65 && HdrGlassBoostSlider.Value == 35, "Incorrect HDR defaults");
+              HdrLyricBoostSlider.Value == 45 && HdrCoverBoostSlider.Value == 65, "Incorrect HDR defaults");
         Show();
         var cover = HdrSampleCover();
         MiniCoverImage.Source = cover;
@@ -243,7 +243,7 @@ public partial class MainWindow
             Console.WriteLine($"On={on} Lyric={lyric}/{_hdrRenderer?.HasLyric} Cover={art}/{_hdrRenderer?.HasCover} {HdrStatusText.Text}");
             Check((_hdrRenderer?.HasLyric == true) == (on && hdr && lyric > 0) &&
                   (_hdrRenderer?.HasCover == true) == (on && hdr && art > 0), "Unexpected HDR layers");
-            Check(HdrCompareButton.IsVisible == (on && hdr && (lyric > 0 || art > 0 || _settings.HdrGlassBoost > 0) &&
+            Check(HdrCompareButton.IsVisible == (on && hdr && (lyric > 0 || art > 0) &&
                 HdrCompareSlot.ActualWidth >= 70), "Incorrect comparison button state");
             if (on && hdr)
                 Check(HdrStatusText.Text.Contains(lyric == 0 ? "歌词高亮已关闭" : "白色歌词信号"),
@@ -254,50 +254,21 @@ public partial class MainWindow
             {
                 var saved = AppSettingsService.Load();
                 if (saved.EnableHdrHighlights == on && saved.HdrLyricBoost == lyric && saved.HdrCoverBoost == art &&
-                    saved.HdrGlassBoost == _settings.HdrGlassBoost && saved.HdrLyricPeakNits == _settings.HdrLyricPeakNits) break;
+                    saved.HdrLyricPeakNits == _settings.HdrLyricPeakNits) break;
                 Check(limit.Elapsed < TimeSpan.FromSeconds(3), "HDR settings were not saved");
                 await Task.Delay(40);
             }
         }
         await Verify(45, 65);
-        // The light fades out with the page. The device stays warm for home glass and re-entry.
+        // The light fades out with the page. The device stays warm for re-entry.
         var warm = _hdrRenderer;
         CloseLyricsView_Click(this, new RoutedEventArgs());
         await Task.Delay(480);
         Check(!ImmersiveLyricsLayer.IsVisible && _hdrRenderer?.HasLyric != true &&
             _hdrRenderer?.HasCover != true && !HdrCompareButton.IsVisible, "Stale HDR after leaving lyrics");
-        Check(!hdr || (warm != null && _hdrRenderer == warm && _hdrAttached), "Lost the warmed scene");
-        if (hdr)
-        {
-            await Task.Delay(ChromeSettleMs + 260);
-            EnsureHdrScene(); // a normal display check must leave the homepage asleep
-            Check(!_hdrAttached && _hdrChrome != null && _hdrRenderer == warm, "Idle home kept rendering or lost glass");
-            var prompt = RoamPrompt.Visibility;
-            var draft = _skinDraft;
-            try
-            {
-                RoamPrompt.Visibility = Visibility.Visible;
-                Check(_hdrAttached, "An idle overlay did not wake HDR for occlusion");
-                await Task.Delay(140);
-                Check(!_hdrAttached, "A covered homepage kept rendering");
-                RoamPrompt.Visibility = prompt;
-                await Task.Delay(80);
-                Check(_hdrAttached && _hdrRenderer == warm, "Uncover did not restore warm glass");
-                _skinDraft = Look with { Glass = "Off" };
-                SyncHdrGlass();
-                EnsureHdrScene();
-                Check(!_hdrAttached && _hdrChrome == null && _hdrRenderer == warm, "Glass Off left live reflections");
-            }
-            finally
-            {
-                RoamPrompt.Visibility = prompt;
-                _skinDraft = draft;
-                SyncHdrGlass();
-            }
-            await Task.Delay(ChromeSettleMs + 260);
-            Check(!_hdrAttached && _hdrChrome != null && _hdrRenderer == warm, "Re-enabled glass failed to park");
-            Console.WriteLine("HDR home: idle, occlusion, wake, glass off/on and device retention passed");
-        }
+        Check(!hdr || (warm != null && _hdrRenderer == warm && !_hdrAttached), "Home did not park HDR");
+        EnsureHdrScene();
+        Check(!_hdrAttached && _hdrRenderer == warm, "Display poll restarted a dormant HDR scene");
         int earlyFrames = 0;
         double earliest = 1;
         void Observe(object? s, EventArgs args)
@@ -348,11 +319,7 @@ public partial class MainWindow
         }
         SettingsOverlay.Visibility = Visibility.Collapsed;
         await Verify(0, 0);
-        Check(!hdr || _hdrRenderer != null && _hdrAttached, "Glass-only HDR did not initialize");
-        HdrGlassBoostSlider.Value = 0;
-        await Verify(0, 0);
         Check(_hdrRenderer == null && !_hdrAttached, "Zero-strength highlighter still rendering");
-        HdrGlassBoostSlider.Value = 48;
         await Verify(0, 150);
         await Verify(100, 0);
         Check(HdrLyricPeaks.Children.Count == 8, "Missing lyric signal options");
@@ -364,8 +331,8 @@ public partial class MainWindow
         }
         ((System.Windows.Controls.RadioButton)HdrLyricPeaks.Children[0]).IsChecked = true;
         await Verify(100, 0);
-        if (hdr) Check(HighlightScene.ArtVerified && HighlightScene.TextVerified && HighlightScene.ChromeVerified,
-            "Missing GPU verification for cover, lyric or glass");
+        if (hdr) Check(HighlightScene.ArtVerified && HighlightScene.TextVerified,
+            "Missing GPU verification for cover or lyric");
         ChkHdrHighlights.IsChecked = false;
         await Verify(100, 0);
         Check(_hdrRenderer == null && BigCoverImage.Source == cover && _lyrics[2].IsActive, "SDR restore failed");

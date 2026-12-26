@@ -124,15 +124,26 @@ public partial class DesktopLyricsWindow
         for (int i = 0; i < 13; ++i)
         {
             string words = i == 7 ? string.Concat(Enumerable.Repeat("晚风轻轻绕过窗台 🌙 ", 6)) :
-                i == 8 ? "东边\n的灯" : "山的那边亮起一盏灯";
+                i == 8 ? "东边\n的灯" : i == 5 ? "山风停在窗前" : "山的那边亮起一盏灯";
             lines.Add(new LyricLine { Text = words, Time = TimeSpan.FromSeconds(i * 4),
                 Translation = i == 6 ? "A light across the hills" : "", Romanization = i == 6 ? "shān" : "",
                 Words = i == 6 ? [new(0, 4, 24000, 1500), new(4, 5, 25500, 2500)] : [] });
         }
+        void CheckStillRow()
+        {
+            var row = _rows[0];
+            Check(_animateUntil == 0 && !row.Motion.HasAnimatedProperties &&
+                row.Stack.RenderTransform.Value.IsIdentity && !row.Stack.LayoutTransform.HasAnimatedProperties &&
+                row.Stack.Opacity == 1 && !DependencyPropertyHelper.GetValueSource(row.Stack, OpacityProperty).IsAnimated,
+                "single layout moved or faded on line change");
+        }
         SetLyricsList(lines, null);
-        UpdateActiveLine(6, lines[6]);
+        UpdateActiveLine(5, lines[5]);
         Show();
         Pump(90);
+        Check(ActiveText?.Text == lines[5].Text, "single layout before cue");
+        UpdateActiveLine(6, lines[6]);
+        CheckStillRow();
         Check(VisibleRows == 1 && ActiveText?.Text == lines[6].Text && ActiveText.Parts.Count >= 2, "single line");
         SyncPosition(TimeSpan.FromSeconds(24.2), true);
         Pump(60);
@@ -166,7 +177,7 @@ public partial class DesktopLyricsWindow
         Check(o.Sweep is "Real" or "Smart", "independent activation from main line mode");
         Click(ModeToggleBtn);
         Pump(50);
-        Check(_menu?.Items.Count == 5, "layout menu");
+        Check(_menu?.Items.Count == 6, "layout menu");
         _menu!.IsOpen = false;
         Click(SettingsBtn);
         Pump(100);
@@ -234,6 +245,15 @@ public partial class DesktopLyricsWindow
                 void Choose(string name) => controls.OfType<RadioButton>().Single(c => Label(c) == name).IsChecked = true;
                 if (page == preferences.LayoutPage)
                 {
+                    Choose("游戏静态");
+                    Check(o.Layout == "Game" && VisibleRows == 1, "game layout choice");
+                    sections[1].IsChecked = true;
+                    Pump(40);
+                    Check(preferences.MotionPage.Children.Cast<UIElement>().Count(c => c.IsVisible) == 1 &&
+                        !Find<RadioButton>(preferences.MotionPage).Any(c => c.IsVisible),
+                        "static mode exposed animated controls");
+                    sections[0].IsChecked = true;
+                    Pump(40);
                     Choose("上下双行");
                     Check(o.Layout == "Double" && VisibleRows == 2, "layout change");
                     Choose("极简单行");
@@ -301,11 +321,37 @@ public partial class DesktopLyricsWindow
             else Check(start - ActiveText.Origin.X > 100, "horizontal follow");
         }
         UpdateActiveLine(8, lines[8]);
+        CheckStillRow();
         Pump(30);
         Check(!ActiveText!.Text.Contains('\n'), "embedded break");
         Console.WriteLine("PASS single row, word clock, compact controls, saved sweep modes, 4 long-line strategies");
-        SelectLayout("Double");
+        var savedEffects = (o.LongLine, o.Hdr, o.Sweep);
+        o.LongLine = "Scroll";
+        o.Hdr = true;
+        o.Sweep = "Real";
+        SelectLayout("Game");
         UpdateActiveLine(6, lines[6]);
+        SyncPosition(TimeSpan.FromSeconds(24.2), true);
+        Pump(60);
+        CheckStillRow();
+        Check(VisibleRows == 1 && !IsRendering && !HasDesktopHdr &&
+            ActiveText is { NeedsAnimation: false } && !SweepBtn.IsVisible, "game mode ran a word clock");
+        UpdateActiveLine(7, lines[7]);
+        SyncPosition(TimeSpan.FromSeconds(28), true);
+        Pump(50);
+        CheckStillRow();
+        var x = ActiveText!.Origin.X;
+        SyncPosition(TimeSpan.FromSeconds(31.8), true);
+        Check(!IsRendering && !ActiveText.NeedsAnimation && ActiveText.LineScale < 1 &&
+            x == ActiveText.Origin.X && o.LongLine == "Scroll" && o.Hdr && o.Sweep == "Real",
+            "game mode moved a long line or overwrote preferences");
+        Console.WriteLine("PASS game static: no transitions, scrolling, word clock or HDR surface; preferences retained");
+        (o.LongLine, o.Hdr, o.Sweep) = savedEffects;
+        SelectLayout("Double");
+        UpdateActiveLine(5, lines[5]);
+        UpdateActiveLine(6, lines[6]);
+        if (SystemParameters.ClientAreaAnimation && !o.ReducedMotion)
+            Check(_animateUntil > 0 && _rows[0].Motion.HasAnimatedProperties, "double layout lost row animation");
         Pump(40);
         Check(VisibleRows == 2 && ActiveText == _rows[0].Text && _rows[1].Text.Text == lines[7].Text, "stack");
         SelectLayout("Alternate");
@@ -329,7 +375,7 @@ public partial class DesktopLyricsWindow
             UpdateActiveLine(6, lines[6]);
             Check(count == 0 ? VisibleRows is 3 or 5 or 7 : VisibleRows == count, "immersive count");
         }
-        for (int i = 0; i < 100; ++i) SelectLayout(Layouts.Keys.ElementAt(i % 5));
+        for (int i = 0; i < 100; ++i) SelectLayout(Layouts.Keys.ElementAt(i % Layouts.Count));
         SelectLayout("Single");
         Pump(50);
         Check(Width == 310 && VisibleRows == 1 && _rows.Count <= 7, "layout memory / row reuse");
@@ -344,6 +390,6 @@ public partial class DesktopLyricsWindow
         Hide();
         Check(!IsRendering && !IsEditing, "hidden window still ticking");
         Close();
-        Console.WriteLine("PASS migration, preferences, 5 layouts, 100 layout switches, 30 rapid track resets, hidden idle");
+        Console.WriteLine("PASS migration, preferences, 6 layouts, 100 layout switches, 30 rapid track resets, hidden idle");
     }
 }

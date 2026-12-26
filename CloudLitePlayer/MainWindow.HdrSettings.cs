@@ -14,7 +14,6 @@ public partial class MainWindow
     {
         HdrLyricBoostSlider.Value = _settings.HdrLyricBoost;
         HdrCoverBoostSlider.Value = _settings.HdrCoverBoost;
-        HdrGlassBoostSlider.Value = _settings.HdrGlassBoost;
         foreach (RadioButton option in HdrLyricPeaks.Children)
             option.IsChecked = int.TryParse(option.Tag as string, out int nits) && nits == _settings.HdrLyricPeakNits;
         ChkHdrHighlights.IsChecked = _settings.EnableHdrHighlights;
@@ -71,7 +70,6 @@ public partial class MainWindow
         if (_initializingSettings || !_settings.EnableHdrHighlights) return;
         _settings.HdrLyricBoost = (int)Math.Round(HdrLyricBoostSlider.Value);
         _settings.HdrCoverBoost = (int)Math.Round(HdrCoverBoostSlider.Value);
-        _settings.HdrGlassBoost = (int)Math.Round(HdrGlassBoostSlider.Value);
         ApplyHdrStrength();
     }
 
