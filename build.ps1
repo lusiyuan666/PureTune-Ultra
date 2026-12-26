@@ -99,6 +99,7 @@ try {
     }
     [IO.File]::WriteAllText("$stage\version.nsh",($defs -join "`r`n"),$utf)
     $license=[IO.File]::ReadAllText("$root\LICENSE")+"`n`nQRC`n"+[IO.File]::ReadAllText("$root\LICENSE.qrc")
+    $license+="`n`n"+[IO.File]::ReadAllText("$root\LICENSE.hdr")
     $license+="`n`nSource Han Sans CN`n"+[IO.File]::ReadAllText("$root\CloudLitePlayer\Assets\Fonts\LICENSE.txt")
     $license+="`n`nBASSOPUS`n"+[IO.File]::ReadAllText("$root\CloudLitePlayer\Native\bassopus.txt")
 Push-Location "$installer\host"
