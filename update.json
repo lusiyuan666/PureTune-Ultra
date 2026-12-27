@@ -1,11 +1,11 @@
 {
-  "version": "12.7.0",
+  "version": "12.7.1",
   "channel": "stable",
-  "publishedAt": "2026-12-27T02:01:42.5404597+00:00",
-  "notes": "桌面歌词新增极简单行、游戏静态等六种布局，可单独设置逐字效果。播放栏左键开关，右键设置，锁定后鼠标穿透。\n优化长歌单滚动、搜索位置恢复和全屏歌词转场，修复快速反向滚动时的列表空白。\nHDR 高光随歌词入场，改善高亮后字体显粗的问题，支持最高 3000 尼特信号。实际亮度取决于显示设备。\n选择原目录并保留数据与配置即可升级。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.0/PureTune-12.7.0-Setup-x64.exe",
-  "sha256": "860b16b35a32d6e39f8d420419562a12f716607f21ab439ab517d973eea6f4a7",
-  "size": 64303631,
+  "publishedAt": "2026-12-27T17:01:59.6479606+00:00",
+  "notes": "修复重复曲目的续播、定位和高亮错误，清空待播清单后重新启动不再恢复旧歌曲。队列只有同一首歌时，随机播放也能继续。\n网易云音乐云盘翻页时保留筛选和滚动位置，云盘与普通歌单中同曲的红心同步更新。\n修复 QQ 音乐切换账号后旧资料覆盖新账号、网易云资料缺失时误判退出的问题。\n及时释放切歌、取消加载和解码失败后遗留的临时文件。选择原目录并保留数据与配置即可升级。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.1/PureTune-12.7.1-Setup-x64.exe",
+  "sha256": "103e3c121846f0024608beac6cd5665833e2e1fada57d77076f6f9542e5ea5dc",
+  "size": 64317020,
   "minVersion": "1.2.13",
   "force": false
 }
