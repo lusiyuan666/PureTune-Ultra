@@ -29,6 +29,7 @@ public partial class MainWindow
         internal readonly CancellationTokenSource Lifetime = lifetime;
         internal readonly IAsyncEnumerator<NeteaseApiClient.CloudPage> Pages = pages;
         internal readonly List<TrackItem> Tracks = [];
+        internal int InitialLoading;
         internal bool Busy;
         internal bool End;
         internal async Task Stop()
@@ -46,8 +47,47 @@ public partial class MainWindow
         }
     }
 
+    // The text box can be one debounce interval ahead of the visible rows.
+    // Append using the filter that produced this view. A pending search will
+    // run against the complete source, including any newly arrived songs.
+    internal sealed class CloudTrackRows : ObservableCollection<TrackItem>
+    {
+        private readonly List<TrackItem> _all;
+        private readonly List<TrackItem> _visible;
+        private readonly string? _keyword;
+
+        internal CloudTrackRows(List<TrackItem> all, List<TrackItem> visible, string? keyword) : base(visible)
+        {
+            _all = all;
+            _visible = visible;
+            _keyword = keyword;
+        }
+
+        internal bool Appending { get; private set; }
+
+        internal void AppendPage(List<TrackItem> page)
+        {
+            Appending = true;
+            try
+            {
+                foreach (var track in page)
+                {
+                    track.Index = _all.Count + 1;
+                    _all.Add(track);
+                    if (!ReferenceEquals(_visible, _all))
+                    {
+                        if (!MatchesPlaylistFilter(track, _keyword)) continue;
+                        _visible.Add(track);
+                    }
+                    Add(track);
+                }
+            }
+            finally { Appending = false; }
+        }
+    }
+
     private CloudView? _cloudView;
-    private ObservableCollection<TrackItem>? _cloudRows;
+    private CloudTrackRows? _cloudRows;
     private string _viewName = string.Empty;
     private string _activeViewKey
     {
@@ -59,6 +99,12 @@ public partial class MainWindow
             {
                 _cloudView = null;
                 _cloudRows = null;
+                _filterCts?.Cancel();
+                if (old.InitialLoading != 0)
+                {
+                    EndLoading(old.InitialLoading);
+                    if (_skeletonActive) EndTrackListSkeleton();
+                }
                 CloudNext.Visibility = Visibility.Collapsed;
                 _ = old.Stop();
             }
@@ -75,12 +121,17 @@ public partial class MainWindow
         _currentSourcePlaylistId = 0;
         UpdateNavIndicators();
         ShowTrackView("音乐云盘", "正在同步你的网易云音乐云盘…");
+        ClearPendingTrackView();
         BeginTrackListSkeleton();
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
         var view = _cloudView = new(_api.SessionRevision, lifetime, _api.CloudPagesAsync(lifetime.Token).GetAsyncEnumerator());
-        int loadingGen = BeginLoading();
+        view.InitialLoading = BeginLoading();
         try { await ReadCloudPageAsync(view); }
-        finally { EndLoading(loadingGen); }
+        finally
+        {
+            if (view == _cloudView) EndLoading(view.InitialLoading);
+            view.InitialLoading = 0;
+        }
     }
 
     private async void LoadNextCloud_Click(object sender, RoutedEventArgs e)
@@ -107,15 +158,17 @@ public partial class MainWindow
             ViewSubtitleText.Text = $"网易云私人音乐云盘 · 已载入 {count} / {page.Total} 首{size}{skipped}";
             SyncLikedFlags(page.Tracks);
             SyncPlayingFlags(page.Tracks);
-            if (_cloudRows == null || !string.IsNullOrWhiteSpace(PlaylistFilterBox.Text))
+            if (_cloudRows == null)
             {
                 view.Tracks.AddRange(page.Tracks);
-                ReplaceCurrentTracks(view.Tracks, animateReveal: _cloudRows == null);
+                _filterCts?.Cancel(); // ReplaceCurrentTracks applies the latest text immediately.
+                ReplaceCurrentTracks(view.Tracks, animateReveal: true);
             }
             else
             {
-                // Keep the existing viewport, row containers and scroll thumb when appending.
-                foreach (var t in page.Tracks) { view.Tracks.Add(t); _cloudRows.Add(t); }
+                // Never rebind or reset the viewport on a subsequent page.
+                _cloudRows.AppendPage(page.Tracks);
+                ResolveTrackLocator(TracksListBox);
             }
             CloudNext.Content = "下一页";
             CloudNext.Visibility = page.More ? Visibility.Visible : Visibility.Collapsed;

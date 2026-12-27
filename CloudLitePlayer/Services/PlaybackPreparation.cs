@@ -1,4 +1,5 @@
 using CloudLitePlayer.Models;
+using System.IO;
 
 namespace CloudLitePlayer.Services;
 
@@ -49,6 +50,50 @@ internal sealed record PrefetchedPlayback(PlaybackResolution Resolution, DateTim
 internal sealed record BufferedPlayback(string Path, AudioQuality? ActualQuality, string? QualityNote = null)
 {
     internal PlaybackResolution Resolve(PlaybackCacheKey key) => new(key, Path, ActualQuality, QualityNote: QualityNote);
+}
+
+// Accessed on the playback dispatcher. Only the writer can remove a file it owns.
+internal sealed class PlaybackBufferCache(PlaybackTempFiles files)
+{
+    private readonly Dictionary<PlaybackCacheKey, BufferedPlayback> _entries = [];
+    internal IReadOnlyDictionary<PlaybackCacheKey, BufferedPlayback> Entries => _entries;
+
+    private void ReleaseUnused(string path)
+    {
+        if (!_entries.Values.Any(entry => entry.Path == path)) files.Release(path);
+    }
+
+    internal void Remove(PlaybackCacheKey key)
+    {
+        if (_entries.Remove(key, out var old)) ReleaseUnused(old.Path);
+    }
+
+    internal void Remember(PlaybackResolution value)
+    {
+        if (string.IsNullOrEmpty(value.Url)) return;
+        _entries.TryGetValue(value.Key, out var previous);
+        _entries[value.Key] = new(value.Url, value.ActualQuality, value.QualityNote);
+        if (previous != null && previous.Path != value.Url) ReleaseUnused(previous.Path);
+    }
+
+    // Adopt a completed download only after the decoder and the request both accept it.
+    internal async Task<bool> OpenAsync(PlaybackResolution value, Func<bool> valid,
+        Func<string, Task<bool>> open, CancellationToken ct)
+    {
+        var path = value.Url;
+        if (string.IsNullOrEmpty(path)) return false;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!valid() || !File.Exists(path)) return false;
+            bool started = await open(path);
+            ct.ThrowIfCancellationRequested();
+            if (!started || !valid()) return false;
+            Remember(value);
+            return true;
+        }
+        finally { ReleaseUnused(path); }
+    }
 }
 
 internal static class PlaybackPreparation

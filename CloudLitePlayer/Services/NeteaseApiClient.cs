@@ -495,10 +495,23 @@ public partial class NeteaseApiClient : IDisposable
         var id = hasProfile ? ReadLong(profile, "userId") : 0;
         if (id <= 0 && hasProfile) id = ReadLong(profile, "id");
         if (id <= 0 && hasAccount) id = ReadLong(account, "id");
-        if (id <= 0 && !root.TryGetProperty("profile", out _) && !root.TryGetProperty("account", out _) &&
-            !envelope.TryGetProperty("profile", out _) && !envelope.TryGetProperty("account", out _))
-            throw new JsonException("Incomplete account response.");
-        if (id <= 0) return new UserProfile();
+        // A partial profile object is not an explicit sign-out. Preserve the current
+        // identity on malformed replies, while still accepting null guest profiles.
+        if (id <= 0)
+        {
+            bool explicitGuest = false;
+            foreach (var obj in new[] { envelope, root })
+            {
+                foreach (var key in new[] { "profile", "account" })
+                {
+                    if (!obj.TryGetProperty(key, out var field)) continue;
+                    if (field.ValueKind != JsonValueKind.Null) throw new JsonException("Incomplete account response.");
+                    explicitGuest = true;
+                }
+            }
+            if (!explicitGuest) throw new JsonException("Missing account response.");
+            return new UserProfile();
+        }
         var name = hasProfile && profile.TryGetProperty("nickname", out var nickname) && nickname.ValueKind == JsonValueKind.String
             ? nickname.GetString() ?? "" : "";
         if (name.Length == 0 && hasAccount && account.TryGetProperty("userName", out var userName) && userName.ValueKind == JsonValueKind.String)
@@ -1981,41 +1994,14 @@ public partial class NeteaseApiClient : IDisposable
     {
         ct.ThrowIfCancellationRequested();
         if (!NeteaseAudioUrlPolicy.TryGetTrustedUri(url, out var uri)) return null;
-        string? filePath = null;
-        var completed = false;
         try
         {
-            var tempDir = AppPaths.AudioTempDirectory;
-            Directory.CreateDirectory(tempDir);
-            var threshold = DateTime.UtcNow - TimeSpan.FromMinutes(30);
-            foreach (var old in Directory.GetFiles(tempDir, "stream_*"))
-            {
-                try
-                {
-                    if (File.GetLastWriteTimeUtc(old) < threshold) File.Delete(old);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            }
-
             var extension = Path.GetExtension(uri.AbsolutePath).ToLowerInvariant();
             if (extension is not (".flac" or ".m4a")) extension = ".mp3";
-            filePath = Path.Combine(tempDir, $"stream_{songId}_{Guid.NewGuid():N}{extension}");
             using var response = await _audioPolicy.GetAsync(_audioHttp, uri, ct);
-            await using (var file = File.Create(filePath))
-                await response.Content.CopyToAsync(file, ct);
-            ct.ThrowIfCancellationRequested();
-            completed = true;
-            return filePath;
+            return await PlaybackTempFiles.Shared.WriteAsync(response.Content, extension, ct);
         }
         catch (Exception error) when (CanIgnoreEndpointError(error, ct)) { return null; }
-        finally
-        {
-            if (!completed && filePath != null)
-            {
-                try { File.Delete(filePath); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            }
-        }
     }
 
     private static (string? Url, string? Level, long Size) ExtractSongUrl(JsonElement root, long songId, int maximumBitrate, out bool locked)

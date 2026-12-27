@@ -225,7 +225,7 @@ public class AudioPlayerService : IDisposable
                 _prefetchTriggeredForTrackId = 0;
                 foreach (var t in _queue) t.IsPlaying = false;
                 AcceptSelection(nextTrack);
-                var idx = _queue.FindIndex(t => SameSong(t, nextTrack));
+                var idx = FindQueueRow(nextTrack);
                 if (idx >= 0)
                 {
                     _currentIndex = idx;
@@ -382,20 +382,37 @@ public class AudioPlayerService : IDisposable
 
     public int RemainingCount => _currentIndex < 0 ? 0 : Math.Max(0, _queue.Count - 1 - _currentIndex);
 
+    // A song may appear more than once in a playlist. Queue clicks, preloads and
+    // navigation carry the exact row. Only detached song descriptors need an ID lookup.
+    private int FindQueueRow(TrackItem track)
+    {
+        int row = _queue.IndexOf(track);
+        if (row >= 0) return row;
+        if (SameSong(CurrentTrack, track)) return _currentIndex;
+        return _queue.FindIndex(t => SameSong(t, track));
+    }
+
     public void SetQueueAndSelect(IEnumerable<TrackItem> tracks, TrackItem selected)
     {
         ResetOrder();
         var replacement = tracks.ToList();
         bool differentRows = !_queue.SequenceEqual(replacement, ReferenceEqualityComparer.Instance);
-        bool changed = differentRows || !SameSong(CurrentTrack, selected);
+        if (differentRows && replacement.Count > 1)
+        {
+            var seen = new HashSet<TrackItem>(replacement.Count, ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < replacement.Count; i++)
+                if (!seen.Add(replacement[i])) replacement[i] = replacement[i].CopyQueueRow();
+        }
+        int previousIndex = _currentIndex;
         foreach (var t in _queue) t.IsPlaying = false;
         _queue = replacement;
-        _currentIndex = _queue.FindIndex(t => SameSong(t, selected));
+        if (differentRows) _currentIndex = -1;
+        _currentIndex = FindQueueRow(selected);
         if (_currentIndex < 0 && _queue.Count > 0)
             _currentIndex = 0;
         DiscardResumePositionForOtherTrack(CurrentTrack);
         InvalidatePreload();
-        if (changed) PlaybackOrderChanged?.Invoke();
+        if (differentRows || _currentIndex != previousIndex) PlaybackOrderChanged?.Invoke();
         if (differentRows) _snapshot = null;
         QueueChanged?.Invoke();
     }
@@ -435,10 +452,10 @@ public class AudioPlayerService : IDisposable
             return false; // 之前队列为空，调用方可直接起播
         }
 
-        if (SameSong(_queue[_currentIndex], track))
+        int existingIdx = FindQueueRow(track);
+        if (existingIdx == _currentIndex)
             return true;
 
-        int existingIdx = _queue.FindIndex(t => SameSong(t, track));
         if (existingIdx >= 0)
         {
             _queue.RemoveAt(existingIdx);
@@ -505,7 +522,8 @@ public class AudioPlayerService : IDisposable
         _preloadCts = new CancellationTokenSource();
         var ct = _preloadCts.Token;
         _preloadIsValid = isValid;
-        _preparingNext = _queue.FirstOrDefault(t => SameSong(t, track));
+        int row = FindQueueRow(track);
+        _preparingNext = row >= 0 ? _queue[row] : null;
         _ = PreloadAsync();
 
         async Task PreloadAsync()
@@ -544,7 +562,7 @@ public class AudioPlayerService : IDisposable
 
         foreach (var t in _queue) t.IsPlaying = false;
         AcceptSelection(track);
-        var idx = _queue.FindIndex(t => SameSong(t, track));
+        var idx = FindQueueRow(track);
         if (idx >= 0)
         {
             _currentIndex = idx;
@@ -573,10 +591,10 @@ public class AudioPlayerService : IDisposable
     {
         // Use the newly requested song for progress input during provider resolution,
         // including automatic advance and queue-row clicks.
-        if (!SameSong(CurrentTrack, track))
+        if (!ReferenceEquals(CurrentTrack, track))
         {
-            int index = _queue.FindIndex(t => SameSong(t, track));
-            if (index >= 0)
+            int index = FindQueueRow(track);
+            if (index >= 0 && index != _currentIndex)
             {
                 AcceptSelection(track);
                 _currentIndex = index;
@@ -682,7 +700,7 @@ public class AudioPlayerService : IDisposable
 
     private void AcceptSelection(TrackItem track)
     {
-        if (Mode == PlayMode.Shuffle && CurrentTrack is { } old && !SameSong(old, track))
+        if (Mode == PlayMode.Shuffle && CurrentTrack is { } old && !ReferenceEquals(old, track))
             _shuffleHistory.Push(old);
         _shuffleUpcoming.RemoveAll(t => SameSong(t, track));
         // A successful gapless transition may have skipped an unavailable
@@ -707,6 +725,9 @@ public class AudioPlayerService : IDisposable
         if (_shuffleUpcoming.Count == 0)
         {
             _shuffleUpcoming.AddRange(_queue.Where(t => !SameSong(t, CurrentTrack) && !SameSong(t, _playNext)));
+            // Prefer a different song, but a queue of repeated occurrences must still advance.
+            if (_shuffleUpcoming.Count == 0 && _playNext == null)
+                _shuffleUpcoming.AddRange(_queue.Where(t => !ReferenceEquals(t, CurrentTrack)));
             _rng.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_shuffleUpcoming));
         }
         int i = offset - 1 - (_playNext == null ? 0 : 1);
@@ -722,7 +743,7 @@ public class AudioPlayerService : IDisposable
         {
             var next = PeekNextTrack(offset);
             if (next == null) break;
-            if (Mode != PlayMode.SingleLoop && _queue.Count > 1 && SameSong(next, CurrentTrack)) continue;
+            if (Mode != PlayMode.SingleLoop && _queue.Count > 1 && ReferenceEquals(next, CurrentTrack)) continue;
             if (!result.Any(x => SameSong(x, next))) result.Add(next);
             if (Mode == PlayMode.SingleLoop) break;
         }
@@ -767,7 +788,7 @@ public class AudioPlayerService : IDisposable
         _queue.InsertRange(index, added);
         if (_currentIndex < 0) _currentIndex = 0;
         else if (index <= _currentIndex) _currentIndex += added.Count;
-        if (after != null && SameSong(after, CurrentTrack)) _playNext = added[0];
+        if (after != null && ReferenceEquals(after, CurrentTrack)) _playNext = added[0];
         _shuffleUpcoming.Clear();
         QueueEdited();
         return added.Count;

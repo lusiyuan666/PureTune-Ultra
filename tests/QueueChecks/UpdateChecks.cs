@@ -73,6 +73,9 @@ internal static class UpdateChecks
             BuildInfo.ShortVersion("12.7.1.0") == "12.7.1.0");
         Require(UpdateFeed.Available(release, "1.2.64") && UpdateFeed.Available(release, "1.2.66") &&
             !UpdateFeed.Available(release, "12.7.0.0") && !UpdateFeed.Available(release, "12.7.1"));
+        var patchRelease = release with { Version = "12.7.1" };
+        Require(UpdateFeed.Available(patchRelease, "12.7.0") && UpdateFeed.Available(patchRelease, "12.7.0.0") &&
+            !UpdateFeed.Available(patchRelease, "12.7.1.0") && !UpdateFeed.Available(patchRelease, "12.7.2"));
         Console.WriteLine("PASS 12.7 label, previous stable upgrade, same build and patch ordering");
         Require(UpdateFeed.Available(item, "1.2.9") && !UpdateFeed.Available(item, "1.2.10.0"));
         Require(!UpdateFeed.Available(item, "1.2.11") && UpdateFeed.Available(item with { Force = true }, "1.2.11"));

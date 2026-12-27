@@ -144,11 +144,18 @@ public partial class MainWindow
             _playlistMemoryCache["pl_-1"] = [song];
             AssertLook(GetCachedTracksAsync("pl_-1") is { IsCompletedSuccessfully: true, Result: null },
                 "unscoped liked cache must not be used without an owner");
-            ForgetAccount(MusicSource.QQ);
+            _qqLikedExternalIds.Add("test-previous-like");
+            int qqRevision = _playbackRevisions.Get(MusicSource.QQ);
+            int neteaseRevision = _playbackRevisions.Get(MusicSource.Netease);
+            InvalidateQqAccountState("test-previous-account");
+            AssertLook(_playbackRevisions.Get(MusicSource.QQ) != qqRevision &&
+                _playbackRevisions.Get(MusicSource.Netease) == neteaseRevision &&
+                !_qqLikedExternalIds.Contains("test-previous-like") && ViewSubtitleText.Text.Contains("已切换"),
+                "QQ account replacement must invalidate only QQ playback and clear old likes");
             AssertLook(_dailyPreviewTracks.Count == 0 && _navHistory.Count == 0 && !BackNavBtn.IsEnabled &&
                 _currentNavAction == null && _playlistMemoryCache.Count == 0 &&
                 string.IsNullOrEmpty(DailyPreview1.Text + DailyPreview2.Text + DailyPreview3.Text),
-                "logged-out daily and navigation state");
+                "previous account daily and navigation state");
         }
         finally
         {
@@ -1175,6 +1182,7 @@ public partial class MainWindow
         Console.WriteLine("PASS recent local and cloud fixtures, shared HQ/SQ vectors, local fallback, plus menu");
         CheckPlaylistCoverSwitch(pump);
         CheckPlaylistMotion(pump);
+        CheckCloudPaging(pump);
         CheckArtistAlbums(pump);
         CheckDeviceLayout(pump, click, shot);
         _activeViewKey="daily_recommend";
@@ -2224,8 +2232,17 @@ public partial class MainWindow
             Click(MuteBtn);
             UpdateLayout();
             latencies.Add(Stopwatch.GetElapsedTime(tick).TotalMilliseconds);
-            Pump(24);
-            AssertLook(VolumeCard.IsVisible && _volumeAnchor == MuteBtn, $"volume interrupted before second click {i}");
+            AssertLook(VolumeCard.IsVisible && _volumeAnchor == MuteBtn, $"volume failed to open {i}");
+            string? closedBy = null;
+            void CaptureClose(object sender, DependencyPropertyChangedEventArgs e)
+            {
+                if (e.NewValue is false) closedBy ??= Environment.StackTrace;
+            }
+            VolumeCard.IsVisibleChanged += CaptureClose;
+            try { Pump(24); }
+            finally { VolumeCard.IsVisibleChanged -= CaptureClose; }
+            AssertLook(VolumeCard.IsVisible && _volumeAnchor == MuteBtn,
+                $"volume interrupted before second click {i}, active={IsActive}, anchor={_volumeAnchor?.Name}, closed by {closedBy}");
             Click(MuteBtn);
             AssertLook(!VolumeCard.IsVisible && VolumeReflection.Visual==null,"close during animation");
         }

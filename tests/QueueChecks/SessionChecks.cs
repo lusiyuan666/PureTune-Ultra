@@ -141,6 +141,7 @@ internal static class SessionChecks
             var task = n.RefreshUserProfileAsync();
             n.Logout();
             Check(!(await task).IsLoggedIn && !File.Exists(path), "logout during retry");
+            await SessionProfileChecks.Run(dir);
             Console.WriteLine($"PASS {checks} login maintenance, concurrency, cancellation, restart, expiry and reconnect");
         }
         finally { Directory.Delete(dir, true); }

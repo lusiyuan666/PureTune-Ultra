@@ -291,6 +291,16 @@ public class TrackItem : INotifyPropertyChanged
         }
     }
 
+    // A repeated reference needs its own WPF container identity, without
+    // forwarding notifications to views bound to the original row.
+    internal TrackItem CopyQueueRow()
+    {
+        var copy = (TrackItem)MemberwiseClone();
+        copy.PropertyChanged = null;
+        copy._isPlaying = copy._isBatchChecked = false;
+        return copy;
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
     protected void OnPropertyChanged([CallerMemberName] string? name = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

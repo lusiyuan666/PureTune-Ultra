@@ -133,6 +133,36 @@ public class AppSettings
     public bool IsMuted { get; set; } = false;
     public SavedTrackSnapshot? LastTrack { get; set; }
     public double LastPositionSeconds { get; set; } = 0;
+    // Keep the row in the same atomic checkpoint as the song and position.
+    // Missing = legacy install. -1 = explicitly cleared, even if startup_cache.json is stale.
+    public int? LastQueueIndex { get; set; }
+    internal bool QueueWasCleared => LastQueueIndex == -1 && LastTrack == null;
+
+    internal void ClearLastPlayback()
+    {
+        LastTrack = null;
+        LastPositionSeconds = 0;
+        LastQueueIndex = -1;
+    }
+
+    internal TrackItem RestoreQueueRow(List<TrackItem> queue, TrackItem saved)
+    {
+        // Queue edits and progress saves run independently. Never trust a stale index
+        // without checking the platform, song, cloud copy and owner as well.
+        int index = LastQueueIndex ?? -1;
+        if (index < 0 || index >= queue.Count || !AudioPlayerService.SameSong(queue[index], saved))
+        {
+            index = queue.FindIndex(t => AudioPlayerService.SameSong(t, saved) && t.OfflineOnly == saved.OfflineOnly);
+            if (index < 0) index = queue.FindIndex(t => AudioPlayerService.SameSong(t, saved));
+        }
+        if (index < 0)
+        {
+            queue.Insert(0, saved);
+            return saved;
+        }
+        if (queue[index].OfflineOnly != saved.OfflineOnly) queue[index] = saved;
+        return queue[index];
+    }
     // Written in the same atomic snapshot as the song and position. Only the
     // matching updater restart may consume it. Normal launches never autoplay.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -149,12 +179,13 @@ public class AppSettings
 
     // A paused device can return zero after the output has been released. Retain
     // the last saved timestamp only for the same song and a nonzero displayed position.
-    internal void RememberTrack(TrackItem current, double seconds, bool playing, bool showingProgress)
+    internal void RememberTrack(TrackItem current, double seconds, bool playing, bool showingProgress, int? queueIndex = null)
     {
         if (seconds > 0 || playing || !showingProgress || LastTrack == null ||
             LastTrack.CloudOwnerId != current.CloudOwnerId || LastTrack.CloudSongId != current.CloudSongId || LastTrack.Id != current.Id || LastTrack.Source != current.Source)
             LastPositionSeconds = Math.Max(0, seconds);
         LastTrack = SavedTrackSnapshot.FromPlayback(current);
+        LastQueueIndex = queueIndex >= 0 ? queueIndex : null;
     }
 
     public int LastPlayMode { get; set; } = 0;
@@ -389,13 +420,16 @@ public static class AppSettingsService
 
     private static readonly string LastQueuePath = Path.Combine(AppPaths.DataDirectory, "last_queue.json");
 
-    public static void SaveLastQueue(string sourceName, IReadOnlyList<TrackItem> queue)
+    public static void SaveLastQueue(string sourceName, IReadOnlyList<TrackItem> queue) =>
+        SaveLastQueue(sourceName, queue, LastQueuePath);
+
+    internal static void SaveLastQueue(string sourceName, IReadOnlyList<TrackItem> queue, string path)
     {
-        string temp = LastQueuePath + ".tmp";
+        string temp = path + ".tmp";
         try
         {
-            if (queue.Count == 0) { File.Delete(LastQueuePath); return; }
-            Directory.CreateDirectory(AppPaths.DataDirectory);
+            if (queue.Count == 0) { File.Delete(path); return; }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             // Serialize the full selection incrementally and never replace a good queue with a partial write.
             using (var stream = File.Create(temp))
                 JsonSerializer.Serialize(stream, new
@@ -403,7 +437,7 @@ public static class AppSettingsService
                     SourceName = sourceName ?? string.Empty,
                     Tracks = queue.Select(SavedTrackSnapshot.FromPlayback)
                 });
-            File.Move(temp, LastQueuePath, overwrite: true);
+            File.Move(temp, path, overwrite: true);
         }
         catch (Exception ex)
         {
@@ -412,14 +446,16 @@ public static class AppSettingsService
         }
     }
 
-    public static (string SourceName, List<TrackItem> Tracks) LoadLastQueue()
+    public static (string SourceName, List<TrackItem> Tracks) LoadLastQueue() => LoadLastQueue(LastQueuePath);
+
+    internal static (string SourceName, List<TrackItem> Tracks) LoadLastQueue(string path)
     {
         try
         {
-            if (!File.Exists(LastQueuePath))
+            if (!File.Exists(path))
                 return (string.Empty, []);
-            var json = File.ReadAllText(LastQueuePath);
-            var payload = JsonSerializer.Deserialize<SavedQueueSnapshot>(json);
+            using var file = File.OpenRead(path);
+            var payload = JsonSerializer.Deserialize<SavedQueueSnapshot>(file);
             if (payload?.Tracks == null || payload.Tracks.Count == 0)
                 return (string.Empty, []);
             return (payload.SourceName ?? string.Empty, payload.Tracks.Select(t => t.ToPlaybackTrack()).ToList());

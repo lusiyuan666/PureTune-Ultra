@@ -14,45 +14,53 @@ public partial class MainWindow
     {
         button.Tag = list;
         _trackLocators[list] = (button, -1);
-        void Resolve()
-        {
-            var current = _player.CurrentTrack;
-            int index = -1;
-            if (list.IsVisible && current != null)
-            {
-                index = list.Items.IndexOf(current);
-                // Reopened playlists, filtered results and restored queues may use distinct instances.
-                if (index < 0)
-                {
-                    for (int i = 0; i < list.Items.Count; i++)
-                    {
-                        if (list.Items[i] is TrackItem item && IsSameSong(item, current))
-                        {
-                            index = i;
-                            break;
-                        }
-                    }
-                }
-            }
-            _trackLocators[list] = (button, index);
-            if (list == TracksListBox)
-                button.ToolTip = index >= 0 ? "定位当前播放歌曲" :
-                    current != null && _allTracksInView.Any(t => IsSameSong(t, current))
-                        ? "清除筛选并定位当前播放歌曲" : "在待播清单中定位当前播放歌曲";
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => UpdateTrackLocator(list));
-        }
-
+        void Resolve() => ResolveTrackLocator(list);
         _player.TrackChanged += _ => Resolve();
         _player.QueueChanged += Resolve;
-        ((INotifyCollectionChanged)list.Items).CollectionChanged += (_, _) => Resolve();
+        ((INotifyCollectionChanged)list.Items).CollectionChanged += (_, _) =>
+        {
+            // Keep incremental WPF notifications but scan the song list just
+            // once per cloud page, including pages with no visible matches.
+            if (list.ItemsSource is not CloudTrackRows { Appending: true }) Resolve();
+        };
         list.IsVisibleChanged += (_, _) => Resolve();
         list.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => UpdateTrackLocator(list)));
         list.SizeChanged += (_, _) => UpdateTrackLocator(list);
         list.IsHitTestVisibleChanged += (_, _) => UpdateTrackLocator(list);
     }
 
+    private void ResolveTrackLocator(ListBox list)
+    {
+        var button = _trackLocators[list].Button;
+        var current = _player.CurrentTrack;
+        int index = -1;
+        if (list.IsVisible && current != null)
+        {
+            index = list.Items.IndexOf(current);
+            // Reopened playlists, filtered results and restored queues may use distinct instances.
+            if (index < 0)
+            {
+                for (int i = 0; i < list.Items.Count; i++)
+                {
+                    if (list.Items[i] is TrackItem item && IsSameSong(item, current))
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+        }
+        _trackLocators[list] = (button, index);
+        if (list == TracksListBox)
+            button.ToolTip = index >= 0 ? "定位当前播放歌曲" :
+                current != null && _allTracksInView.Any(t => IsSameSong(t, current))
+                    ? "清除筛选并定位当前播放歌曲" : "在待播清单中定位当前播放歌曲";
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => UpdateTrackLocator(list));
+    }
+
     private static bool IsSameSong(TrackItem item, TrackItem track) =>
-        item.Source == track.Source && (item.Id != 0 && item.Id == track.Id ||
+        item.Source == track.Source && item.CloudSongId == track.CloudSongId &&
+        item.CloudOwnerId == track.CloudOwnerId && (item.Id != 0 && item.Id == track.Id ||
             !string.IsNullOrEmpty(item.ExternalId) && item.ExternalId == track.ExternalId);
 
     private void UpdateTrackLocator(ListBox list)
@@ -77,8 +85,8 @@ public partial class MainWindow
 
     private void LocatePlaying_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: ListBox list }) return;
-        int index = _trackLocators[list].Index;
+        if (sender is not Button { Tag: ListBox list } || !_trackLocators.TryGetValue(list, out var locator)) return;
+        int index = locator.Index;
         if (index < 0 && list == TracksListBox && _player.CurrentTrack is TrackItem current)
         {
             if (_allTracksInView.Any(t => IsSameSong(t, current)))

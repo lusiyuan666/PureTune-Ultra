@@ -115,7 +115,9 @@ public partial class MainWindow
         bool wasMissing = !_qq.HasHomeProfile || _qq.NeedsLogin;
         bool renewed = await _qq.TryRefreshSessionAsync(_qq.NeedsLogin, ct);
         if (!Current()) return;
-        if (renewed || wasMissing) await _qq.LoadProfileAsync(ct);
+        // A partial homepage can have a nickname but no membership information.
+        // Retry it on the next scheduled check without reloading the library.
+        if (renewed || wasMissing || !_qq.MembershipKnown) await _qq.LoadProfileAsync(ct);
         if (!Current() || _activeSource != MusicSource.QQ) return;
         RenderQQUserHeader(true);
         if (wasMissing && _qq.HasHomeProfile && !_qq.NeedsLogin) await LoadQQLibraryAsync(quiet: true);

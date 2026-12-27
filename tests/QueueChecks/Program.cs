@@ -236,8 +236,10 @@ internal static class QueueChecks
 
     private static void Main()
     {
+        QueuePersistenceChecks.Run();
         CheckAdvance().GetAwaiter().GetResult();
         CheckPresentation();
+        PlaybackTempFileChecks.Run().GetAwaiter().GetResult();
         SessionChecks.Run().GetAwaiter().GetResult();
 QqListenChecks.Run().GetAwaiter().GetResult();
         NeteaseListeningChecks.Run().GetAwaiter().GetResult();
@@ -249,6 +251,7 @@ QqListenChecks.Run().GetAwaiter().GetResult();
         ListeningChecks.Run().GetAwaiter().GetResult();
         UpdateChecks.Run().GetAwaiter().GetResult();
         CheckWheelMotion();
+        CloudPageChecks.Run();
         LocalMusicChecks.Run().GetAwaiter().GetResult();
         CheckLyricTiming();
         LyricCreditChecks.Run().GetAwaiter().GetResult();

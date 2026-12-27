@@ -230,33 +230,31 @@ public partial class MainWindow
                         _qualityFallback = (quality, reason);
                         return value with { Url = null, Error = reason + "，继续使用当前音源" };
                     }
-                    if (local) value = await PrepareBufferedPlaybackAsync(track, value, token);
                     token.ThrowIfCancellationRequested();
                     if (!IsCurrentRequest()) throw new OperationCanceledException(token);
                     if (!IsPlaybackCurrent(value.Key)) return value;
-                    if (string.IsNullOrEmpty(value.Url) || (local && !File.Exists(value.Url)))
-                        return value with { Url = null, Error = $"音质缓冲失败，已保存目标「{target}」，继续当前播放" };
                     // 每次提交读取进度；同一请求的原生重试保留最新播放/暂停意图。
-                    bool started = await _player.SwitchQualityKeepingPositionAsync(track, value.Url,
-                        _player.Position, _player.PlayWhenReady, local,
-                        isValid: () => IsPlaybackCurrent(value.Key), cancellationToken: token);
-                    token.ThrowIfCancellationRequested();
-                    if (!started && IsPlaybackCurrent(value.Key) && !local)
+                    if (!local && !string.IsNullOrEmpty(value.Url))
                     {
-                        value = await PrepareBufferedPlaybackAsync(track, value, token);
+                        bool switched = await _player.SwitchQualityKeepingPositionAsync(track, value.Url,
+                            _player.Position, _player.PlayWhenReady, isLocalFile: false,
+                            isValid: () => IsCurrentRequest() && IsPlaybackCurrent(value.Key), cancellationToken: token);
                         token.ThrowIfCancellationRequested();
                         if (!IsCurrentRequest()) throw new OperationCanceledException(token);
-                        if (!IsPlaybackCurrent(value.Key)) return value;
-                        if (string.IsNullOrEmpty(value.Url) || !File.Exists(value.Url))
-                            return value with { Url = null, Error = $"音质缓冲失败，已保存目标「{target}」，继续当前播放" };
-                        started = await _player.SwitchQualityKeepingPositionAsync(track, value.Url,
-                            _player.Position, _player.PlayWhenReady, isLocalFile: true,
-                            isValid: () => IsPlaybackCurrent(value.Key), cancellationToken: token);
-                        token.ThrowIfCancellationRequested();
-                        if (started) _bufferedAudio[value.Key] = new(value.Url, value.ActualQuality, value.QualityNote);
+                        if (switched || !IsPlaybackCurrent(value.Key)) return value;
                     }
+                    var buffered = await PrepareBufferedPlaybackAsync(track, value, token);
+                    bool Valid() => IsCurrentRequest() && IsPlaybackCurrent(buffered.Key);
+                    bool started = await _buffers.OpenAsync(buffered, Valid, path =>
+                        _player.SwitchQualityKeepingPositionAsync(track, path,
+                            _player.Position, _player.PlayWhenReady, isLocalFile: true,
+                            isValid: Valid, cancellationToken: token), token);
+                    if (!IsCurrentRequest()) throw new OperationCanceledException(token);
+                    if (string.IsNullOrEmpty(buffered.Url))
+                        return buffered with { Error = $"音质缓冲失败，已保存目标「{target}」，继续当前播放" };
+                    if (started) TrimBufferedAudio(buffered.Key);
                     openFailed = !started;
-                    return started ? value : value with { Url = null };
+                    return started ? buffered : buffered with { Url = null };
                 }, IsPlaybackCurrent, ct);
             if (!IsCurrentRequest()) return;
             if (string.IsNullOrEmpty(resolved.Url))
@@ -266,7 +264,6 @@ public partial class MainWindow
                 return;
             }
             var actual = resolved.ActualQuality;
-            if (local) _bufferedAudio[resolved.Key] = new(resolved.Url, actual, resolved.QualityNote);
             MarkAudioSource(resolved);
             string result = actual is { } granted ? granted.ToDisplayName(_playingSource) : "音源未报告";
             if (_playingSource != source) result = PlatformName(_playingSource) + " · " + result;

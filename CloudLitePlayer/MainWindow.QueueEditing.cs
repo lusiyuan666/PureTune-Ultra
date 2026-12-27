@@ -71,8 +71,8 @@ public partial class MainWindow
     private void FilterQueueCandidates()
     {
         string text = QueueFilter.Text.Trim();
-        var existing = _player.Queue.Select(t => (t.Source, t.Id)).ToHashSet();
-        var choices = _allTracksInView.Where(t => !existing.Contains((t.Source, t.Id)) &&
+        var existing = _player.Queue.Select(t => (t.Source, t.Id, t.CloudSongId, t.CloudOwnerId)).ToHashSet();
+        var choices = _allTracksInView.Where(t => !existing.Contains((t.Source, t.Id, t.CloudSongId, t.CloudOwnerId)) &&
             (text.Length == 0 || t.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ||
              t.Artists.Contains(text, StringComparison.OrdinalIgnoreCase))).ToList();
         QueueCandidates.ItemsSource = choices;
@@ -133,7 +133,7 @@ public partial class MainWindow
 
     private async Task RemoveQueuedSongsAsync(List<TrackItem> tracks)
     {
-        bool resume = _player.IsPlaying;
+        bool resume = TransportWantsPlay;
         bool current = _player.CurrentTrack is { } active && tracks.Contains(active);
         if (current)
         {
@@ -190,8 +190,7 @@ public partial class MainWindow
         ++_queueResetGeneration;
         _queueSourceName = "";
         _isRoamingMode = _isHeartbeatQueueActive = false;
-        _settings.LastTrack = null;
-        _settings.LastPositionSeconds = 0;
+        _settings.ClearLastPlayback();
         _lastUiTrack = null;
         ClearChorusMarker();
         _lyricTimingTrackKey = null;
@@ -229,6 +228,6 @@ public partial class MainWindow
     {
         if (_isQueueOpen) RefreshQueueList(center: false);
         SaveLastPlaybackState(saveToDisk: true);
-        SaveLastQueueIfChanged(_player.CurrentTrack?.Id ?? 0, force: true);
+        SaveLastQueueIfChanged(force: true);
     }
 }
