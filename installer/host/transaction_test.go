@@ -118,6 +118,17 @@ func TestCLI(t *testing.T) {
 		t.Fatal("UNC path accepted")
 	}
 }
+func TestVersionLabelAndUpgrade(t *testing.T) {
+	if displayVersion("12.7.0") != "12.7" || displayVersion("1.2.64") != "1.2.64" ||
+		displayVersion("12.7.1") != "12.7.1" || displayVersion("12.7.1.0") != "12.7.1.0" {
+		t.Fatal("version label")
+	}
+	if compare("1.2.64", "12.7.0") >= 0 || compare("1.2.66", "12.7.0") >= 0 ||
+		compare("12.7.0", "12.7.0.0") != 0 || compare("12.7.0", "12.7.1") >= 0 {
+		t.Fatal("release ordering")
+	}
+}
+
 func TestLifecycle(t *testing.T) {
 	o := fixture(t)
 	o.auto = true

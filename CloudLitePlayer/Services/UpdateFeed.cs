@@ -276,7 +276,7 @@ internal sealed class UpdateFeed(HttpClient http)
             var installed = Number(BuildInfo.Version);
             if (latest != null && Number(latest) > installed &&
                 (selected == null || Number(latest) > Number(selected.Item.Version)))
-                throw new UpdateError($"已发布 v{latest}，但无法获取对应的签名清单。{Explain(failure)}");
+                throw new UpdateError($"已发布 v{BuildInfo.ShortVersion(latest)}，但无法获取对应的签名清单。{Explain(failure)}");
             // Do not infer "up to date" or force a downgrade on partial data.
             if (selected == null || Number(selected.Item.Version) <= installed)
             {
@@ -287,7 +287,7 @@ internal sealed class UpdateFeed(HttpClient http)
         token.ThrowIfCancellationRequested();
         if (latest != null && Number(latest) > Number(BuildInfo.Version) &&
             (selected == null || Number(latest) > Number(selected.Item.Version)))
-            throw new UpdateError($"已发布 v{latest}，暂缺对应的签名清单，请稍后重试。");
+            throw new UpdateError($"已发布 v{BuildInfo.ShortVersion(latest)}，暂缺对应的签名清单，请稍后重试。");
         if (selected == null)
         {
             if (latest == null) throw new UpdateError("暂时无法获取版本信息，GitHub 可能已限流。");
@@ -296,7 +296,7 @@ internal sealed class UpdateFeed(HttpClient http)
         if (latest != null && Number(latest) > Number(selected.Item.Version) && !selected.Item.Force)
             return new UpdateResult(latest, null);
         if (selected.Signer == VersionOnly && Available(selected.Item, BuildInfo.Version))
-            throw new UpdateError($"已发布 v{selected.Item.Version}，此版本仅提供手动安装，请前往发布页下载。");
+            throw new UpdateError($"已发布 v{BuildInfo.ShortVersion(selected.Item.Version)}，此版本仅提供手动安装，请前往发布页下载。");
         return new UpdateResult(selected.Item.Version, Available(selected.Item, BuildInfo.Version) ? selected : null);
     }
 }

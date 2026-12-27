@@ -192,6 +192,15 @@ func paint() {
 	win.DeleteObject(win.HGDIOBJ(bmp))
 	win.DeleteDC(canvas)
 }
+
+// Keep the full numeric version for setup checks, registry entries and rollback.
+func displayVersion(v string) string {
+	if strings.Count(v, ".") == 2 {
+		return strings.TrimSuffix(v, ".0")
+	}
+	return v
+}
+
 func drawPage() {
 	hits = hits[:0]
 	shape(-2, -2, float64(ww)+4, float64(hh)+4, 0, 0xFFFFD9D6, 0xFFD0D8F8)
@@ -224,7 +233,7 @@ func drawPage() {
 		}
 		label(68, y, 122, 32, 14, weight, col, s, 0)
 	}
-	text(29, hh-55, 160, 30, 12, secondary, "v"+version+"  ·  Windows x64")
+	text(29, hh-55, 160, 30, 12, secondary, "v"+displayVersion(version)+"  ·  Windows x64")
 	glass(ww-97, 20, 80, 32, 16, 0xB0FFFFFF, 0x6FFFFFFF)
 	for i := 0; i < 2; i++ {
 		x := ww - 91 + int32(i)*38
@@ -294,7 +303,7 @@ func drawPage() {
 				text(x, 319, w, 26, 12, secondary, hint)
 			}
 		} else {
-			text(x, 246, w, 28, 14, secondary, "将安装 PureTune "+version+"，可在下一步更改目录。")
+			text(x, 246, w, 28, 14, secondary, "将安装 PureTune "+displayVersion(version)+"，可在下一步更改目录。")
 		}
 		pill("cancel", "取消", x, b, 72, false, true)
 	case 3:
@@ -329,7 +338,7 @@ func drawPage() {
 		pill("cancel", "取消安装", ww-160, b, 117, false, n < 99 && !stopping.Load())
 	case 5:
 		title("安装完成")
-		text(x, 97, w, 25, 15, secondary, appTitle+" "+version+" 已经可以使用了。")
+		text(x, 97, w, 25, 15, secondary, appTitle+" "+displayVersion(version)+" 已经可以使用了。")
 		if edition == "ultra" {
 			y := int32(251)
 			if badgePlacement == "Header" {
@@ -370,7 +379,7 @@ func refresh() {
 	previous = detect(opt.dir)
 	checkSummary = "未安装"
 	if previous.Version != "" {
-		checkSummary = "已安装 " + previous.Version + "   →   " + version
+		checkSummary = "已安装 " + displayVersion(previous.Version) + "   →   " + displayVersion(version)
 		if compare(previous.Version, version) == 0 {
 			opt.clean = false
 		}

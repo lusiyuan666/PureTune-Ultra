@@ -4436,7 +4436,7 @@
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Border Background="{DynamicResource ThemeAccentBrush}" CornerRadius="6" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Source={x:Static services:AppSettings.CurrentAppVersion}, StringFormat='v{0}'}" FontSize="11" FontWeight="Bold" Foreground="White"/>
+                                        <TextBlock Text="{x:Static services:BuildInfo.DisplayVersion}" FontSize="11" FontWeight="Bold" Foreground="White"/>
                                     </Border>
                                     <TextBlock Text="PureTune Ultra 更新说明" Style="{DynamicResource HeadingStyle}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                                 </StackPanel>
@@ -4454,6 +4454,9 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
+                                    <TextBlock Text="歌单滚动与歌词切换" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="加快长歌单切换，修复滚轮快速反向时的列表空白。进入歌词和全屏时减少后台布局，搜索切换平台后记住各自的浏览位置。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
                                     <TextBlock Text="六种桌面歌词布局" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="极简单行原位换句。游戏静态关闭动画和逐字，在无边框全屏时临时置顶并穿透鼠标。各布局独立记忆位置和字号。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 

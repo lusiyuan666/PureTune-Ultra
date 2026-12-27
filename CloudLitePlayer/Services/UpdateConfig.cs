@@ -15,7 +15,12 @@ public static class BuildInfo
     public static string Version => App.GetName().Version!.ToString(3);
     internal static string ReleaseChannel => Metadata.GetValueOrDefault("ReleaseChannel") == UpdateConfig.Beta
         ? UpdateConfig.Beta : UpdateConfig.Stable;
-    internal static string DisplayVersion => "v" + Version + (ReleaseChannel == UpdateConfig.Beta ? " Beta" : "");
+    // The update protocol, tag URLs and Windows metadata require major.minor.patch.
+    // Suppress only a zero patch in the UI, keeping all comparisons on the full value.
+    internal static string ShortVersion(string value) =>
+        value.EndsWith(".0", StringComparison.Ordinal) && value.Count(c => c == '.') == 2
+            ? value[..^2] : value;
+    public static string DisplayVersion => "v" + ShortVersion(Version) + (ReleaseChannel == UpdateConfig.Beta ? " Beta" : "");
     public static string Product => App.GetCustomAttribute<AssemblyProductAttribute>()!.Product;
     public static bool Ultra => Get("Edition") == "ultra";
     public static string Badge => Ultra ? Get("UltraBadge") : "";

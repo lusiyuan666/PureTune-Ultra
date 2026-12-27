@@ -114,9 +114,9 @@ public partial class MainWindow
             token.ThrowIfCancellationRequested();
             bool show = result.Offer != null && (_showUpdateResult || !UpdateConfig.Skipped(result.Offer));
             _pendingUpdate = result.Offer;
-            string message = result.Offer != null ? $"发现新版本 v{result.Version}" :
+            string message = result.Offer != null ? $"发现新版本 v{BuildInfo.ShortVersion(result.Version)}" :
                 UpdateFeed.Number(BuildInfo.Version) > UpdateFeed.Number(result.Version)
-                    ? $"已是最新 · 本机版本高于公开版 v{result.Version}" : "已是最新版本";
+                    ? $"已是最新 · 本机版本高于公开版 v{BuildInfo.ShortVersion(result.Version)}" : "已是最新版本";
             UpdateConfig.Log(channel + " " + message);
             _lastUpdateDetails = $"{channel} · {_updateFeed.Steps} · {message}";
             UpdateStateLabel.Text = message;

@@ -24,7 +24,7 @@ public partial class UpdateWindow : Window
         _session = session;
         var item = offer.Item;
         Title = "软件更新 · " + BuildInfo.Product;
-        Headline.Text = $"发现新版本 v{item.Version}";
+        Headline.Text = $"发现新版本 v{BuildInfo.ShortVersion(item.Version)}";
         Summary.Text = $"{item.Channel}   ·   {item.PublishedAt.ToLocalTime():yyyy-MM-dd HH:mm}   ·   {item.Size / 1048576d:F1} MB";
         Notes.Text = item.Notes;
         Skip.IsEnabled = !item.Force;

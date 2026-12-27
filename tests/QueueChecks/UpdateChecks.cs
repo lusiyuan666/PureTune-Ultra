@@ -67,6 +67,13 @@ internal static class UpdateChecks
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
         var item = new UpdateItem("1.2.10", "stable", now, "版本测试",
             UpdateConfig.Releases + "/download/v1.2.10/setup.exe", hash, bytes.Length, "1.0.0", false);
+        var release = item with { Version = "12.7.0" };
+        Require(BuildInfo.ShortVersion(release.Version) == "12.7" &&
+            BuildInfo.ShortVersion("12.7.1") == "12.7.1" && BuildInfo.ShortVersion("1.2.64") == "1.2.64" &&
+            BuildInfo.ShortVersion("12.7.1.0") == "12.7.1.0");
+        Require(UpdateFeed.Available(release, "1.2.64") && UpdateFeed.Available(release, "1.2.66") &&
+            !UpdateFeed.Available(release, "12.7.0.0") && !UpdateFeed.Available(release, "12.7.1"));
+        Console.WriteLine("PASS 12.7 label, previous stable upgrade, same build and patch ordering");
         Require(UpdateFeed.Available(item, "1.2.9") && !UpdateFeed.Available(item, "1.2.10.0"));
         Require(!UpdateFeed.Available(item, "1.2.11") && UpdateFeed.Available(item with { Force = true }, "1.2.11"));
         using var key = RSA.Create(2048);
@@ -134,8 +141,8 @@ internal static class UpdateChecks
                 tagReads++;
                 Require(uri.AbsoluteUri == UpdateConfig.Releases + "/latest");
                 if (!useTag) throw new HttpRequestException("redirect blocked");
-                string tag = advanced ? "9.9.9" : "1.2.17";
-                var url = wrongHost ? "https://example.org/releases/tag/v9.9.9" : UpdateConfig.Releases + "/tag/v" + tag;
+                string tag = advanced ? "65535.0.0" : "1.2.17";
+                var url = (wrongHost ? "https://example.org/releases" : UpdateConfig.Releases) + "/tag/v" + tag;
                 return new(HttpStatusCode.Found) { Headers = { Location = new Uri(url) } };
             }
             if (uri.Host == "api.github.com")
