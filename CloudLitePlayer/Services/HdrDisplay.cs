@@ -10,6 +10,28 @@ internal readonly record struct HdrDisplay(bool Enabled, double PaperWhite, doub
     private const uint ActivePaths = 2, GetSourceName = 1, GetSdrWhiteLevel = 11;
     private static HdrDisplay Off(string reason) => new(false, 80, 80, reason);
 
+    internal double FullFrame { get; init; }
+    internal bool Estimated { get; init; }
+    internal double Headroom => Enabled && PaperWhite > 0 ? Math.Max(1, Peak / PaperWhite) : 1;
+    internal bool HasRoom => Enabled && PaperWhite > 0 && Peak - PaperWhite >= 20;
+
+    // Called only for confirmed PQ/BT.2020 output. Some drivers return a zero
+    // EDID peak even though Windows provides a valid SDR white for this path.
+    internal static HdrDisplay FromPq(double white, double maximum, double fullFrame)
+    {
+        if (!(white is > 0 and <= 10000)) return Off("无法确认当前屏幕的 SDR 白点");
+        bool estimated = maximum == 0;
+        if (estimated) maximum = Math.Min(2 * white, 1000);
+        if (!(maximum is > 0 and <= 10000)) return Off("无法确认显示器峰值亮度");
+        if (maximum <= white) return Off("当前屏幕没有额外的高光亮度空间");
+        var limit = estimated ? $"峰值未上报，自动档按 {maximum:0} 尼特估算" : $"报告峰值 {maximum:0} 尼特";
+        return new(true, white, maximum, $"HDR 已开启 · SDR 白点 {white:0} 尼特 · {limit}")
+        {
+            FullFrame = fullFrame > white && fullFrame <= maximum ? fullFrame : 0,
+            Estimated = estimated
+        };
+    }
+
     public static HdrDisplay Read(IntPtr hwnd)
     {
         try
@@ -31,15 +53,12 @@ internal readonly record struct HdrDisplay(bool Enabled, double PaperWhite, doub
                         desc.ColorSpace != ColorSpaceType.RgbFullG2084NoneP2020)
                         return Off("当前屏幕未开启 Windows HDR");
 
-                    double peak = desc.MaxLuminance;
-                    if (!(peak is > 0 and <= 10000)) return Off("无法确认显示器峰值亮度");
                     if (ReadPaperWhite(desc.DeviceName) is not double white)
                         return Off("无法确认当前屏幕的 SDR 白点");
-                    if (peak <= white) return Off("当前屏幕没有额外的高光亮度空间");
                     if (!factory.IsCurrent || monitor != FindMonitor(hwnd))
                         return Off("显示器配置正在变化");
 
-                    return new(true, white, peak, $"HDR 已开启 · SDR 白点 {white:0} 尼特 · 峰值 {peak:0} 尼特");
+                    return FromPq(white, desc.MaxLuminance, desc.MaxFullFrameLuminance);
                 }
             }
         }

@@ -12,6 +12,7 @@ public partial class MainWindow
 
     private void InitializeHdrSettings()
     {
+        HdrBaseSlider.Value = _settings.HdrBaseBrightness;
         HdrLyricBoostSlider.Value = _settings.HdrLyricBoost;
         HdrCoverBoostSlider.Value = _settings.HdrCoverBoost;
         foreach (RadioButton option in HdrLyricPeaks.Children)
@@ -31,7 +32,7 @@ public partial class MainWindow
             ShowHdrStatus("高亮图层暂不可用，已恢复普通亮度。请关闭后重新开启 HDR 高亮。");
         else if (!display.Enabled)
             ShowHdrStatus(display.Status ?? "正在检测当前显示器的 HDR 状态…");
-        else if (HdrHighlights.LyricExtra(display, 100) <= 0)
+        else if (!display.HasRoom)
             ShowHdrStatus($"Windows {display.Status}\n可用高光余量不足 20 尼特，已保持普通亮度。");
         else
         {
@@ -44,7 +45,8 @@ public partial class MainWindow
                 lyric += " · 实际亮度由屏幕映射";
             else if (strength > 0 && PeakAt(100) <= display.PaperWhite)
                 lyric = "所选档位没有足够的高光余量，歌词保持普通亮度";
-            ShowHdrStatus($"Windows {display.Status}\n{lyric}");
+            string estimate = display.Estimated ? "估算上限" : "亮度余量约";
+            ShowHdrStatus($"{display.Status} · {estimate} {display.Headroom:0.##}×\n{lyric}");
         }
     }
 
@@ -65,9 +67,12 @@ public partial class MainWindow
         ApplyHdrStrength();
     }
 
+    private void ResetHdrBase_Click(object sender, RoutedEventArgs e) => HdrBaseSlider.Value = 100;
+
     private void HdrBoost_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_initializingSettings || !_settings.EnableHdrHighlights) return;
+        if (_initializingSettings || !IsLoaded || !_settings.EnableHdrHighlights) return;
+        _settings.HdrBaseBrightness = (int)Math.Round(HdrBaseSlider.Value);
         _settings.HdrLyricBoost = (int)Math.Round(HdrLyricBoostSlider.Value);
         _settings.HdrCoverBoost = (int)Math.Round(HdrCoverBoostSlider.Value);
         ApplyHdrStrength();
@@ -76,9 +81,8 @@ public partial class MainWindow
     private void ApplyHdrStrength()
     {
         UpdateHdrStatus();
-        // Apply the final values when the overlay closes, without querying
-        // the display on every slider step.
-        if (!SettingsOverlay.IsVisible) RefreshHdrHighlights();
+        ApplyHdrBase();
+        if (!SettingsOverlay.IsVisible) EnsureHdrScene();
 
         if (_hdrSettingsSaveTimer == null)
         {

@@ -14,44 +14,80 @@ internal sealed class HdrHighlights : IDisposable
     private readonly HighlightScene _scene;
     private readonly Window _window;
     private readonly double _dpi;
-    private readonly float _lyricLight, _coverLight;
+    private float _lyricLight, _coverLight, _broadLight;
+    private float _lyricFrom, _coverFrom;
+    private long _gainChanged;
+    private object? _nextLine;
+    private Ink? _nextInk;
     private readonly float[] _coverage = new float[256];
     private Tile? _art;
     private ImageSource? _image;
     private int _artSize;
-    private Task<Half[]>? _artPixels;
+    private Task<(Half[] Pixels, float Area)>? _artPixels;
+    private float _brightArea;
+    // Reserve room for the whole slider on this output without baking in an
+    // extreme luminance. Slider changes only update composition opacity.
+    private float _coverScale = 1;
     private object? _line;
     private Color _accent;
     private readonly List<Ink> _ink = [];
-    internal bool HasCover => _art != null;
-    internal bool HasLyric => _ink.Any(i => i.Visible);
+    internal bool HasCover => _scene.IsVisible && _art != null;
+    internal bool HasLyric => _scene.IsVisible && _ink.Any(i => i.Visible);
 
-    // Windows scRGB uses 80 cd/m² per unit. Keep headroom for compositing.
-    internal static float Extra(HdrDisplay screen, int boost) =>
-        screen.Enabled ? (float)Math.Max(0, Math.Min(screen.PaperWhite * boost / 100,
-            0.90 * screen.Peak - screen.PaperWhite) / 80) : 0;
+    // Relative to the current Windows SDR white, in linear scRGB (80 nits/unit).
+    // Keep the old 101–150% cover range for saved profiles, bounded by the panel.
+    internal static float Extra(HdrDisplay screen, int boost)
+    {
+        if (!screen.HasRoom) return 0;
+        double range = screen.Peak - screen.PaperWhite;
+        int value = Math.Clamp(boost, 0, 150);
+        double fraction = value <= 100 ? .85 * value / 100 : .85 + .13 * (value - 100) / 50;
+        return (float)(range * fraction / 80);
+    }
 
-    // SDR already contributes paper white. Only add available headroom
-    // in linear scRGB. This targets signal luminance, not panel output.
     internal static float LyricExtra(HdrDisplay screen, int strength, int peakNits = 0)
     {
-        // Manual targets are scRGB content levels. Only the display can
-        // decide how much of an over-range highlight to map or clip.
-        double automatic = Math.Min(screen.Peak, 1000);
-        if (!screen.Enabled || automatic - screen.PaperWhite < 20) return 0;
-        double peak = AppSettings.IsManualLyricPeak(peakNits) ? peakNits : automatic;
+        if (!screen.HasRoom) return 0;
+        double peak = AppSettings.IsManualLyricPeak(peakNits) ? peakNits : screen.Peak;
         double room = peak - screen.PaperWhite;
-        return room >= 20
-            ? (float)(room * Math.Clamp(strength, 0, 100) / 8000) : 0;
+        return room >= 20 ? (float)(room * Math.Clamp(strength, 0, 100) / 8000) : 0;
+    }
+
+    // Reuse the scene, glyph masks and cover texture on a same-monitor white
+    // adjustment. Limit decreases immediately and ramp back up over 180 ms.
+    internal void SetLevels(HdrDisplay screen, int lyric, int cover, int peakNits, bool initial = false)
+    {
+        float nextLyric = LyricExtra(screen, lyric, peakNits);
+        float nextCover = Extra(screen, cover);
+        float required = Math.Max(1, Extra(screen, 150));
+        if (_image == null || required > _coverScale)
+        {
+            if (_image != null) ClearCover();
+            _coverScale = required;
+        }
+        float nextBroad = screen.FullFrame > screen.PaperWhite
+            ? (float)((screen.FullFrame - screen.PaperWhite) / 80) : nextCover * .45f;
+        nextBroad = Math.Min(nextBroad, nextCover * .65f);
+        if (!initial && (_lyricLight, _coverLight, _broadLight) == (nextLyric, nextCover, nextBroad)) return;
+        _lyricFrom = initial || nextLyric <= _lyricLight ? 1 : _lyricLight / nextLyric;
+        _coverFrom = initial || nextCover <= _coverLight ? 1 : _coverLight / nextCover;
+        _gainChanged = Environment.TickCount64;
+        if (nextLyric != _lyricLight)
+        {
+            HdrInk.Fill(_coverage, nextLyric);
+            foreach (var ink in _ink) ink.InvalidateGain();
+        }
+        _lyricLight = nextLyric;
+        if (nextLyric == 0) PrepareNext(null);
+        _coverLight = nextCover;
+        _broadLight = nextBroad;
     }
 
     internal HdrHighlights(Window window, IntPtr hwnd, HdrDisplay screen, int lyric, int cover, int peakNits = 0)
     {
         _window = window;
         _dpi = VisualTreeHelper.GetDpi(window).DpiScaleX;
-        _lyricLight = LyricExtra(screen, lyric, peakNits);
-        HdrInk.Fill(_coverage, _lyricLight);
-        _coverLight = Extra(screen, Math.Clamp(cover, 0, 150));
+        SetLevels(screen, lyric, cover, peakNits, initial: true);
         _scene = new HighlightScene(hwnd);
     }
 
@@ -82,7 +118,6 @@ internal sealed class HdrHighlights : IDisposable
             _artSize = size;
             _image = source;
             double corner = Math.Max(0, radius * size / cover.ActualWidth);
-            float boost = _coverLight;
             // Keep WPF rasterization on the owning dispatcher. Compute the
             // nonlinear map off-thread; only the current image can be uploaded.
             var visual = new DrawingVisual();
@@ -90,11 +125,12 @@ internal sealed class HdrHighlights : IDisposable
                 dc.DrawRoundedRectangle(new ImageBrush(source) { Stretch = Stretch.UniformToFill },
                     null, new Rect(0, 0, size, size), corner, corner);
             var pixels = Raster(visual, size, size, 1);
+            float scale = _coverScale;
             _artPixels = Task.Run(() =>
             {
                 var light = new Half[pixels.Length];
-                MapCover(pixels, light, boost);
-                return light;
+                float area = MapCover(pixels, light, scale);
+                return (light, area);
             });
         }
         if (_art == null)
@@ -102,7 +138,9 @@ internal sealed class HdrHighlights : IDisposable
             if (_artPixels is not { IsCompleted: true } pending) return;
             _artPixels = null;
             _art = new(_scene, size, size);
-            _art.Paint(pending.GetAwaiter().GetResult());
+            var mapped = pending.GetAwaiter().GetResult();
+            _brightArea = mapped.Area;
+            _art.Paint(mapped.Pixels);
         }
         _art.Move(Matrix3x2.CreateScale((float)(cover.ActualWidth * _dpi / size)) * ToWindow(cover));
     }
@@ -110,20 +148,26 @@ internal sealed class HdrHighlights : IDisposable
     private static readonly float[] Linear = Enumerable.Range(0, 256).Select(i =>
         i <= 10 ? i / (255f * 12.92f) : MathF.Pow((i / 255f + .055f) / 1.055f, 2.4f)).ToArray();
 
-    internal static void MapCover(byte[] bgra, Half[] output, float light)
+    internal static float MapCover(byte[] bgra, Half[] output, float light)
     {
         // Inverse tone mapping, not recovery of detail absent from an SDR file.
         // Apply the same gain to the three linear channels to preserve hue.
+        double weight = 0;
+        int opaque = 0;
         for (int i = 0; i < bgra.Length; i += 4)
         {
             if (bgra[i+3] != 255) continue;
             float r = Linear[bgra[i+2]], g = Linear[bgra[i+1]], b = Linear[bgra[i]];
             float y = .2126f * r + .7152f * g + .0722f * b;
-            float gain = Smooth((y - .42f) / .58f) * light;
+            float highlight = Smooth((y - .42f) / .53f);
+            weight += highlight;
+            opaque++;
+            float gain = highlight * Smooth((y - .36f) / .59f) * light;
             output[i] = (Half)(r * gain);
             output[i+1] = (Half)(g * gain);
             output[i+2] = (Half)(b * gain);
         }
+        return opaque == 0 ? 0 : Smooth(((float)(weight / opaque) - .08f) / .52f);
     }
 
     private static float Smooth(float t)
@@ -139,6 +183,27 @@ internal sealed class HdrHighlights : IDisposable
         var data = new byte[width * height * 4];
         target.CopyPixels(data, width * 4, 0);
         return data;
+    }
+
+    // Pre-raster only the leading run of the next timed row at dispatcher idle.
+    // No composition visual is allocated until that exact layout becomes active.
+    internal void PrepareNext(KaraokeText.Prepared? next)
+    {
+        if (_lyricLight <= 0) next = null;
+        if (next == _nextLine) return;
+        _nextInk = null;
+        _nextLine = next;
+        if (next == null) return;
+        foreach (var (run, slice) in next.Parts)
+        {
+            var bounds = run.ComputeInkBoundingBox();
+            if (bounds.IsEmpty) continue;
+            bounds.Offset(run.BaselineOrigin.X, run.BaselineOrigin.Y);
+            if (bounds.Width * bounds.Height * _dpi * _dpi > 128_000) break;
+            var ink = new Ink(bounds, run, slice);
+            if (ink.Rasterize(next.Layout, _dpi, 0, 0)) _nextInk = ink;
+            break;
+        }
     }
 
     private void UpdateLyric(KaraokeText? text, float opacity)
@@ -181,7 +246,13 @@ internal sealed class HdrHighlights : IDisposable
                     var bounds = run.ComputeInkBoundingBox();
                     if (bounds.IsEmpty) continue;
                     bounds.Offset(run.BaselineOrigin.X, run.BaselineOrigin.Y);
-                    _ink.Add(new Ink(bounds, run, slice));
+                    if (key == _nextLine && _nextInk != null)
+                    {
+                        _ink.Add(_nextInk);
+                        _nextInk = null;
+                        _nextLine = null;
+                    }
+                    else _ink.Add(new Ink(bounds, run, slice));
                 }
             }
             else
@@ -198,6 +269,7 @@ internal sealed class HdrHighlights : IDisposable
         private byte[] _mask = [];
         private Half[] _rgba = [];
         private float _edge = float.NaN;
+        internal void InvalidateGain() => _edge = float.NaN;
         internal bool Visible => _tile != null;
 
         internal void Clear()
@@ -205,6 +277,31 @@ internal sealed class HdrHighlights : IDisposable
             _tile?.Dispose();
             _tile = null;
             _edge = float.NaN;
+        }
+
+        internal bool Rasterize(FormattedText layout, double scale, float phaseX, float phaseY)
+        {
+            _phaseX = phaseX;
+            _phaseY = phaseY;
+            _x = (int)Math.Floor(bounds.X * scale) - 2;
+            _y = (int)Math.Floor(bounds.Y * scale) - 2;
+            _w = (int)Math.Ceiling(bounds.Right * scale) - _x + 2;
+            _h = (int)Math.Ceiling(bounds.Bottom * scale) - _y + 2;
+            if (_w <= 0 || _h <= 0 || (long)_w * _h > 3_000_000) return false;
+            var glyph = new DrawingVisual();
+            TextOptions.SetTextRenderingMode(glyph, TextRenderingMode.Grayscale);
+            TextOptions.SetTextHintingMode(glyph, TextHintingMode.Animated);
+            using (var dc = glyph.RenderOpen())
+            {
+                dc.PushTransform(new TranslateTransform((_phaseX - _x) / scale, (_phaseY - _y) / scale));
+                if (run == null) dc.DrawText(layout, new Point());
+                else dc.DrawGlyphRun(Brushes.White, run);
+                dc.Pop();
+            }
+            _mask = Raster(glyph, _w, _h, scale);
+            _rgba = new Half[_mask.Length];
+            HdrInk.ProtectEdges(_mask, _w, scale);
+            return true;
         }
 
         internal void Update(HdrHighlights owner, FormattedText layout, Matrix3x2 matrix, double ms, float opacity)
@@ -218,27 +315,11 @@ internal sealed class HdrHighlights : IDisposable
             float lift = (float)((slice?.Motion.Y ?? 0) * scale);
             if (_tile == null)
             {
-                // Match the subpixel origin of the base run without filtering
-                // its mask twice. Animate the cached tile, never snap the word.
-                _phaseX = matrix.M31 - MathF.Round(matrix.M31);
-                _phaseY = matrix.M32 + lift - MathF.Round(matrix.M32 + lift);
-                _x = (int)Math.Floor(bounds.X * scale) - 2;
-                _y = (int)Math.Floor(bounds.Y * scale) - 2;
-                _w = (int)Math.Ceiling(bounds.Right * scale) - _x + 2;
-                _h = (int)Math.Ceiling(bounds.Bottom * scale) - _y + 2;
-                if (_w <= 0 || _h <= 0 || (long)_w * _h > 3_000_000) return;
-                var glyph = new DrawingVisual();
-                TextOptions.SetTextRenderingMode(glyph, TextRenderingMode.Grayscale);
-                TextOptions.SetTextHintingMode(glyph, TextHintingMode.Animated);
-                using (var dc = glyph.RenderOpen())
-                {
-                    dc.PushTransform(new TranslateTransform((_phaseX - _x) / scale, (_phaseY - _y) / scale));
-                    if (run == null) dc.DrawText(layout, new Point());
-                    else dc.DrawGlyphRun(Brushes.White, run);
-                    dc.Pop();
-                }
-                _mask = Raster(glyph, _w, _h, scale);
-                _rgba = new Half[_mask.Length];
+                // Keep the fractional phase used to raster this mask. The tile
+                // transform below carries any residual motion (including lift).
+                if (_mask.Length == 0 && !Rasterize(layout, scale,
+                    matrix.M31 - MathF.Round(matrix.M31),
+                    matrix.M32 + lift - MathF.Round(matrix.M32 + lift))) return;
                 _tile = new Tile(owner._scene, _w, _h);
             }
 
@@ -255,7 +336,7 @@ internal sealed class HdrHighlights : IDisposable
                 float level = owner._lyricLight * Smooth((edge - x - .5f) / feather);
                 for (int i = x * 4; i < _mask.Length; i += _w * 4)
                 {
-                    float value = level * owner._coverage[_mask[i+3]];
+                    float value = level * owner._coverage[_mask[i]];
                     _rgba[i] = (Half)(value * c.ScR);
                     _rgba[i+1] = (Half)(value * c.ScG);
                     _rgba[i+2] = (Half)(value * c.ScB);
@@ -268,9 +349,12 @@ internal sealed class HdrHighlights : IDisposable
     internal void Render(FrameworkElement cover, ImageSource? source, double radius, KaraokeText? text,
         float lyricOpacity = 1, float coverOpacity = 1)
     {
+        if (text == null && source == null) PrepareNext(null);
         UpdateCover(cover, source, radius);
-        _art?.SetOpacity(coverOpacity);
-        UpdateLyric(text, lyricOpacity);
+        float progress = Smooth((Environment.TickCount64 - _gainChanged) / 180f);
+        float coverGain = _coverLight + (_broadLight - _coverLight) * _brightArea;
+        _art?.SetOpacity(coverOpacity * (coverGain / _coverScale) * (_coverFrom + (1 - _coverFrom) * progress));
+        UpdateLyric(text, lyricOpacity * (_lyricFrom + (1 - _lyricFrom) * progress));
         _scene.SetVisible(true);
         _scene.Commit();
     }

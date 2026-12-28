@@ -263,6 +263,7 @@ internal sealed class DesktopLyricHighlights : IDisposable
                 bitmap.Render(glyph);
                 _mask = new byte[_w * _h * 4];
                 bitmap.CopyPixels(_mask, _w * 4, 0);
+                HdrInk.ProtectEdges(_mask, _w, scale);
                 _rgba = new Half[_mask.Length];
                 _tile = new HighlightScene.Tile(scene, _w, _h);
             }
@@ -283,7 +284,7 @@ internal sealed class DesktopLyricHighlights : IDisposable
                 if (x + .5 < clip.Left || x + .5 >= clip.Right) amount = 0;
                 for (int y = 0, i = 4 * x; y < _h; y++, i += 4 * _w)
                 {
-                    float value = y + .5 < clip.Top || y + .5 >= clip.Bottom ? 0 : amount * coverage[_mask[i + 3]];
+                    float value = y + .5 < clip.Top || y + .5 >= clip.Bottom ? 0 : amount * coverage[_mask[i]];
                     _rgba[i] = (Half)(value * accent.ScR);
                     _rgba[i+1] = (Half)(value * accent.ScG);
                     _rgba[i+2] = (Half)(value * accent.ScB);

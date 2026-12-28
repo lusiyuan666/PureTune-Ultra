@@ -45,7 +45,7 @@ public sealed class DesktopLyricsOptions
     public int PauseHideSeconds { get; set; }
     public bool Hdr { get; set; }
     public bool DimOnPause { get; set; } = true;
-    public double HdrStrength { get; set; } = .35;
+    public double HdrStrength { get; set; } = .55;
     public Dictionary<string, DesktopLyricsBounds> Bounds { get; set; } = new();
 
     internal static bool IsColor(string? value) =>
@@ -79,7 +79,7 @@ public sealed class DesktopLyricsOptions
         if (!IsColor(TranslationColor)) TranslationColor = "#C0FFFFFF";
         if (LineCount is not (0 or 3 or 5 or 7)) LineCount = 5;
         PauseHideSeconds = Math.Clamp(PauseHideSeconds, 0, 60);
-        HdrStrength = Limit(HdrStrength, 0, 1, .35);
+        HdrStrength = Limit(HdrStrength, 0, 1, .55);
         Bounds ??= new();
     }
 }

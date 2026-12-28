@@ -380,6 +380,14 @@ public partial class DesktopLyricsWindow
         o.LongLine = "Scroll";
         o.Hdr = true;
         o.Sweep = "Real";
+        if (HdrDisplay.Read(new WindowInteropHelper(this).Handle).HasRoom && o.HdrStrength > 0)
+        {
+            UpdateActiveLine(6, lines[6]);
+            SyncPosition(TimeSpan.FromSeconds(25.4), true, true);
+            for (int i = 0; i < 40 && !HasDesktopHdr; i++) Pump(40);
+            Check(HasDesktopHdr, "Missing desktop lyric HDR on a compatible screen");
+            Console.WriteLine("PASS desktop HDR on current display before entering static game mode");
+        }
         SelectLayout("Game");
         // Use the test host as a stand-in target, never a user's foreground window.
         var game = new WindowInteropHelper(Application.Current.MainWindow!).Handle;

@@ -56,6 +56,13 @@ public sealed class FlowBackdrop : FrameworkElement
         new(480, 560, 153), new(630, 170, 140)
     ];
     internal readonly SolidColorBrush BaseTone = new(Colors.Black);
+    private float _baseGain = 1;
+    internal void SetBaseGain(float gain)
+    {
+        if (_baseGain == gain) return;
+        _baseGain = gain;
+        if (IsVisible) InvalidateVisual();
+    }
     private int[]? _pixels;
     private WriteableBitmap? _surface;
 
@@ -174,7 +181,7 @@ public sealed class FlowBackdrop : FrameworkElement
             {
                 var glow = ra * first.Column(x) + rb * second.Column(x)
                          + rc * third.Column(x) + rd * fourth.Column(x);
-                var color = bg + glow * (1 - shade) + new Vector3(.5f);
+                var color = (bg + glow * (1 - shade)) * _baseGain + new Vector3(.5f);
                 color = Vector3.Clamp(color, Vector3.Zero, new Vector3(255));
                 _pixels[i++] = ((int)color.X << 16) | ((int)color.Y << 8) | (int)color.Z;
             }
@@ -209,11 +216,11 @@ public sealed class FlowBackdrop : FrameworkElement
         Vector3 tone = Rgb(BaseTone.Color);
         var mix = LightMix(tone);
         _lighting.SetSize(RenderSize, dpi);
-        _lighting.SetColor(0, tone);
+        _lighting.SetColor(0, tone * _baseGain);
         for (int i = 0; i < Lights.Length; i++)
         {
             Lights[i].Apply(_lighting, i);
-            _lighting.SetColor(i + 1, Delta(Lights[i], tone, mix));
+            _lighting.SetColor(i + 1, Delta(Lights[i], tone, mix) * _baseGain);
         }
         if (Effect != _lighting) Effect = _lighting;
         return true;

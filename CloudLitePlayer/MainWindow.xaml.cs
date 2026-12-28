@@ -647,8 +647,9 @@ public partial class MainWindow : Window
             if (!force && hMon != IntPtr.Zero && hMon == _currentMonitorHandle)
                 return;
 
+            bool monitorChanged = _currentMonitorHandle != hMon;
             _currentMonitorHandle = hMon;
-            if (_settings.EnableHdrHighlights) RefreshHdrHighlights();
+            if (_settings.EnableHdrHighlights) RefreshHdrHighlights(monitorChanged);
             int hz = AppSettingsService.GetMonitorRefreshRateForHandle(hMon);
             if (hz != _monitorRefreshHz || force)
             {
@@ -6856,7 +6857,15 @@ public partial class MainWindow : Window
                 if (_isLyricsViewOpen && !PlaybackVisualsSuspended && !_isCoverFocusMode &&
                     _activeLyricIndex == index && next < _lyrics.Count &&
                     LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(next) is FrameworkElement row)
-                    FindDescendant<KaraokeText>(row)?.Prepare();
+                {
+                    if (FindDescendant<KaraokeText>(row) is not { } text) return;
+                    text.Prepare();
+                    if (_hdrRenderer != null && !_browsingLyrics && _wordClock.Next?.Layout == text.HighlightLayout)
+                    {
+                        try { _hdrRenderer.PrepareNext(_wordClock.Next); }
+                        catch (Exception error) { DiagnosticLogger.Warn("HDR", $"Skipping next mask: {error.GetType().Name}"); }
+                    }
+                }
             });
         }
     }

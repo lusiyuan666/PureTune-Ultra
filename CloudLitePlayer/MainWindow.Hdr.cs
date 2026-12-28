@@ -20,6 +20,10 @@ public partial class MainWindow
 
     private void WireHdrHighlights()
     {
+        var pressed = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(
+            System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, HdrCompareButton.GetType());
+        pressed.AddValueChanged(HdrCompareButton, HdrComparisonChanged);
+        Closed += (_, _) => pressed.RemoveValueChanged(HdrCompareButton, HdrComparisonChanged);
         Loaded += (_, _) => RefreshHdrHighlights();
         HdrCompareSlot.SizeChanged += (_, _) => UpdateHdrCompareButton();
         SettingsOverlay.IsVisibleChanged += (_, _) => RefreshHdrHighlights();
@@ -31,14 +35,49 @@ public partial class MainWindow
         };
     }
 
-    private void RefreshHdrHighlights()
+    private void HdrComparisonChanged(object? sender, EventArgs e) => ApplyHdrBase();
+
+    private int _hdrBase = 100;
+    private byte _lyricVeilAlpha;
+    private void ApplyHdrBase()
+    {
+        int level = HdrWanted && !_hdrFailed && _hdrDisplay.HasRoom && !HdrCompareButton.IsPressed
+            ? Math.Clamp(_settings.HdrBaseBrightness, 50, 150) : 100;
+        if (_hdrBase == level) return;
+        _hdrBase = level;
+        // Fold the adjustment into the existing flow field or the existing
+        // backdrop veil. Never run a second blur/shader across the lyrics.
+        AmbientBlobsLayer.SetBaseGain(level / 100f);
+        ShellBaseTone.Visibility = level == 100 ? Visibility.Collapsed : Visibility.Visible;
+        ShellBaseTone.Background = level == 100 ? null : BaseToneBrush(0);
+        LyricVeil.Background = BaseToneBrush(_lyricVeilAlpha);
+    }
+
+    private SolidColorBrush BaseToneBrush(byte veil)
+    {
+        // Combine the palette's white veil and the user's tint in one pass.
+        double tint = _hdrBase < 100 ? (100 - _hdrBase) / 100d : (_hdrBase - 100) / 400d;
+        double white = (1 - tint) * veil / 255d;
+        double alpha = tint + white;
+        byte gray = (byte)Math.Round(255 * (alpha == 0 ? 0 : (_hdrBase >= 100 ? 1 : white / alpha)));
+        return FreezeBrush(Color.FromArgb((byte)Math.Round(255 * alpha), gray, gray, gray));
+    }
+
+    private void RefreshHdrHighlights(bool monitorChanged = false)
     {
         // Opening the settings panel must not hide a renderer failure behind
         // a successful monitor query. Allow a fresh attempt on re-entry.
         if (!_settings.EnableHdrHighlights || (_isLyricsViewOpen && !SettingsOverlay.IsVisible))
             _hdrFailed = false;
         StopHdrRendering();
-        if (!HdrWanted) return;
+        if (!HdrWanted || monitorChanged)
+        {
+            _hdrDisplay = default;
+            ApplyHdrBase();
+            UpdateHdrCompareButton();
+            if (!HdrWanted) return;
+            UpdateHdrStatus();
+        }
         if (_hdrPoll == null)
         {
             _hdrPoll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
@@ -61,13 +100,19 @@ public partial class MainWindow
         // more than a 160 Hz frame. Discard replies from an earlier view/DPI.
         var current = await Task.Run(() => HdrDisplay.Read(hwnd));
         if (generation != _hdrGeneration || !HdrWanted) return;
+        ApplyHdrDisplay(current);
+    }
+
+    private void ApplyHdrDisplay(HdrDisplay current)
+    {
         if (current != _hdrDisplay)
         {
-            StopHdrRendering();
             _hdrFailed = false;
             _hdrDisplay = current;
+            if (!current.HasRoom) StopHdrRendering();
         }
         _hdrPoll?.Start();
+        ApplyHdrBase();
         UpdateHdrStatus();
         EnsureHdrScene();
     }
@@ -76,12 +121,22 @@ public partial class MainWindow
     // change, DPI change, suspend or settings change still resets the scene.
     private void EnsureHdrScene()
     {
-        if (!HdrWanted || _hdrFailed || SettingsOverlay.IsVisible ||
-            HdrHighlights.LyricExtra(_hdrDisplay, 100) <= 0) return;
+        if (!HdrWanted || _hdrFailed || SettingsOverlay.IsVisible || !_hdrDisplay.HasRoom) return;
         if (HdrHighlights.LyricExtra(_hdrDisplay, _settings.HdrLyricBoost, _settings.HdrLyricPeakNits) <= 0 &&
-            HdrHighlights.Extra(_hdrDisplay, _settings.HdrCoverBoost) <= 0) return;
+            HdrHighlights.Extra(_hdrDisplay, _settings.HdrCoverBoost) <= 0)
+        {
+            if (_hdrRenderer != null)
+            {
+                StopHdrRendering();
+                _hdrPoll?.Start();
+            }
+            UpdateHdrCompareButton();
+            return;
+        }
         try
         {
+            _hdrRenderer?.SetLevels(_hdrDisplay, _settings.HdrLyricBoost,
+                _settings.HdrCoverBoost, _settings.HdrLyricPeakNits);
             _hdrRenderer ??= new HdrHighlights(this, new WindowInteropHelper(this).Handle,
                 _hdrDisplay, _settings.HdrLyricBoost, _settings.HdrCoverBoost, _settings.HdrLyricPeakNits);
             // A monitor poll must not restart an already parked homepage.
@@ -109,6 +164,7 @@ public partial class MainWindow
     private void FailHdr(Exception error)
     {
         _hdrFailed = true;
+        ApplyHdrBase();
         StopHdrRendering();
         DiagnosticLogger.Warn("HDR", $"Layer unavailable: {error.GetType().Name} (0x{error.HResult:X8})");
         UpdateHdrStatus();
@@ -117,7 +173,8 @@ public partial class MainWindow
     private void UpdateHdrCompareButton()
     {
         // The optional button must never displace playback or window controls.
-        HdrCompareButton.Visibility = _isLyricsViewOpen && _hdrAttached &&
+        HdrCompareButton.Visibility = _isLyricsViewOpen && !SettingsOverlay.IsVisible && (_hdrAttached ||
+            (HdrWanted && !_hdrFailed && _hdrDisplay.HasRoom && _settings.HdrBaseBrightness != 100)) &&
             HdrCompareSlot.ActualWidth >= 70
             ? Visibility.Visible : Visibility.Collapsed;
     }

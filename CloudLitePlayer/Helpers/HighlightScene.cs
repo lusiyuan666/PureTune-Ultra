@@ -18,6 +18,7 @@ internal sealed partial class HighlightScene : IDisposable
     private readonly IDCompositionVisual _root;
     private bool _dirty;
     private bool _visible = true;
+    internal bool IsVisible => _visible;
 
     internal HighlightScene(IntPtr window)
     {

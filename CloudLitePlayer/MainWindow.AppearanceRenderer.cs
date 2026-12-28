@@ -172,7 +172,8 @@ public partial class MainWindow
         AmbientBlobsLayer.BaseTone.BeginAnimation(SolidColorBrush.ColorProperty, tint);
         // Both album modes already include the tone veil in the filtered pixels.
         int veil = !solid && light && SelectedBackdrop == null ? 165 : 0;
-        LyricVeil.Background = FreezeBrush(WithAlpha(light ? Colors.White : Colors.Black, veil));
+        _lyricVeilAlpha = (byte)veil;
+        LyricVeil.Background = BaseToneBrush(_lyricVeilAlpha);
     }
 
     // Preserve the same background when changing glass quality. No live visual

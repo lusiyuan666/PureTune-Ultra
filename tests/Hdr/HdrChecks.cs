@@ -142,12 +142,42 @@ public partial class MainWindow
         var reference = new HdrDisplay(true, 400, 1000, "");
         Check(HdrHighlights.Extra(reference with { Enabled = false }, 100) == 0 &&
               HdrHighlights.Extra(reference with { Peak = 400 }, 150) == 0 &&
-              HdrHighlights.Extra(reference, 150) == 6.25f, "Incorrect SDR or peak limit");
+              Math.Abs(HdrHighlights.Extra(reference, 150) - 7.35f) < .001, "Incorrect SDR or peak limit");
         Check(HdrHighlights.LyricExtra(reference with { Enabled = false }, 100) == 0 &&
             HdrHighlights.LyricExtra(reference with { Peak = 410 }, 100) == 0 &&
             HdrHighlights.LyricExtra(reference, -5) == 0 &&
             HdrHighlights.LyricExtra(reference, 45) == 3.375f &&
             HdrHighlights.LyricExtra(reference, 150) == 7.5f, "Incorrect lyric headroom");
+        var hdr1600 = HdrDisplay.FromPq(200, 1600, 500);
+        Check(hdr1600.Headroom == 8 && hdr1600.FullFrame == 500 && !hdr1600.Estimated &&
+            Math.Abs(200 + 80 * HdrHighlights.LyricExtra(hdr1600, 70) - 1180) < .001 &&
+            HdrHighlights.LyricExtra(hdr1600, 100, 3000) == 35, "Adaptive vs manual brightness");
+        var missing = HdrDisplay.FromPq(80, 0, 0);
+        Check(missing.Estimated && missing.Headroom == 2 && missing.Status.Contains("估算") &&
+            HdrHighlights.LyricExtra(missing, 100) == 1 && HdrHighlights.LyricExtra(missing, 100, 800) == 9 &&
+            !HdrDisplay.FromPq(0, 0, 0).Enabled && !HdrDisplay.FromPq(200, double.NaN, 0).Enabled &&
+            !HdrDisplay.FromPq(200, 100, 0).Enabled, "Invalid drive metadata or reference white");
+        var highWhite = HdrDisplay.FromPq(990, 1600, 600);
+        Check(highWhite.FullFrame == 0 && HdrHighlights.LyricExtra(highWhite, 100, 1500) == 6.375f &&
+            HdrHighlights.LyricExtra(highWhite, 100, 800) == 0 && HdrHighlights.Extra(highWhite, 38) > 0,
+            "Manual peak was limited by another profile");
+        foreach (double scale in new[] { 1d, 1.25, 1.5, 2 })
+        {
+            var mask = new byte[7 * 7 * 4];
+            for (int y = 2; y <= 4; ++y)
+                for (int x = 2; x <= 4; ++x) mask[(7 * y + x) * 4 + 3] = 255;
+            mask[7 * 4 + 3] = mask[8 * 4 + 3] = 255;
+            HdrInk.ProtectEdges(mask, 7, scale);
+            Check(mask[24 * 4] == 255 && mask[23 * 4] is > 0 and < 255 &&
+                mask[7 * 4] is > 0 and < 255 && mask[0] == 0 && mask[23 * 4 + 3] == 255, "Protected edge or thin stem");
+        }
+        var whiteCover = Enumerable.Repeat((byte)255, 400).ToArray();
+        var pin = new byte[400];
+        for (int i = 3; i < pin.Length; i += 4) pin[i] = 255;
+        pin[0] = pin[1] = pin[2] = 255;
+        Check(HdrHighlights.MapCover(whiteCover, new Half[400], 1) == 1 &&
+            HdrHighlights.MapCover(pin, new Half[400], 1) == 0, "Broad highlights vs points of light");
+        Console.WriteLine("PASS adaptive/unknown/invalid display, manual override, 4 DPI scales and cover area");
         var wideRange = new HdrDisplay(true, 280, 1015, "");
         foreach (int peak in new[] { 800, 1000, 1200, 1500, 2000, 2500, 3000 })
         {
@@ -169,13 +199,16 @@ public partial class MainWindow
         }
         Check(HdrHighlights.LyricExtra(wideRange, 100, 9999) == HdrHighlights.LyricExtra(wideRange, 100),
             "Invalid preset escaped automatic limit");
-        Check(Math.Abs(280 + 80 * HdrHighlights.LyricExtra(wideRange, 100) - 1000) < .01 &&
-            HdrHighlights.Extra(wideRange, 150) == 5.25f, "Lyric peak or independent cover gain changed");
+        Check(Math.Abs(280 + 80 * HdrHighlights.LyricExtra(wideRange, 100) - 1015) < .01 &&
+            HdrHighlights.Extra(wideRange, 150) < (1015-280) / 80f, "Lyric peak or independent cover gain changed");
+        for (int p = 1; p <= 150; ++p)
+            Check(HdrHighlights.Extra(reference, p) > HdrHighlights.Extra(reference, p - 1),
+                $"Cover slider stopped responding at {p}%");
         Half[] light = new Half[16];
         HdrHighlights.MapCover([0,0,0,255, 150,150,150,255, 255,255,255,255, 255,255,255,0], light, 3);
         Check(light[8] == (Half)3 && light.Count(v => v != (Half)0) == 3, "Unexpected dark or transparent boost");
         Check(!_settings.EnableHdrHighlights && ChkHdrHighlights.IsChecked == false &&
-              HdrLyricBoostSlider.Value == 45 && HdrCoverBoostSlider.Value == 65, "Incorrect HDR defaults");
+              HdrLyricBoostSlider.Value == 70 && HdrCoverBoostSlider.Value == 38 && HdrBaseSlider.Value == 100, "Incorrect HDR defaults");
         Show();
         var cover = HdrSampleCover();
         MiniCoverImage.Source = cover;
@@ -274,7 +307,7 @@ public partial class MainWindow
             {
                 var saved = AppSettingsService.Load();
                 if (saved.EnableHdrHighlights == on && saved.HdrLyricBoost == lyric && saved.HdrCoverBoost == art &&
-                    saved.HdrLyricPeakNits == _settings.HdrLyricPeakNits) break;
+                    saved.HdrLyricPeakNits == _settings.HdrLyricPeakNits && saved.HdrBaseBrightness == _settings.HdrBaseBrightness) break;
                 Check(limit.Elapsed < TimeSpan.FromSeconds(3), "HDR settings were not saved");
                 await Task.Delay(40);
             }
@@ -284,6 +317,35 @@ public partial class MainWindow
         Console.WriteLine("PASS HDR preserves lyric weight, font size, measured bounds and hinting");
         // The light fades out with the page. The device stays warm for re-entry.
         var warm = _hdrRenderer;
+        HdrBaseSlider.Value = 85;
+        await Verify(70, 38);
+        Check(_hdrBase == (hdr ? 85 : 100) && _hdrRenderer == warm, "SDR base influenced HDR scene");
+        if (hdr)
+        {
+            var pressed = typeof(System.Windows.Controls.Primitives.ButtonBase).GetProperty("IsPressed")!;
+            pressed.SetValue(HdrCompareButton, true);
+            Check(_hdrBase == 100 && ShellBaseTone.Visibility == Visibility.Collapsed, "Comparison left a tint");
+            await Task.Delay(80);
+            Check(warm is { HasLyric: false, HasCover: false }, "Comparison left scene visible");
+            pressed.SetValue(HdrCompareButton, false);
+            Check(_hdrRenderer == warm && _hdrBase == 85, "Comparison did not restore the scene");
+            // Exercise a display update through the production handler, without
+            // changing global Windows display settings on the test computer.
+            ApplyHdrDisplay(HdrDisplay.FromPq(200, 1000, 500));
+            Check(_hdrRenderer == warm && _hdrBase == 85, "White-level change rebuilt the device");
+            ApplyHdrDisplay(new(false, 80, 80, "SDR"));
+            Check(_hdrBase == 100 && _hdrRenderer == null && !_hdrAttached && !HdrCompareButton.IsVisible,
+                "SDR left HDR content active");
+            ApplyHdrDisplay(screen);
+            await Verify(70, 38);
+            warm = _hdrRenderer;
+            Check(warm != null && _hdrBase == 85, "HDR did not recover after SDR");
+            Console.WriteLine("PASS comparison, simulated white change, HDR to SDR and back");
+        }
+        HdrBaseSlider.Value = 150;
+        Check(_hdrBase == (hdr ? 150 : 100), "SDR upper limit");
+        ResetHdrBase_Click(this, new RoutedEventArgs());
+        Check(_hdrBase == 100 && HdrBaseSlider.Value == 100, "SDR reset");
         CloseLyricsView_Click(this, new RoutedEventArgs());
         await Task.Delay(480);
         Check(!ImmersiveLyricsLayer.IsVisible && _hdrRenderer?.HasLyric != true &&
@@ -316,6 +378,52 @@ public partial class MainWindow
         await Verify(45, 65);
         var dpi = VisualTreeHelper.GetDpi(this);
         Console.WriteLine($"Fullscreen {ActualWidth * dpi.DpiScaleX:0}x{ActualHeight * dpi.DpiScaleY:0}");
+        if (hdr)
+        {
+            var original = Look;
+            ChangeLook(original with { LyricsBackdrop = "DominantBlur", Motion = true });
+            HdrBaseSlider.Value = 80;
+            Frame(2 * period + 320);
+            PrepareNextLyric(2);
+            await Task.Delay(470);
+            Check(AmbientBlobsLayer.IsVisible && !LyricVeil.IsVisible && _hdrBase == 80,
+                "Flow base brightness was not isolated from the static veil");
+            Check(_wordClock.Next != null, "Next timed lyric was not prepared");
+            async Task SampleFlow(bool compare)
+            {
+                var pressed = typeof(System.Windows.Controls.Primitives.ButtonBase).GetProperty("IsPressed")!;
+                pressed.SetValue(HdrCompareButton, compare);
+                Frame(2 * period + 320);
+                await Task.Delay(320);
+                List<double> gaps = [];
+                var pulse = Stopwatch.StartNew();
+                double last = 0;
+                int lit = 0;
+                void Advance(object? sender, EventArgs args)
+                {
+                    double now = pulse.Elapsed.TotalMilliseconds;
+                    if (last > 0) gaps.Add(now - last);
+                    last = now;
+                    if (_hdrRenderer?.HasLyric == true) ++lit;
+                    Frame(2 * period + 320 + Math.Min(1940, (long)now));
+                }
+                CompositionTarget.Rendering += Advance;
+                try { await Task.Delay(1900); }
+                finally { CompositionTarget.Rendering -= Advance; }
+                gaps.Sort();
+                Check(gaps.Count > 0 && (compare ? lit == 0 : lit > 0), "Flow rendering or comparison failed");
+                Console.WriteLine($"Flow {(compare ? "comparison" : "HDR")} WPF callbacks={gaps.Count+1} lit={lit} elapsed={last:0}ms p95={gaps[(int)(gaps.Count*.95)]:0.00}ms");
+            }
+            await SampleFlow(true);
+            await SampleFlow(false);
+            Frame(3 * period + 700);
+            await Task.Delay(680);
+            Check(_activeLyricIndex == 3 && _hdrRenderer?.HasLyric == true, "Missing HDR after line change");
+            ChangeLook(original);
+            ResetHdrBase_Click(this, new RoutedEventArgs());
+            Frame(2 * period + 1900);
+            await Verify(45, 65);
+        }
         ToggleLyricsFullscreen();
         Check(!IsLyricsFullscreen, "Could not leave full screen");
         await Verify(45, 65);
@@ -332,6 +440,26 @@ public partial class MainWindow
         SettingsOverlay.Visibility = Visibility.Visible;
         await Task.Delay(150);
         Check(_hdrRenderer == null && !HdrCompareButton.IsVisible, "HDR rendered across the settings overlay");
+        if (HdrStatusText.Parent is FrameworkElement panel && panel.IsVisible)
+        {
+            panel.BringIntoView();
+            await Task.Delay(250);
+            Check(panel.ActualWidth > 0 && HdrBaseSlider.ActualWidth > 80, "HDR adjustment area too narrow");
+            var preview = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth * dpi.DpiScaleX),
+                (int)Math.Ceiling(panel.ActualHeight * dpi.DpiScaleY), 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+            var card = new DrawingVisual();
+            using (var dc = card.RenderOpen())
+            {
+                Rect bounds = new(panel.RenderSize);
+                dc.DrawRectangle(IsCurrentThemeLight ? Brushes.WhiteSmoke : Brushes.Black, null, bounds);
+                dc.DrawRectangle(new VisualBrush(panel) { Stretch = Stretch.Fill }, null, bounds);
+            }
+            preview.Render(card);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(preview));
+            using var file = File.Create(Path.Combine(AppPaths.DataDirectory, "hdr-settings.png"));
+            png.Save(file);
+        }
         if (hdr)
         {
             _hdrFailed = true;

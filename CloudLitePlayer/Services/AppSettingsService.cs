@@ -106,10 +106,11 @@ public class AppSettings
     public int LyricBlurStrengthPercent { get; set; } = 100;
     public int LyricsSizePercent { get; set; } = 100;
     public bool EnableHdrHighlights { get; set; }
-    public int HdrLyricBoost { get; set; } = 45;
+    public int HdrBaseBrightness { get; set; } = 100;
+    public int HdrLyricBoost { get; set; } = 70;
     internal static bool IsManualLyricPeak(int nits) => nits is 800 or 1000 or 1200 or 1500 or 2000 or 2500 or 3000;
     public int HdrLyricPeakNits { get; set; } // 0 follows the display, preset values refer to the signal.
-    public int HdrCoverBoost { get; set; } = 65;
+    public int HdrCoverBoost { get; set; } = 38;
     public int LyricOffsetStepMs { get; set; } = 100;
     public int GlobalLyricOffsetSteps { get; set; }
     public Dictionary<string, int> SongLyricOffsetSteps { get; set; } = [];
@@ -335,6 +336,7 @@ public static class AppSettingsService
                     settings.FreeSnapshotLimitMb = FreeSnapshotStore.DefaultLimitMb;
                 PerformancePolicy.Select(settings, settings.Profile);
                 settings.GamePrograms = PerformancePolicy.CleanNames(settings.GamePrograms);
+                settings.HdrBaseBrightness = Math.Clamp(settings.HdrBaseBrightness, 50, 150);
                 settings.HdrLyricBoost = Math.Clamp(settings.HdrLyricBoost, 0, 100);
                 if (!AppSettings.IsManualLyricPeak(settings.HdrLyricPeakNits))
                     settings.HdrLyricPeakNits = 0;
