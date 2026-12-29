@@ -1,11 +1,11 @@
 {
-  "version": "12.7.2",
+  "version": "12.7.3",
   "channel": "stable",
-  "publishedAt": "2026-12-28T17:51:05.7417996+00:00",
-  "notes": "自适应 HDR 与歌词笔画优化\n\n• 修复部分显示器已启用 Windows HDR 却无法高亮的问题。驱动未给出峰值时，设置会注明估算值。\n• 主歌词与桌面歌词优化高亮边缘，保留字重。逐字歌词提前准备下一句的首个字形。\n• 可单独调节背景亮度（50% 至 150%），白底封面会自动收敛高光。按住歌词页的 HDR 按钮对比普通亮度。\n\n建议先在偏好设置中选择「HDR 高亮 → 自适应」。手动档位可选 800 至 3000 尼特，实际亮度由系统和屏幕决定。已有偏好会保留。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.2/PureTune-12.7.2-Setup-x64.exe",
-  "sha256": "4f565a296637d9f877d8fb73b96698adbbbaaac158f698b02518bde98972f384",
-  "size": 64311714,
+  "publishedAt": "2026-12-29T06:17:29.0176093+00:00",
+  "notes": "修复主歌词页开启 HDR 后快速换行或回拖进度时的文字重影，以及同屏拖动、调整窗口宽度时高亮消失的问题。关闭音质菜单或结束歌词浏览后，高光会回到当前播放的歌词。保留已有 HDR 设置与亮度档位。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.3/PureTune-12.7.3-Setup-x64.exe",
+  "sha256": "5dcd6b940ab03611a0038b9ad6f6d3f4fbc24b256e80b348b74f159524e406ab",
+  "size": 64343400,
   "minVersion": "1.2.13",
   "force": false
 }
