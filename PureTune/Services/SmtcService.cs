@@ -101,6 +101,18 @@ public sealed class SmtcService : IDisposable
     private (string Title, string Artist, string Album) _metadata = ("", "", "");
     private int _revision;
 
+    public void ClearMetadata()
+    {
+        if (_smtc == null) return;
+        try
+        {
+            _smtc.PlaybackStatus = MediaPlaybackStatus.Stopped;
+            _smtc.DisplayUpdater.ClearAll();
+            _smtc.DisplayUpdater.Update();
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+    }
+
     public void UpdateMetadata(string title, string artist, string album)
     {
         if (_smtc == null || _disposed) return;

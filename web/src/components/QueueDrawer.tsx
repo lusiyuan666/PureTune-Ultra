@@ -15,6 +15,7 @@ interface QueueDrawerProps {
   currentTrack: TrackItem | null;
   onClose: () => void;
   onPlayTrack: (track: TrackItem) => void;
+  onEdit: (action: 'clear' | 'move' | 'remove', from: number, to: number) => void;
   onOpenArtist: (artist: TrackArtist) => void;
 }
 
@@ -25,8 +26,12 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   currentTrack,
   onClose,
   onPlayTrack,
+  onEdit,
   onOpenArtist,
 }) => {
+  const [confirmClear, setConfirmClear] = useState(false);
+  useLayoutEffect(() => setConfirmClear(false), [open, queue]);
+  const dragQueue = useRef<TrackItem[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState({ start: 0, end: 28 });
 
@@ -114,6 +119,11 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {queue.length > 0 && <button className="text-xs hover:text-[var(--accent)]" onClick={() => {
+              if (confirmClear) onEdit('clear', 0, 0);
+              setConfirmClear(!confirmClear);
+            }}>{confirmClear ? '确认清空' : '清空'}</button>}
+            {confirmClear && <button className="text-xs" onClick={() => setConfirmClear(false)}>取消</button>}
             {currentIndex >= 0 && (
               <button
                 onClick={() => scrollToCurrent(true)}
@@ -141,9 +151,31 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
               <div
                 key={`q-${t.source}-${t.id}-${t.externalId}-${i}`}
                 role="button"
+                draggable
+                title="拖动排序，或按 Ctrl + 上下方向键移动"
+                onDragStart={e => {
+                  dragQueue.current = queue;
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('application/x-puretune-queue', String(i));
+                }}
+                onDragOver={e => { if (dragQueue.current === queue) e.preventDefault(); }}
+                onDragEnd={() => { dragQueue.current = null; }}
+                onDrop={e => {
+                  e.preventDefault();
+                  const from = parseInt(e.dataTransfer.getData('application/x-puretune-queue'), 10);
+                  if (dragQueue.current === queue && queue[from] && from !== i) onEdit('move', from, i);
+                  dragQueue.current = null;
+                }}
                 tabIndex={0}
                 onClick={() => onPlayTrack(t)}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+                    e.preventDefault();
+                    const to = i + (e.key === 'ArrowUp' ? -1 : 1);
+                    if (queue[to]) onEdit('move', i, to);
+                    return;
+                  }
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     onPlayTrack(t);
@@ -155,7 +187,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                 }`}
               >
                 {t.thumbCoverUrl || t.coverUrl ? (
-                  <img
+                  <img draggable={false}
                     src={resizeCoverUrl(t.thumbCoverUrl || t.coverUrl, 120)}
                     alt=""
                     loading="lazy"
@@ -182,6 +214,8 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                   </div>
                 </div>
                 <span className="text-[11px] text-[var(--text-muted)] tnum shrink-0">{t.durationText}</span>
+                <button aria-label="移出待播清单" className="shrink-0 px-1 hover:text-[var(--accent)]"
+                  onClick={e => { e.stopPropagation(); onEdit('remove', i, i); }}>×</button>
               </div>
             );
           })}

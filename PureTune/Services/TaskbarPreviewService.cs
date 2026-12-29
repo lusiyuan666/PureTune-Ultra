@@ -108,6 +108,17 @@ internal sealed class TaskbarPreviewService : IDisposable
 
     private long _artworkVersion;
 
+    public void ClearTrack()
+    {
+        if (_disposed) return;
+        Interlocked.Increment(ref _artworkVersion);
+        _track = null;
+        _cover = _blurredBackdrop = null;
+        _itemInfo.Description = "PureTune";
+        _previous.IsEnabled = _playPause.IsEnabled = _next.IsEnabled = false;
+        InvalidateIconic();
+    }
+
     public void SetTrack(TrackItem track)
     {
         if (_disposed) return;

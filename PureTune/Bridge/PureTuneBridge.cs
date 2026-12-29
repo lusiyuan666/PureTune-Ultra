@@ -586,7 +586,7 @@ public sealed partial class PureTuneBridge
                 _settings.LastTrack = SavedTrackSnapshot.FromTrack(_player.CurrentTrack);
                 _settings.LastPositionSeconds = _player.Position.TotalSeconds;
                 lock (_queueWriteGate)
-                    AppSettingsService.SaveLastQueue(_activeSource.ToString(), _player.Queue, _player.CurrentTrack.Id, _player.LikedPlaylistId, _currentQueueSource);
+                    AppSettingsService.SaveLastQueue(_activeSource.ToString(), _player.Queue, _player.CurrentTrack.Id, _player.LikedPlaylistId, _currentQueueSource, _player.CurrentTrack.Source);
             }
             AppSettingsService.Save(_settings);
         }
@@ -736,6 +736,7 @@ public sealed partial class PureTuneBridge
                 "lyrics.setOpen" => DoOnUi(() => { _lyricsOverlayOpen = GetBool(p, "open"); SyncLyricsSurfaceBackdrop(); SyncForegroundLyricsCadence(); SyncSpectrumTimer(); return true; }),
                 "player.setQuality" => await SetQualityRpcAsync(GetInt(p, "quality")),
                 "player.toggleLike" => await ToggleLikeRpcAsync(p),
+                "player.editQueue" => await EditQueueAsync(p),
                 "player.getQueue" => _player.Queue.Select(SerializeTrack).ToList(),
                 "player.getLyrics" => SerializeLyrics(_currentLyrics),
 
@@ -791,7 +792,7 @@ public sealed partial class PureTuneBridge
             if (savedQueue.Count > 0 && matched != null)
             {
                 IndexTracks(savedQueue);
-                _player.SetQueueAndSelect(savedQueue, matched, likedId);
+                _player.SetQueueAndSelect(savedQueue, matched, likedId, preserveOrder: true);
                 _currentQueueSource = !string.IsNullOrWhiteSpace(savedQueueTitle)
                     ? savedQueueTitle
                     : (likedId != 0 ? "我喜欢的音乐" : "上次播放队列");
@@ -2249,11 +2250,67 @@ public sealed partial class PureTuneBridge
         return new { mode };
     }
 
+    private void ResetEmptyQueue()
+    {
+        Interlocked.Increment(ref _queueWriteVersion);
+        Interlocked.Increment(ref _playRequestSeq);
+        Interlocked.Increment(ref _sidecarVersion);
+        ++_heartbeatRequest;
+        ++_qualityRequest;
+        _heartbeatQueue = _preHeartbeatQueue = null;
+        _preHeartbeatLikedId = 0;
+        _preHeartbeatQueueSource = _currentQueueSource = string.Empty;
+        _isLoadingTrack = _hasLoadedAudio = false;
+        _pendingResumeSec = _pendingResumeTrackId = 0;
+        _nextQuality = null;
+        _player.ClearQueue();
+        _player.Mode = _globalPlayMode;
+        _sidecarKey = null;
+        _currentLyrics = [];
+        _currentChorus = null;
+        _activeLyricIndex = -1;
+        _currentCoverImage = null;
+        _lastSavedTrackKey = string.Empty;
+        _settings.LastTrack = null;
+        _settings.LastPositionSeconds = 0;
+        _taskbarPreview?.ClearTrack();
+        _smtc?.ClearMetadata();
+        _desktopLyrics?.SetTrackFallback(new TrackItem(), false, false);
+        PostEvent("player.lyrics", new { lines = Array.Empty<object>() });
+        PushPosition(TimeSpan.Zero, TimeSpan.Zero, immediate: true);
+        PushPlayerState();
+        AppSettingsService.SaveAsync(_settings);
+        try { lock (_queueWriteGate) AppSettingsService.ClearLastQueue(); }
+        catch (Exception) { PushToast("待播清单已清空，但本地队列文件未能删除。", "error"); }
+    }
+
+    private async Task<object> EditQueueAsync(JsonObject p)
+    {
+        string action = GetStr(p, "action");
+        int from = GetInt(p, "from", -1), to = GetInt(p, "to", -1);
+        bool Matches(int index, string key) => (uint)index < _player.Queue.Count &&
+            SameTrack(_player.Queue[index], DeserializeTrack(p[key]?.AsObject()));
+        if (action == "clear" && GetInt(p, "count", -1) == _player.Queue.Count && Matches(0, "track"))
+            ResetEmptyQueue();
+        else if (action == "move" && Matches(from, "track") && Matches(to, "target"))
+            _player.MoveQueuedTrack(from, to);
+        else if (action == "remove" && Matches(from, "track"))
+        {
+            var removed = _player.RemoveFromQueue(_player.Queue[from]);
+            if (_player.Queue.Count == 0) ResetEmptyQueue();
+            else if (removed.NextToPlay is { } next) await PlayResolvedTrackAsync(next, null);
+        }
+        else PushToast("待播清单已变化，请重新操作。");
+        if (_player.CurrentTrack is { } active) ScheduleQueueSave(active);
+        return _player.Queue.Select(SerializeTrack).ToList();
+    }
+
     private object InsertNextRpc(JsonObject p)
     {
         var track = DeserializeTrack(p["track"]?.AsObject());
         if (track == null) return new { ok = false };
         bool ok = _player.InsertNext(track);
+        if (ok && _player.CurrentTrack is { } current) ScheduleQueueSave(current);
         if (ok) PushToast($"已添加到下一首播放：{track.Name}", "info");
         return new { ok };
     }
@@ -2959,7 +3016,7 @@ public sealed partial class PureTuneBridge
     private void ScheduleQueueSave(TrackItem active)
     {
         long version = Interlocked.Increment(ref _queueWriteVersion);
-        var tracks = AppSettingsService.CaptureQueue(_player.Queue, active.Id);
+        var tracks = AppSettingsService.CaptureQueue(_player.Queue, active.Id, active.Source);
         long origin = _player.LikedPlaylistId;
         string title = _currentQueueSource;
         _ = Task.Run(async () =>
@@ -2968,7 +3025,7 @@ public sealed partial class PureTuneBridge
             lock (_queueWriteGate)
             {
                 if (_disposed || version != Interlocked.Read(ref _queueWriteVersion)) return;
-                AppSettingsService.SaveLastQueue(active.Source.ToString(), tracks, active.Id, origin, title);
+                AppSettingsService.SaveLastQueue(active.Source.ToString(), tracks, active.Id, origin, title, active.Source);
             }
         });
     }

@@ -84,6 +84,8 @@ public class AppSettings
     public double Volume { get; set; } = 0.75;
     public bool IsMuted { get; set; } = false;
     public SavedTrackSnapshot? LastTrack { get; set; }
+    // 区分用户主动清空和旧版本尚未保存队列，避免重启从最近播放重新填充。
+    public bool QueueCleared { get; set; }
     public double LastPositionSeconds { get; set; } = 0;
     public int LastPlayMode { get; set; } = 0;
     public AudioQuality Quality { get; set; } = AudioQuality.ExHigh;
@@ -396,9 +398,11 @@ public static class AppSettingsService
         "CloudLitePlayer",
         "last_queue.json");
 
+    public static void ClearLastQueue() => File.Delete(LastQueuePath);
+
     private const int MaxSavedTracks = 500;
 
-    public static TrackItem[] CaptureQueue(IReadOnlyList<TrackItem> queue, long activeTrackId)
+    public static TrackItem[] CaptureQueue(IReadOnlyList<TrackItem> queue, long activeTrackId, MusicSource? activeSource = null)
     {
         int count = Math.Min(queue.Count, MaxSavedTracks);
         int start = 0;
@@ -406,7 +410,7 @@ public static class AppSettingsService
         {
             for (int i = 0; i < queue.Count; i++)
             {
-                if (queue[i].Id != activeTrackId) continue;
+                if (queue[i].Id != activeTrackId || activeSource != null && queue[i].Source != activeSource) continue;
                 start = Math.Clamp(i - 100, 0, queue.Count - count);
                 break;
             }
@@ -416,13 +420,13 @@ public static class AppSettingsService
         return snapshot;
     }
 
-    public static void SaveLastQueue(string sourceName, IReadOnlyList<TrackItem> queue, long activeTrackId, long likedPlaylistId = 0, string queueTitle = "")
+    public static void SaveLastQueue(string sourceName, IReadOnlyList<TrackItem> queue, long activeTrackId, long likedPlaylistId = 0, string queueTitle = "", MusicSource? activeSource = null)
     {
         try
         {
             if (queue == null || queue.Count == 0) return;
 
-            if (queue.Count > MaxSavedTracks) queue = CaptureQueue(queue, activeTrackId);
+            if (queue.Count > MaxSavedTracks) queue = CaptureQueue(queue, activeTrackId, activeSource);
             int count = queue.Count;
             var list = new List<SavedTrackSnapshot>(count);
             for (int i = 0; i < count; i++)

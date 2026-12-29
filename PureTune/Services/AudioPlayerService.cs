@@ -410,7 +410,8 @@ public class AudioPlayerService : IDisposable
         PlaybackOrderChanged?.Invoke();
     }
 
-    public void SetQueueAndSelect(IEnumerable<TrackItem> tracks, TrackItem selected, long likedPlaylistId = 0)
+    public void SetQueueAndSelect(IEnumerable<TrackItem> tracks, TrackItem selected, long likedPlaylistId = 0,
+        bool preserveOrder = false)
     {
         var replacement = tracks.ToList();
         LikedPlaylistId = selected.Source switch
@@ -425,7 +426,7 @@ public class AudioPlayerService : IDisposable
         _currentIndex = _queue.FindIndex(t => SameQueueTrack(t, selected));
         if (_currentIndex < 0 && _queue.Count > 0)
             _currentIndex = 0;
-        if (Mode == PlayMode.Shuffle && _queue.Count > 1)
+        if (!preserveOrder && Mode == PlayMode.Shuffle && _queue.Count > 1)
             ApplyShuffleOrderLocked();
         DiscardResumePositionForOtherTrack(CurrentTrack);
         InvalidatePreload();
@@ -536,6 +537,36 @@ public class AudioPlayerService : IDisposable
         InvalidatePreload();
         PlaybackOrderChanged?.Invoke();
         return true;
+    }
+
+    /// <summary>将一行移动到目标索引。按位置追踪当前曲目，允许同一首歌多次入队。</summary>
+    public bool MoveQueuedTrack(int from, int to)
+    {
+        if (from == to || (uint)from >= _queue.Count || (uint)to >= _queue.Count) return false;
+        var track = _queue[from];
+        _queue.RemoveAt(from);
+        _queue.Insert(to, track);
+        if (_currentIndex == from) _currentIndex = to;
+        else if (from < _currentIndex && _currentIndex <= to) _currentIndex--;
+        else if (to <= _currentIndex && _currentIndex < from) _currentIndex++;
+
+        // 编辑随机队列只改变本轮，仍可切回原来的顺序。
+        if (Mode != PlayMode.Shuffle) _originalQueue = [.. _queue];
+        InvalidatePreload();
+        PlaybackOrderChanged?.Invoke();
+        return true;
+    }
+
+    public void ClearQueue()
+    {
+        foreach (var track in _queue) track.IsPlaying = false;
+        // 切断异步漫游/心动补歌任务持有的旧队列引用。
+        _queue = [];
+        _originalQueue = [];
+        _currentIndex = -1;
+        LikedPlaylistId = 0;
+        StopImmediatelyForSwitch();
+        PlaybackOrderChanged?.Invoke();
     }
 
     /// <summary>从待播队列中移除指定曲目（同时从原始顺序备份中移除，切回顺序播放也不会复活）。</summary>

@@ -2118,6 +2118,16 @@ export default function App() {
       <QueueDrawer
         open={queueOpen}
         queue={queueTracks}
+        onEdit={async (action, from, to) => {
+          sentQueue.current = null;
+          try {
+            const updated = await rpc<TrackItem[]>('player.editQueue', {
+              action, from, to, count: queueTracks.length,
+              track: queueTracks[from], target: queueTracks[to],
+            });
+            setQueueTracks(updated);
+          } catch { showToast('调整待播清单失败，请重试'); }
+        }}
         queueSource={player.queueSource}
         currentTrack={player.track}
         onClose={() => setQueueOpen(false)}
