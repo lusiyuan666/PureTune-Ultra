@@ -2185,7 +2185,7 @@ public sealed partial class PureTuneBridge
         if (_desktopLyrics is { IsVisible: true })
         {
             _desktopLyrics.UpdatePlaybackPosition(pos);
-            _desktopLyrics.UpdateWords(idx >= 0 && idx < lines.Count ? lines[idx] : null,
+            _desktopLyrics.UpdateWords(idx >= 0 && idx < _currentLyrics.Count ? _currentLyrics[idx] : null,
                 pos, _settings.DesktopLyricsWords, _settings.EnableWordByWordLyrics);
         }
     }
