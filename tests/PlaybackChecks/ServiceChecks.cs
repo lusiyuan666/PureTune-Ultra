@@ -46,6 +46,10 @@ internal static class ServiceChecks
         SessionRecovery(pause: true, quality: true);
         QualityIntent(resume: false);
         QualityIntent(resume: true);
+        SeekDuringOpen(paused: false);
+        SeekDuringOpen(paused: true);
+        SeekDuringPositioning();
+        SeekBeforeOpenAndAfterAttach();
         PendingIntentAndCancel();
         RetryEndsWithoutUrl();
         PausedAndReorderedEof();
@@ -249,6 +253,73 @@ internal static class ServiceChecks
                 $"quality native attach honors {(resume ? "resume from paused" : "pause from playing")} after opening begins");
         }
         finally { release.Set(); Bass.Creating = null; }
+    }
+
+    private static void SeekDuringOpen(bool paused)
+    {
+        using var service = new AudioPlayerService { PauseFadeMs = 0 };
+        var old = Track(141);
+        var next = Track(142);
+        service.SetQueueAndSelect([old, next], old);
+        var engine = Engine(service);
+        Need(Wait(service.PlayUrlAsync(old, "old", true)), "initial stream");
+        int previous = Handle(engine);
+        service.GetNextTrack(manual: true);
+        using var opening = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Bass.Creating = _ => { opening.Set(); Need(release.Wait(TimeSpan.FromSeconds(5)), "open release"); };
+        try
+        {
+            var pending = service.PlayUrlAsync(next, "next", true, startPosition: TimeSpan.FromSeconds(10));
+            Need(opening.Wait(TimeSpan.FromSeconds(5)), "opening next track");
+            service.Seek(TimeSpan.FromSeconds(20));
+            if (paused) service.TogglePlayPause();
+            service.Seek(TimeSpan.FromSeconds(45));
+            Check(service.Position == TimeSpan.FromSeconds(45) && Bass.Positions.GetValueOrDefault(previous) == 0,
+                "early seeks update the new song without moving the previous native handle");
+            release.Set();
+            Check(Wait(pending) && Bass.SeekRequests.GetValueOrDefault(Handle(engine)) == 450 &&
+                  engine.Position == TimeSpan.FromSeconds(45) && service.GetResumePosition(next) == null,
+                "the newest seek is applied before native attach and consumed exactly once");
+            Check(service.IsPlaying == !paused && Paused(engine) == paused, "early seeking preserves the latest pause intent");
+        }
+        finally { release.Set(); Bass.Creating = null; }
+    }
+
+    private static void SeekDuringPositioning()
+    {
+        using var service = new AudioPlayerService();
+        var track = Track(143);
+        service.SetQueueAndSelect([track], track);
+        var engine = Engine(service);
+        using var positioning = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Bass.Seeking = _ => { positioning.Set(); Need(release.Wait(TimeSpan.FromSeconds(5)), "seek release"); };
+        try
+        {
+            var pending = service.PlayUrlAsync(track, "positioning", true, startPosition: TimeSpan.FromSeconds(20));
+            Need(positioning.Wait(TimeSpan.FromSeconds(5)), "native positioning");
+            service.Seek(TimeSpan.Zero);
+            release.Set();
+            Check(Wait(pending) && engine.Position == TimeSpan.Zero && service.GetResumePosition(track) == null,
+                "seek to zero while positioning overrides the nonzero initial target");
+        }
+        finally { release.Set(); Bass.Seeking = null; }
+    }
+
+    private static void SeekBeforeOpenAndAfterAttach()
+    {
+        using var service = new AudioPlayerService();
+        var track = Track(144);
+        service.SetQueueAndSelect([track], track);
+        var engine = Engine(service);
+        service.Seek(TimeSpan.FromSeconds(50));
+        var pending = service.PlayUrlAsync(track, "delayed", true, startPosition: TimeSpan.FromSeconds(10));
+        Until(() => engine.HasLoadedTrack(track), "native stream attached before dispatcher continuation");
+        Check(engine.Position == TimeSpan.FromSeconds(50), "URL resolution cannot replace a newer seek with its stale initial position");
+        service.Seek(TimeSpan.FromSeconds(60));
+        Check(Wait(pending) && engine.Position == TimeSpan.FromSeconds(60) && service.GetResumePosition(track) == null,
+            "dispatcher handoff applies a final seek and clears the consumed request");
     }
 
     private static void PendingIntentAndCancel()
