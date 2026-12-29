@@ -14,8 +14,6 @@ using System.Windows.Threading;
 using CloudLitePlayer.Models;
 using Microsoft.Win32;
 
-using System.Windows.Controls;
-
 namespace CloudLitePlayer;
 
 public partial class DesktopLyricsWindow : Window
