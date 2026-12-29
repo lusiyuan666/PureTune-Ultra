@@ -128,6 +128,7 @@ public sealed partial class PureTuneBridge
         _window = window;
         _dispatcher = window.Dispatcher;
         _settings = AppSettingsService.Load();
+        RefreshVisualBudget();
 
         // 若用户未手动锁死流光氛围，保持默认「纯净主色」与 v1.3.1 / 私享版一致
         if (!_settings.LyricsBgStyleUserCustomized &&
@@ -617,6 +618,12 @@ public sealed partial class PureTuneBridge
         _ = _netease.ScrobbleTrackAsync(track.Id, track.Id, playedSeconds, reason, durSec);
     }
 
+    private VisualBudget _budget;
+    private void RefreshVisualBudget()
+    {
+        _budget = VisualBudget.For(_settings.LyricsPerformance, AppSettingsService.GetMonitorRefreshRate());
+    }
+
     private void SyncSpectrumTimer()
     {
         bool shouldRun = _lyricsOverlayOpen && _settings.EnableLyricsVisualizer && _player.IsPlaying && IsUiActivelyVisible;
@@ -625,7 +632,9 @@ public sealed partial class PureTuneBridge
             _spectrumTimer?.Stop();
             return;
         }
-        _spectrumTimer ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(50) };
+        if (_budget.RhythmHz <= 0) RefreshVisualBudget();
+        _spectrumTimer ??= new DispatcherTimer(DispatcherPriority.Render);
+        _spectrumTimer.Interval = TimeSpan.FromMilliseconds(1000d / _budget.RhythmHz);
         _spectrumTimer.Tick -= OnSpectrumTick;
         _spectrumTimer.Tick += OnSpectrumTick;
         if (!_spectrumTimer.IsEnabled) _spectrumTimer.Start();
@@ -2440,6 +2449,12 @@ public sealed partial class PureTuneBridge
             _settings.RecheckLogin = GetBool(p, "recheckLogin");
             ConfigureSessionChecks();
         }
+        if (p["lyricsPerformance"] != null)
+        {
+            _settings.LyricsPerformance = Math.Clamp(GetInt(p, "lyricsPerformance"), 0, 4);
+            RefreshVisualBudget();
+            SyncSpectrumTimer();
+        }
         if (p["enableLyricsVisualizer"] != null)
         {
             _settings.EnableLyricsVisualizer = GetBool(p, "enableLyricsVisualizer");
@@ -2787,6 +2802,9 @@ public sealed partial class PureTuneBridge
         lyricsBackgroundStyle = _settings.LyricsBackgroundStyle,
         enableLyricBlur = _settings.EnableLyricBlur,
         enableCoverRhythm = _settings.EnableCoverRhythm,
+        lyricsPerformance = _settings.LyricsPerformance,
+        rhythmHz = _budget.RhythmHz,
+        flowHz = _budget.FlowHz,
         enableLyricsVisualizer = _settings.EnableLyricsVisualizer,
         showLyricsTranslation = _settings.ShowLyricsTranslation,
         showLyricsRomaji = _settings.ShowLyricsRomaji,

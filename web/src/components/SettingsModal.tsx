@@ -408,6 +408,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={settings.enableCoverRhythm}
                     onToggle={() => onUpdateSettings({ enableCoverRhythm: !settings.enableCoverRhythm })}
                   />
+                  <label className="flex items-center justify-between gap-2 py-3 text-sm">
+                    <span>歌词页性能<small className="block opacity-70">只调整律动和流光刷新，不限制歌词时间轴</small></span>
+                    <select className="p-2 rounded-lg bg-[var(--bg-surface)]"
+                      value={settings.lyricsPerformance ?? 0} onChange={e => onUpdateSettings({lyricsPerformance: Number(e.target.value)})}>
+                      {['自动','节能','均衡','流畅','极致'].map((label,i) => <option key={i} value={i}>{label}</option>)}
+                    </select>
+                  </label>
                   <ToggleRow
                     label="歌词页底部旋律律动"
                     desc="歌词页底部随实时音乐频谱起伏的柔焦海浪，关闭后隐藏"

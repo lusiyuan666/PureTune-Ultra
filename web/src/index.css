@@ -593,7 +593,7 @@ main[data-solid=true], main[data-solid=true] .page-scroll { background: var(--bg
 }
 .silk-sheet {
   position: absolute; width: 68%; height: 78%; left: 16%; top: 11%;
-  opacity: .78; animation: silkFlow 37s ease-in-out infinite alternate;
+  opacity: .78; animation: silkFlow 37s var(--silk-out, ease-in-out) infinite alternate;
 }
 /* 纹理宽高各缩至四分之一，模糊半径同比缩放，漂移仍沿用原始画幅。 */
 .silk-texture {
@@ -601,7 +601,7 @@ main[data-solid=true], main[data-solid=true] .page-scroll { background: var(--bg
   transform-origin: top left; transform: scale(4);
 }
 .silk-sheet img { width: 100%; height: 100%; object-fit: cover; filter: blur(22px) saturate(1.20) contrast(1.05) brightness(.76); }
-.silk-sheet + .silk-sheet { animation: silkReturn 43s ease-in-out infinite alternate; opacity: .50; }
+.silk-sheet + .silk-sheet { animation: silkReturn 43s var(--silk-back, ease-in-out) infinite alternate; opacity: .50; }
 .silk-sheet + .silk-sheet img { filter: blur(28px) saturate(1.16) contrast(1.04) brightness(.74); }
 [data-fs-transition] .silk-sheet,
 .silk-field[data-moving=false] .silk-sheet { animation-play-state: paused; }

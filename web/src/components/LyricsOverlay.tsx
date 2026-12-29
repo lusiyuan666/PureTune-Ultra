@@ -540,8 +540,8 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
     };
 
     waveFrame.current = now => {
-      if (pauseWave.current || now - lastDraw < 30) return;
-      const dt = lastDraw === -Infinity ? 0.033 : Math.min(0.08, Math.max(0.016, (now - lastDraw) / 1000));
+      if (pauseWave.current || now - lastDraw + 0.5 < 1000 / (settings.rhythmHz || 30)) return;
+      const dt = lastDraw === -Infinity ? 0.033 : Math.min(0.08, Math.max(0.001, (now - lastDraw) / 1000));
       lastDraw = now;
 
       const levels = bins;
@@ -592,7 +592,7 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
       waveFrame.current = null;
       ctx.clearRect(0, 0, w, h);
     };
-  }, [open, visible, settings.enableLyricsVisualizer, player.isPlaying]);
+  }, [open, visible, settings.enableLyricsVisualizer, settings.rhythmHz, player.isPlaying]);
 
   // Auto-hide BOTH top bar AND playback controls after 3.5s mouse idle when enabled
   useEffect(() => {
@@ -850,7 +850,10 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
       }`}
     >
       {isCinematic && track?.coverUrl ? (
-        <div className="silk-field" data-moving={open && player.isPlaying} aria-hidden="true">
+        <div className="silk-field" style={{
+          '--silk-out': 'steps(' + Math.round(37 * (settings.flowHz || 30) / 2) + ', end)',
+          '--silk-back': 'steps(' + Math.round(43 * (settings.flowHz || 30) / 2) + ', end)'
+        } as React.CSSProperties} data-moving={open && visible && player.isPlaying} aria-hidden="true">
           <div className="silk-sheet"><div className="silk-texture"><BufferedCover url={resizeCoverUrl(track.coverUrl, 120)} /></div></div>
           <div className="silk-sheet"><div className="silk-texture"><BufferedCover url={resizeCoverUrl(track.coverUrl, 120)} /></div></div>
         </div>
