@@ -12,7 +12,7 @@
     <Compile Include="../../PureTune/Services/PlaybackPreparation.cs" Link="Production/PlaybackPreparation.cs" />
     <Compile Include="../../PureTune/Services/AudioPlayerService.cs" Link="Production/AudioPlayerService.cs" />
     <Compile Include="../../PureTune/Services/BassGaplessEngine.cs" Link="Production/BassGaplessEngine.cs" />
-    <Compile Include="../../PureTune/Services/LocalMusicMetadataReader.cs" Link="Production/LocalMusicMetadataReader.cs" />
+    <Compile Include="../../PureTune/Services/LocalMusicMetadataReader*.cs" Link="Production/%(Filename)%(Extension)" />
     <Compile Include="../../PureTune/Services/AudioEqualizerDsp.cs" Link="Production/AudioEqualizerDsp.cs" />
     <Compile Include="../../PureTune/Services/AudioSpatialDsp.cs" Link="Production/AudioSpatialDsp.cs" />
   </ItemGroup>

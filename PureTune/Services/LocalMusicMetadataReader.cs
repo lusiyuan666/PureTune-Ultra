@@ -14,7 +14,7 @@ internal sealed class LocalMusicMetadata
     public long DurationMs { get; set; }
 }
 
-internal static class LocalMusicMetadataReader
+internal static partial class LocalMusicMetadataReader
 {
     private const int MaxTagBytes = 16 * 1024 * 1024;
     private const int MaxCommentBytes = 1024 * 1024;
@@ -28,7 +28,10 @@ internal static class LocalMusicMetadataReader
             var result = Path.GetExtension(path).ToLowerInvariant() switch
             {
                 ".flac" => ReadFlac(stream),
-                ".mp3" => ReadMp3(stream),
+                ".mp3" => ReadId3(stream, 0, stream.Length, new LocalMusicMetadata()),
+                ".wav" => ReadWave(stream),
+                ".m4a" => ReadMp4(stream),
+                ".ogg" or ".opus" => ReadOgg(stream),
                 _ => null
             };
             return result;
@@ -119,7 +122,7 @@ internal static class LocalMusicMetadataReader
         }
     }
 
-    private static void ReadVorbisComments(byte[] bytes, int offset, LocalMusicMetadata result)
+    private static void ReadVorbisComments(byte[] bytes, int offset, LocalMusicMetadata result, bool picture = false)
     {
         if (offset + 4 > bytes.Length) return;
         uint vendorLength = U32(bytes, offset);
@@ -133,11 +136,24 @@ internal static class LocalMusicMetadataReader
             uint length = U32(bytes, offset);
             offset += 4;
             if (length > bytes.Length - offset) return;
-            string comment = Encoding.UTF8.GetString(bytes, offset, (int)length);
+            var entry = bytes.AsSpan(offset, (int)length);
             offset += (int)length;
-            int equals = comment.IndexOf('=');
-            if (equals < 1) continue;
-            string key = comment[..equals], value = comment[(equals + 1)..].Trim();
+            int equals = entry.IndexOf((byte)'=');
+            if (equals is < 1 or > 64) continue;
+            string key = Encoding.ASCII.GetString(entry[..equals]);
+            var payload = entry[(equals + 1)..];
+            bool block = key.Equals("METADATA_BLOCK_PICTURE", StringComparison.OrdinalIgnoreCase);
+            if (picture && !result.FrontCover && (block || key.Equals("COVERART", StringComparison.OrdinalIgnoreCase)))
+            {
+                // Avoid converting a potentially large picture to a UTF-16 string.
+                if (System.Buffers.Text.Base64.DecodeFromUtf8InPlace(payload, out int countBytes)
+                    != System.Buffers.OperationStatus.Done) continue;
+                if (block) ReadFlacPicture(payload[..countBytes].ToArray(), result);
+                else SetPicture(payload[..countBytes], false, result);
+                continue;
+            }
+            if (length > MaxCommentBytes) continue;
+            string value = Encoding.UTF8.GetString(payload).Trim();
             if (key.Equals("TITLE", StringComparison.OrdinalIgnoreCase)) result.Title = value;
             else if (key.Equals("ARTIST", StringComparison.OrdinalIgnoreCase) && result.Artist.Length < 4096)
                 result.Artist = string.IsNullOrEmpty(result.Artist) ? value : result.Artist + " / " + value;
@@ -145,16 +161,15 @@ internal static class LocalMusicMetadataReader
         }
     }
 
-    private static LocalMusicMetadata? ReadMp3(FileStream stream)
+    private static LocalMusicMetadata? ReadId3(FileStream stream, long start, long limit, LocalMusicMetadata result)
     {
-        var result = new LocalMusicMetadata();
-        var header = ReadAt(stream, 0, 10);
+        var header = ReadAt(stream, start, 10);
         if (!Is(header, 0, "ID3")) return null;
         Require(header[3] is >= 2 and <= 4);
         int size = SynchSafe(header.AsSpan(6, 4));
         long end = 10L + size + (header[3] == 4 && (header[5] & 0x10) != 0 ? 10 : 0);
-        Require(size <= MaxTagBytes && end <= stream.Length);
-        var tag = ReadAt(stream, 10, size);
+        Require(size <= MaxTagBytes && end <= limit);
+        var tag = ReadAt(stream, start + 10, size);
         if ((header[5] & 0x80) != 0)
         {
             using var decoded = new MemoryStream();
