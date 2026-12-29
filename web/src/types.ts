@@ -146,6 +146,8 @@ export interface AppSettingsDto {
 
 export interface SystemInfoDto {
   memoryMb: number;
+  neteaseStreamsMb?: number;
+  qqStreamsMb?: number;
   diskCacheMb: number;
   tempCacheDir: string;
   launchAtStartup: boolean;

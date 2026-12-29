@@ -2047,20 +2047,7 @@ public sealed class QQMusicApiClient : IDisposable
     {
         try
         {
-            var tempDir = AppSettingsService.ActiveAudioTempCacheDir;
-            Directory.CreateDirectory(tempDir);
-
-            var threshold = DateTime.UtcNow - TimeSpan.FromMinutes(30);
-            foreach (var old in Directory.GetFiles(tempDir, "stream_*"))
-            {
-                try
-                {
-                    if (File.GetLastWriteTimeUtc(old) < threshold)
-                        File.Delete(old);
-                }
-                catch { }
-            }
-
+            var tempDir = StreamTempStore.Prepare(AppSettingsService.ActiveAudioTempCacheDir, MusicSource.QQ);
             string ext = ".mp3";
             if (url.Contains(".flac", StringComparison.OrdinalIgnoreCase)) ext = ".flac";
             else if (url.Contains(".ogg", StringComparison.OrdinalIgnoreCase)) ext = ".ogg";
@@ -2084,7 +2071,7 @@ public sealed class QQMusicApiClient : IDisposable
             {
                 try
                 {
-                    var filePath = Path.Combine(tempDir, $"stream_{Math.Abs(songId)}_{Environment.TickCount64}{ext}");
+                    var filePath = Path.Combine(tempDir, $"stream_{songId}_{Guid.NewGuid():N}{ext}");
                     using var req = new HttpRequestMessage(HttpMethod.Get, candidateUrl);
                     req.Headers.Referrer = new Uri("https://y.qq.com/");
                     using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -2093,10 +2080,27 @@ public sealed class QQMusicApiClient : IDisposable
                         DiagnosticLogger.Info("QQDownload", $"HTTP {(int)resp.StatusCode} for {candidateUrl.Split('?')[0]}");
                         continue;
                     }
-                    await using var fs = File.Create(filePath);
-                    await resp.Content.CopyToAsync(fs, ct);
-                    if (fs.Length > 1024)
+                    bool created = false, completed = false;
+                    try
+                    {
+                        await using (var fs = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        {
+                            created = true;
+                            await resp.Content.CopyToAsync(fs, ct);
+                            if (fs.Length <= 1024) continue;
+                        }
+                        ct.ThrowIfCancellationRequested();
+                        completed = true;
                         return filePath;
+                    }
+                    finally
+                    {
+                        if (created && !completed)
+                        {
+                            try { File.Delete(filePath); }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                        }
+                    }
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)

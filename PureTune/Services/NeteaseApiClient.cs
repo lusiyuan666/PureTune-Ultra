@@ -2539,24 +2539,16 @@ public class NeteaseApiClient : IDisposable
         var completed = false;
         try
         {
-            var tempDir = AppSettingsService.ActiveAudioTempCacheDir;
-            Directory.CreateDirectory(tempDir);
-            var threshold = DateTime.UtcNow - TimeSpan.FromMinutes(30);
-            foreach (var old in Directory.GetFiles(tempDir, "stream_*"))
-            {
-                try
-                {
-                    if (File.GetLastWriteTimeUtc(old) < threshold) File.Delete(old);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            }
-
+            var tempDir = StreamTempStore.Prepare(AppSettingsService.ActiveAudioTempCacheDir, MusicSource.Netease);
             var extension = Path.GetExtension(uri.AbsolutePath).ToLowerInvariant();
             if (extension is not (".flac" or ".m4a")) extension = ".mp3";
-            filePath = Path.Combine(tempDir, $"stream_{songId}_{Guid.NewGuid():N}{extension}");
+            var target = Path.Combine(tempDir, $"stream_{songId}_{Guid.NewGuid():N}{extension}");
             using var response = await _audioPolicy.GetAsync(_audioHttp, uri, ct);
-            await using (var file = File.Create(filePath))
+            await using (var file = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                filePath = target;
                 await response.Content.CopyToAsync(file, ct);
+            }
             ct.ThrowIfCancellationRequested();
             completed = true;
             return filePath;

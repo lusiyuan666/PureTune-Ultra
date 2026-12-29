@@ -2574,11 +2574,14 @@ public sealed partial class PureTuneBridge
             string cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CloudLitePlayer", "cache");
             if (Directory.Exists(cacheDir))
                 cacheBytes += Directory.EnumerateFiles(cacheDir, "*", SearchOption.AllDirectories).Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
-            string tempDir = AppSettingsService.ActiveAudioTempCacheDir;
-            if (Directory.Exists(tempDir))
-                cacheBytes += Directory.EnumerateFiles(tempDir, "*", SearchOption.TopDirectoryOnly).Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
+
         }
         catch { }
+
+        string root = AppSettingsService.ActiveAudioTempCacheDir;
+        var netease = StreamTempStore.Inspect(root, MusicSource.Netease);
+        var qq = StreamTempStore.Inspect(root, MusicSource.QQ);
+        cacheBytes += netease.Bytes + qq.Bytes;
 
         string sleepText = _sleepChoice switch
         {
@@ -2592,6 +2595,8 @@ public sealed partial class PureTuneBridge
         {
             memoryMb = memMb,
             diskCacheMb = Math.Round(cacheBytes / (1024.0 * 1024.0), 1),
+            neteaseStreamsMb = Math.Round(netease.Bytes / 1048576d, 2),
+            qqStreamsMb = Math.Round(qq.Bytes / 1048576d, 2),
             tempCacheDir = AppSettingsService.ActiveAudioTempCacheDir,
             launchAtStartup = AppSettingsService.IsLaunchAtStartupEnabled(),
             launchAtStartupSilent = AppSettingsService.IsLaunchAtStartupSilent(),

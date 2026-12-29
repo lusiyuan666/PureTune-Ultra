@@ -252,7 +252,7 @@ public static class AppSettingsService
     private static volatile string _activeAudioTempCacheDir =
         Path.Combine(Path.GetTempPath(), "CloudLitePlayer");
 
-    /// <summary>当前生效的临时音频缓冲目录（始终保证可写；退出软件时自动清空全部 stream_* 临时文件）。</summary>
+    /// <summary>当前生效的临时音频缓冲根目录。两个平台各用独立子目录。</summary>
     public static string ActiveAudioTempCacheDir => _activeAudioTempCacheDir;
 
     public static string SetActiveAudioTempCacheDir(string? customDir)
@@ -274,10 +274,10 @@ public static class AppSettingsService
     }
 
     /// <summary>
-    /// 清理临时音频缓冲目录中的 stream_* 临时文件（同时扫默认目录与自定义目录）。
+    /// 清理各平台专属子目录中符合临时文件命名规则的缓冲（同时扫默认目录与自定义目录）。
     /// 正在播放中被锁定的文件安全跳过，绝不抛出异常或中断播放。
     /// </summary>
-    public static int CleanupAllStreamTempFiles(string? customDir = null)
+    public static int CleanupAllStreamTempFiles(string? customDir = null, IReadOnlySet<string>? protectedPaths = null)
     {
         int removed = 0;
         var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { DefaultAudioTempCacheDir };
@@ -290,20 +290,8 @@ public static class AppSettingsService
 
         foreach (var dir in dirs)
         {
-            try
-            {
-                if (!Directory.Exists(dir)) continue;
-                foreach (var f in Directory.GetFiles(dir, "stream_*"))
-                {
-                    try
-                    {
-                        File.Delete(f);
-                        removed++;
-                    }
-                    catch { }
-                }
-            }
-            catch { }
+            removed += StreamTempStore.Inspect(dir, MusicSource.Netease, DateTime.MaxValue, protectedPaths).Removed;
+            removed += StreamTempStore.Inspect(dir, MusicSource.QQ, DateTime.MaxValue, protectedPaths).Removed;
         }
         return removed;
     }

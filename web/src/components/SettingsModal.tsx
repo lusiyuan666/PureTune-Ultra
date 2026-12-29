@@ -692,6 +692,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div>
                       <div className="text-[13px] font-medium">
                         本地磁盘与临时缓存：<span className="tnum font-semibold">{sysInfo ? `${sysInfo.diskCacheMb} MB` : '--'}</span>
+                        {sysInfo && <div className="text-xs mt-1 tnum">音频缓冲 · 网易云 {sysInfo.neteaseStreamsMb ?? 0} MB　QQ 音乐 {sysInfo.qqStreamsMb ?? 0} MB</div>}
                       </div>
                       <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
                         清理封面磁盘缓存与闲置临时音频缓冲（不影响当前播放）
