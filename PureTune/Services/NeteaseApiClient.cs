@@ -2788,26 +2788,13 @@ public class NeteaseApiClient : IDisposable
                 cp = false
             }, ct);
 
-            string? lrc = null;
-            string? tlyric = null;
-            string? romalrc = null;
-            string? yrc = null;
-            string? ytlrc = null;
-            string? yromalrc = null;
-            if (doc.RootElement.TryGetProperty("lrc", out var lrcObj) && lrcObj.TryGetProperty("lyric", out var lEl))
-                lrc = lEl.GetString();
-            if (doc.RootElement.TryGetProperty("tlyric", out var tObj) && tObj.TryGetProperty("lyric", out var tEl))
-                tlyric = tEl.GetString();
-            if (doc.RootElement.TryGetProperty("romalrc", out var rObj) && rObj.TryGetProperty("lyric", out var rEl))
-                romalrc = rEl.GetString();
-            if (doc.RootElement.TryGetProperty("yrc", out var yObj) && yObj.TryGetProperty("lyric", out var yEl))
-                yrc = yEl.GetString();
-            if (doc.RootElement.TryGetProperty("ytlrc", out var ytObj) && ytObj.TryGetProperty("lyric", out var ytEl))
-                ytlrc = ytEl.GetString();
-            if (doc.RootElement.TryGetProperty("yromalrc", out var yrObj) && yrObj.TryGetProperty("lyric", out var yrEl))
-                yromalrc = yrEl.GetString();
+            string? Read(string key) =>
+                doc.RootElement.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.Object &&
+                item.TryGetProperty("lyric", out var text) && text.ValueKind == JsonValueKind.String
+                    ? text.GetString() : null;
 
-            return LrcParser.Parse(lrc, tlyric, romalrc, yrc, ytlrc, yromalrc);
+            return LrcParser.ParseNetease(Read("lrc"), Read("tlyric"), Read("romalrc"),
+                Read("yrc"), Read("ytlrc"), Read("yromalrc"));
         }
         catch (Exception error) when (CanIgnoreEndpointError(error, ct))
         {
