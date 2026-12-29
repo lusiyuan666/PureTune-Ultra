@@ -1,3 +1,4 @@
+import { albumColumns, albumMoved } from '../albumGrid';
 import { observeSize } from '../windowEvents';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -18,6 +19,34 @@ import { resizeCoverUrl } from '../cover';
 import { TrackTable } from './TrackTable';
 import { HeartGlyph } from './HeartGlyph';
 import { useModalPresence } from './useModalPresence';
+
+function AlbumGrid({ children }: React.PropsWithChildren) {
+  const node = useRef<HTMLDivElement>(null);
+  const down = useRef<{ target: EventTarget; x: number; y: number } | null>(null);
+  const [columns, setColumns] = useState(4);
+  useLayoutEffect(() => {
+    const el = node.current!;
+    const resize = () => setColumns(albumColumns(el.clientWidth));
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={node} className="tab-grid-enter grid gap-5"
+    style={{gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))'}}
+    onPointerDownCapture={e => { down.current = {target: e.target, x: e.clientX, y: e.clientY}; }}
+    onPointerMoveCapture={e => {
+      const p = down.current;
+      if (p && albumMoved(p.x, p.y, e.clientX, e.clientY)) down.current = null;
+    }}
+    onDragStart={e => { e.preventDefault(); down.current = null; }}
+    onPointerCancel={() => { down.current = null; }}
+    onClickCapture={e => {
+      const p = down.current;
+      down.current = null;
+      if (e.detail && (!p || p.target !== e.target || albumMoved(p.x, p.y, e.clientX, e.clientY))) e.stopPropagation();
+    }}>{children}</div>;
+}
 
 export interface ArtistPageData {
   id: number;
@@ -423,7 +452,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
             )}
           </div>
 
-          <div key={`ar-alb-grid-${albumTab}`} className="tab-grid-enter grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+          <AlbumGrid key={`ar-alb-grid-${albumTab}`}>
             {previewAlbums.map((al) => (
               <div
                 key={`aral-${al.source}-${al.id}-${al.externalId}`}
@@ -457,8 +486,7 @@ export const ArtistView: React.FC<ArtistViewProps> = ({
                   {al.size > 0 ? `${al.size} 首` : ''}
                 </div>
               </div>
-            ))}
-          </div>
+            ))}</AlbumGrid>
 
           {activeAlbums.length > 10 && (
             <div className="mt-6 flex justify-center">
@@ -768,15 +796,12 @@ export const ArtistAlbumsView: React.FC<ArtistAlbumsViewProps> = ({
 
       {/* 5-column large artwork grid with staggered entrance */}
       {visibleAlbums.length > 0 ? (
-        <div
-          key={`all-alb-grid-${albumTab}-${sortDesc ? 'desc' : 'asc'}`}
-          className="tab-grid-enter grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5"
-        >
+        <AlbumGrid key={`all-alb-grid-${albumTab}-${sortDesc ? 'desc' : 'asc'}`}>
           {visibleAlbums.map((al, i) => (
             <div
               key={`all-al-${al.source}-${al.id}-${al.externalId}`}
               onClick={() => onOpenAlbum(al)}
-              style={i < 20 ? ({ '--delay': `${i * 22}ms` } as React.CSSProperties) : undefined}
+              style={{ contentVisibility: "auto", containIntrinsicSize: "auto 240px", '--delay': `${Math.min(i, 19) * 18}ms` } as React.CSSProperties}
               className={`group cursor-pointer shelf-card-lift ${i < 20 ? 'entry-row' : ''}`}
             >
               <div className="aspect-square rounded-[10px] overflow-hidden bg-[var(--bg-surface)] cover-frame">
@@ -806,8 +831,7 @@ export const ArtistAlbumsView: React.FC<ArtistAlbumsViewProps> = ({
                 {al.size > 0 ? `${al.size} 首` : ''}
               </div>
             </div>
-          ))}
-        </div>
+          ))}</AlbumGrid>
       ) : (
         <div className="py-20 text-center text-[13px] text-[var(--text-secondary)]">
           未找到匹配的专辑
