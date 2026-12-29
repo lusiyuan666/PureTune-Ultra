@@ -2337,7 +2337,11 @@ public class NeteaseApiClient : IDisposable
 
     public readonly record struct SongUrlResolution(string? Url, string? Level, long Size,
         SongUrlFailureReason FailureReason = SongUrlFailureReason.None,
-        double? ReplayGainDb = null, double? ReplayPeak = null);
+        double? ReplayGainDb = null, double? ReplayPeak = null)
+    {
+        // 试听片段长度，不能当作免费权益的剩余时间。
+        public int? PreviewSeconds { get; init; }
+    }
 
     public async Task<(string? Url, string? Level, long Size)> GetSongUrlAsync(long songId, AudioQuality quality, CancellationToken ct = default)
     {
@@ -2453,7 +2457,6 @@ public class NeteaseApiClient : IDisposable
             _ => 999000
         };
         var encodeType = requestedBitrate >= 999000 ? "flac" : "mp3";
-        var sawUnavailable = false;
         var sawNetworkError = false;
         var sawPolicyRejected = false;
 
@@ -2467,22 +2470,20 @@ public class NeteaseApiClient : IDisposable
                 using var document = useEapi
                     ? await PostEApiAsync("/api/song/enhance/player/url/v1", payload, ct)
                     : await PostWeApiAsync("/weapi/song/enhance/player/url/v1", payload, ct);
-                var result = ExtractSongUrl(document.RootElement, songId, out var locked, out var itemCode, out var policyRejected);
+                var result = ExtractSongUrl(document.RootElement, songId, out var previewSeconds, out var policyRejected);
                 // A preview means this song is locked; changing tiers cannot unlock it.
-                if (locked)
+                if (previewSeconds.HasValue)
                 {
                     DiagnosticLogger.Warn("AudioUrl", $"Song locked/preview-only songId={songId} loggedIn={CurrentUser.IsLoggedIn}");
-                    return new(null, null, 0, SongUrlFailureReason.VipRequired);
+                    return new(null, null, 0, SongUrlFailureReason.VipRequired)
+                    { PreviewSeconds = previewSeconds > 0 ? previewSeconds : null };
                 }
                 if (!string.IsNullOrEmpty(result.Url)) return new(result.Url, result.Level, result.Size, ReplayGainDb: result.ReplayGainDb, ReplayPeak: result.ReplayPeak);
                 if (policyRejected) sawPolicyRejected = true;
-                else if (itemCode == 404 || itemCode == 0 || itemCode == 200) sawUnavailable = true;
             }
             catch (Exception error) when (CanTryAnotherSongEndpoint(error, ct))
             {
-                if (error is ServiceException { Code: 404 } or HttpRequestException { StatusCode: HttpStatusCode.NotFound })
-                    sawUnavailable = true;
-                else
+                if (error is not (ServiceException { Code: 404 } or HttpRequestException { StatusCode: HttpStatusCode.NotFound }))
                     sawNetworkError = true;
             }
         }
@@ -2497,32 +2498,27 @@ public class NeteaseApiClient : IDisposable
                 {
                     ids = $"[{songId}]", br = bitrate
                 }, ct);
-                var result = ExtractSongUrl(document.RootElement, songId, out var locked, out var itemCode, out var policyRejected);
-                if (locked)
+                var result = ExtractSongUrl(document.RootElement, songId, out var previewSeconds, out var policyRejected);
+                if (previewSeconds.HasValue)
                 {
                     DiagnosticLogger.Warn("AudioUrl", $"Song locked/preview-only songId={songId} loggedIn={CurrentUser.IsLoggedIn}");
-                    return new(null, null, 0, SongUrlFailureReason.VipRequired);
+                    return new(null, null, 0, SongUrlFailureReason.VipRequired)
+                    { PreviewSeconds = previewSeconds > 0 ? previewSeconds : null };
                 }
                 if (!string.IsNullOrEmpty(result.Url)) return new(result.Url, result.Level, result.Size, ReplayGainDb: result.ReplayGainDb, ReplayPeak: result.ReplayPeak);
                 if (policyRejected) sawPolicyRejected = true;
-                else if (itemCode == 404 || itemCode == 0 || itemCode == 200) sawUnavailable = true;
             }
             catch (Exception error) when (CanTryAnotherSongEndpoint(error, ct))
             {
-                if (error is ServiceException { Code: 404 } or HttpRequestException { StatusCode: HttpStatusCode.NotFound })
-                    sawUnavailable = true;
-                else
+                if (error is not (ServiceException { Code: 404 } or HttpRequestException { StatusCode: HttpStatusCode.NotFound }))
                     sawNetworkError = true;
             }
         }
 
-        var failure = sawPolicyRejected
+        // 先收到空地址、随后服务异常时，没有依据判定版权状态。
+        var failure = sawPolicyRejected || sawNetworkError
             ? SongUrlFailureReason.NetworkOrPolicyError
-            : sawUnavailable
-                ? SongUrlFailureReason.CopyrightOrUnavailable
-                : sawNetworkError
-                    ? SongUrlFailureReason.NetworkOrPolicyError
-                    : SongUrlFailureReason.CopyrightOrUnavailable;
+            : SongUrlFailureReason.CopyrightOrUnavailable;
         DiagnosticLogger.Warn("AudioUrl", $"Song URL unavailable songId={songId} reason={failure}");
         return new(null, null, 0, failure);
     }
@@ -2582,10 +2578,9 @@ public class NeteaseApiClient : IDisposable
     }
 
     private static (string? Url, string? Level, long Size, double? ReplayGainDb, double? ReplayPeak) ExtractSongUrl(JsonElement root, long songId,
-        out bool locked, out int itemCode, out bool policyRejected)
+        out int? previewSeconds, out bool policyRejected)
     {
-        locked = false;
-        itemCode = 0;
+        previewSeconds = null;
         policyRejected = false;
         if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
         {
@@ -2594,16 +2589,22 @@ public class NeteaseApiClient : IDisposable
                 if (item.ValueKind != JsonValueKind.Object) continue;
                 if (item.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var returnedId) && returnedId != songId)
                     continue;
-                if (item.TryGetProperty("freeTrialInfo", out var trial) && trial.ValueKind != JsonValueKind.Null)
-                {
-                    locked = true;
-                    return (null, null, 0, null, null);
-                }
-                itemCode = ReadInt(item, "code");
+                int itemCode = ReadInt(item, "code");
                 if (itemCode != 0 && itemCode != 200)
                 {
-                    if (itemCode is 405 or 429 or 460 or 461 or 462 or 480 or 481 or 8821) throw new ServiceException(itemCode);
+                    if (itemCode is 405 or 429 or 460 or 461 or 462 or 480 or 481 or 8821 or 500 or 501 or 502 or 503 or 504) throw new ServiceException(itemCode);
                     continue;
+                }
+                if (item.TryGetProperty("freeTrialInfo", out var trial) && trial.ValueKind != JsonValueKind.Null)
+                {
+                    // 0 仅在这里表示平台明确返回试听，但没有可确认的片段长度。
+                    previewSeconds = 0;
+                    if (trial.ValueKind == JsonValueKind.Object &&
+                        trial.TryGetProperty("start", out var from) && from.ValueKind == JsonValueKind.Number &&
+                        trial.TryGetProperty("end", out var to) && to.ValueKind == JsonValueKind.Number &&
+                        from.TryGetInt32(out int start) && to.TryGetInt32(out int end) && start >= 0 && end > start)
+                        previewSeconds = end - start;
+                    return (null, null, 0, null, null);
                 }
                 var bitrate = ReadInt(item, "br");
                 var url = item.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;

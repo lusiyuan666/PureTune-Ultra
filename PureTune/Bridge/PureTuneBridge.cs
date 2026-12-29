@@ -1966,11 +1966,23 @@ public sealed class PureTuneBridge
         }
         long playId = track.CloudSongId > 0 ? track.CloudSongId : track.Id;
         var res = await _netease.GetSongUrlDetailedAsync(playId, target);
-        if (string.IsNullOrEmpty(res.Url))
+        // Do not retry a preview, rate limit or policy rejection as if it were an expired URL.
+        if (string.IsNullOrEmpty(res.Url) && res.FailureReason == NeteaseApiClient.SongUrlFailureReason.None)
             res = await _netease.RefreshSongUrlDetailedAsync(playId, target);
-        return (res.Url, false, res.FailureReason == NeteaseApiClient.SongUrlFailureReason.None
-            ? null : res.FailureReason.ToString(), AudioQualityExtensions.FromApiLevel(res.Level));
+        return (res.Url, false, string.IsNullOrEmpty(res.Url) ? ExplainUnavailable(res) : null,
+            AudioQualityExtensions.FromApiLevel(res.Level));
     }
+
+    internal static string ExplainUnavailable(NeteaseApiClient.SongUrlResolution result) =>
+        result.FailureReason switch
+        {
+            NeteaseApiClient.SongUrlFailureReason.VipRequired when result.PreviewSeconds is > 0 =>
+                $"仅可试听 {result.PreviewSeconds} 秒，未获得完整播放权限",
+            NeteaseApiClient.SongUrlFailureReason.VipRequired => "仅提供试听，未获得完整播放权限",
+            NeteaseApiClient.SongUrlFailureReason.RateLimitedOrRisk => "网易云音乐请求受限，请稍后再试",
+            NeteaseApiClient.SongUrlFailureReason.NetworkOrPolicyError => "音频服务或网络连接异常，请稍后重试",
+            _ => "网易云音乐未返回可播放地址，具体原因未确认"
+        };
 
     private void PushLyricsPayload(TrackItem track)
     {

@@ -1824,13 +1824,13 @@ public sealed class QQMusicApiClient : IDisposable
         }
 
         if (!HasCookie)
-            return (null, null, "QQ 音乐该曲需要登录 QQ 音乐账号（或绿钻 VIP）才能播放");
+            return (null, null, "尚未登录 QQ 音乐，登录后可重新检查播放权限");
 
         return (null, null, lastResult switch
         {
             104003 => "QQ 音乐未下发明文直链（可能需要绿钻 VIP，或该已购版权曲仅限官方 App 加密格式播放）",
             -1314 => "QQ 音乐提示版权受限，无法播放",
-            _ => "QQ 音乐没有返回可播放地址（可能需要会员或该曲已下架）"
+            _ => "QQ 音乐未返回可播放地址，具体原因未确认"
         });
     }
 
