@@ -431,6 +431,30 @@ public partial class MainWindow
             Check(sampled > 0 && dual == 0 && unowned == 0, "Stale or unowned cue during transition");
             Frame(2 * period + 1900);
             await Task.Delay(400);
+
+            // While the composition tree is hidden, WPF must keep painting the
+            // current cue. Switching cues under a flyout must not revive old ink.
+            ToggleQualityMenu(BigQualityBadge, MusicSource.Netease);
+            await Task.Delay(330);
+            Check(QualityCard.IsVisible && warm is { HasLyric: false, HasCover: false } &&
+                WpfInk(CueText(2)) > 0, "Missing WPF fallback under quality flyout");
+            Frame(3 * period + 600);
+            await Task.Delay(200);
+            Check(WpfInk(CueText(3)) > 0 && !CueText(2).HasEmbeddedInk, "Stale cue under flyout");
+            CloseQualityMenu();
+            await Task.Delay(350);
+            Check(!QualityCard.IsVisible && warm?.HasLyric == true && CueText(3).HasEmbeddedInk &&
+                WpfInk(CueText(3)) == 0, "Wrong cue after flyout");
+            BeginLyricBrowse();
+            await Task.Delay(120);
+            Check(warm is { HasLyric: false, HasCover: true } && WpfInk(CueText(3)) > 0,
+                "Browsing hid the base lyric or cover");
+            EndLyricBrowse(recenter: true);
+            Frame(2 * period + 1900);
+            await Task.Delay(480);
+            Check(_hdrRenderer == warm && CueText(2).HasEmbeddedInk && !CueText(3).HasEmbeddedInk &&
+                WpfInk(CueText(2)) == 0, "Wrong lyric after browsing and rewinding");
+            Console.WriteLine("PASS flyout cue change, browsing, rewind and HDR handoff");
         }
         HdrBaseSlider.Value = 85;
         await Verify(70, 38);
