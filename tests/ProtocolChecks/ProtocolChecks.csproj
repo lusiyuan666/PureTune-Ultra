@@ -8,12 +8,12 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Link only protocol dependencies so these checks never rebuild the running WPF app. -->
-    <Compile Include="../../CloudLitePlayer/Models/MusicModels.cs" Link="Models/MusicModels.cs" />
-    <Compile Include="../../CloudLitePlayer/Services/NeteaseApiClient.cs" Link="Services/NeteaseApiClient.cs" />
-    <Compile Include="../../CloudLitePlayer/Services/QQMusicApiClient.cs" Link="Services/QQMusicApiClient.cs" />
-    <Compile Include="../../CloudLitePlayer/Services/NeteaseAudioUrlPolicy.cs" Link="Services/NeteaseAudioUrlPolicy.cs" />
-    <Compile Include="../../CloudLitePlayer/Services/NeteaseCrypto.cs" Link="Services/NeteaseCrypto.cs" />
-    <Compile Include="../../CloudLitePlayer/Services/LrcParser.cs" Link="Services/LrcParser.cs" />
-    <Compile Include="../../CloudLitePlayer/Services/PlaylistSongEditor.cs" Link="Production/PlaylistSongEditor.cs" />
+    <Compile Include="../../PureTune/Models/MusicModels.cs" Link="Models/MusicModels.cs" />
+    <Compile Include="../../PureTune/Services/NeteaseApiClient.cs" Link="Services/NeteaseApiClient.cs" />
+    <Compile Include="../../PureTune/Services/QQMusicApiClient.cs" Link="Services/QQMusicApiClient.cs" />
+    <Compile Include="../../PureTune/Services/NeteaseAudioUrlPolicy.cs" Link="Services/NeteaseAudioUrlPolicy.cs" />
+    <Compile Include="../../PureTune/Services/NeteaseCrypto.cs" Link="Services/NeteaseCrypto.cs" />
+    <Compile Include="../../PureTune/Services/LrcParser.cs" Link="Services/LrcParser.cs" />
+    <Compile Include="../../PureTune/Services/ProxyFallbackHttpHandler.cs" Link="Services/ProxyFallbackHttpHandler.cs" />
   </ItemGroup>
 </Project>

@@ -118,7 +118,9 @@ internal static partial class Program
             await Throws<OperationCanceledException>(() => client.RefreshSongUrlAsync(101, AudioQuality.ExHigh, cancellation.Token));
             Check((await client.GetSongUrlAsync(101, AudioQuality.ExHigh)).Url == initial.Url && handler.Calls == 1,
                 "pre-cancelled refresh mutated cache");
-            await Throws<HttpRequestException>(() => client.RefreshSongUrlAsync(101, AudioQuality.ExHigh));
+            var failed = await client.RefreshSongUrlDetailedAsync(101, AudioQuality.ExHigh);
+            Check(failed.Url == null && failed.FailureReason == NeteaseApiClient.SongUrlFailureReason.NetworkOrPolicyError,
+                "failed refresh did not report a transport error");
             var recovered = await client.GetSongUrlAsync(101, AudioQuality.ExHigh);
             Check(recovered.Url != null && recovered.Url != initial.Url && handler.Calls == 3,
                 "failed refresh revived the invalidated URL");

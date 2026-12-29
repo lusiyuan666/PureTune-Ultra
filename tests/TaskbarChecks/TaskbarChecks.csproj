@@ -7,8 +7,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../CloudLitePlayer/Services/TaskbarPreviewService.cs" Link="TaskbarPreviewService.cs" />
-    <Compile Include="../../CloudLitePlayer/Models/MusicModels.cs" Link="MusicModels.cs" />
-    <EmbeddedResource Include="../../CloudLitePlayer/App.xaml" LogicalName="AppIconResources.xaml" />
+    <Compile Include="../../PureTune/Services/TaskbarPreviewService.cs" Link="TaskbarPreviewService.cs" />
+    <Compile Include="../../PureTune/Models/MusicModels.cs" Link="MusicModels.cs" />
+    <EmbeddedResource Include="../../PureTune/App.xaml" LogicalName="AppIconResources.xaml" />
+    <Compile Include="../ProtocolChecks/DiagnosticStub.cs" Link="DiagnosticStub.cs" />
   </ItemGroup>
 </Project>

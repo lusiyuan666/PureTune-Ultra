@@ -147,7 +147,11 @@ internal static class ServiceChecks
         {
             service.PreloadNextUrl(b, "b", true);
             Need(opening.Wait(TimeSpan.FromSeconds(5)), "preload blocked in native open");
-            if (mode) Need(service.CyclePlayMode() == PlayMode.SingleLoop, "switch single loop");
+            if (mode)
+            {
+                service.Mode = service.NextPlayMode(false);
+                Need(service.Mode == PlayMode.SingleLoop, "switch single loop");
+            }
             else service.SetQueueAndSelect(new[] { a, c }, a);
             release.Set();
             Until(() => Bass.Freed.ContainsKey(created), "stale preload freed");
@@ -326,6 +330,16 @@ internal static class ServiceChecks
         Need(Wait(service.PlayUrlAsync(a, "a", true)), "paused EOF A");
         Need(Wait(engine.PreloadNextAsync(b, "b", true, CancellationToken.None)), "paused EOF B preload");
         service.TogglePlayPause();
+        // 1.3.0 pauses at the boundary before attaching the preloaded track.
+        using var pausedEnd = new ManualResetEventSlim();
+        engine.TrackEndedWithoutNext += track => { if (ReferenceEquals(track, a)) pausedEnd.Set(); };
+        End(engine);
+        Need(pausedEnd.Wait(TimeSpan.FromSeconds(5)), "paused EOF delivered");
+        Pump();
+        Check(!engine.HasLoadedTrack(b) && !engine.IsPlaying && !service.PlayWhenReady,
+            "paused EOF must not advance into preloaded audio");
+        Need(Wait(service.PlayUrlAsync(a, "a", true)), "restart after paused EOF");
+        Need(Wait(engine.PreloadNextAsync(b, "b", true, CancellationToken.None)), "restart B preload");
         using var firstEntered = new ManualResetEventSlim();
         using var releaseFirst = new ManualResetEventSlim();
         using var firstDelivered = new ManualResetEventSlim();
@@ -345,7 +359,7 @@ internal static class ServiceChecks
         {
             End(engine);
             Need(firstEntered.Wait(TimeSpan.FromSeconds(5)), "first EOF before service event");
-            Check(engine.HasLoadedTrack(b) && !engine.IsPlaying && Paused(engine), "EOF promotion honors the latest pause intent in native mixer flags");
+            Check(engine.HasLoadedTrack(b) && engine.IsPlaying && !Paused(engine), "playing EOF promotes B without a pause flag");
             Need(Wait(engine.PreloadNextAsync(c, "c", true, CancellationToken.None)), "second EOF preload");
             End(engine);
             Need(secondDelivered.Wait(TimeSpan.FromSeconds(5)), "second EOF overtakes first");
@@ -353,7 +367,7 @@ internal static class ServiceChecks
             releaseFirst.Set();
             Need(firstDelivered.Wait(TimeSpan.FromSeconds(5)), "first EOF arrives late");
             Pump();
-            Check(ReferenceEquals(service.CurrentTrack, c) && engine.HasLoadedTrack(c) && !service.IsPlaying,
+            Check(ReferenceEquals(service.CurrentTrack, c) && engine.HasLoadedTrack(c) && service.IsPlaying,
                 "out-of-order EOF notifications in one playback generation retain the newest native transition");
         }
         finally { releaseFirst.Set(); }

@@ -10,5 +10,6 @@ public static class DiagnosticLogger
 
 internal static class AppSettingsService
 {
-    public static string ActiveAudioTempCacheDir => System.IO.Path.GetTempPath();
+    // The real download path prunes stale stream_* files. Never point it at the shared temp root.
+    public static string ActiveAudioTempCacheDir { get; } = System.IO.Directory.CreateTempSubdirectory("puretune-checks-").FullName;
 }

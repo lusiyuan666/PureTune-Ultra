@@ -8,6 +8,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../CloudLitePlayer/CloudLitePlayer.csproj" />
+    <ProjectReference Include="../../PureTune/PureTune.csproj" />
   </ItemGroup>
 </Project>

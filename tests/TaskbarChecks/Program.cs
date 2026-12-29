@@ -92,10 +92,11 @@ internal static class Program
 
     private static byte[] Pixel(TaskbarPreviewService preview)
     {
-        var bitmap = (BitmapSource)Call(preview, "RenderCover", 250, 160);
+        var bitmap = (BitmapSource)Call(preview, "RenderCoverPreview", 160, 160, false);
         Check(bitmap.PixelWidth == 160 && bitmap.PixelHeight == 160, "thumbnail exceeded requested dimensions");
         var pixel = new byte[4];
-        bitmap.CopyPixels(new Int32Rect(80, 80, 1, 1), pixel, 4, 0);
+        // The empty cover now draws the track title in white at the center.
+        bitmap.CopyPixels(new Int32Rect(16, 16, 1, 1), pixel, 4, 0);
         return pixel;
     }
 
@@ -106,9 +107,11 @@ internal static class Program
             IntPtr.Zero, (IntPtr)((width << 16) | height));
         Check(submissions.Count == 1, $"{(livePreview ? "live preview" : "thumbnail")} message must cause exactly one native bitmap submission; observed {submissions.Count}");
         var submission = submissions[0];
-        int expectedSize = livePreview ? 400 : Math.Clamp(Math.Min(width, height), 1, 512);
         Check(submission.LivePreview == livePreview, "DWM message routed to wrong native bitmap API");
-        Check(submission.Width == expectedSize && submission.Height == expectedSize,
+        int side = Math.Min(Math.Clamp(width, 32, 1920), Math.Clamp(height, 32, 1080));
+        Check(livePreview
+                ? submission.Width is >= 64 and <= 1280 && submission.Height is >= 64 and <= 720
+                : submission.Width == side && submission.Height == side,
             $"DWM message dimensions mismatch: requested {width}x{height}, submitted {submission.Width}x{submission.Height}");
         return submission;
     }
@@ -117,12 +120,12 @@ internal static class Program
     {
         // 未展开任务栏预览时的 DWM 上限随系统变化，逐步探测实际接受的尺寸。
         // 每次探测仍必须经由真实窗口消息到达原生提交；忽略消息会立即失败。
-        for (int size = 512; size >= 1; size /= 2)
+        for (int size = 512; size >= 32; size /= 2)
         {
             var submission = RequestBitmap(hwnd, submissions, false, size, size + 17);
             if (submission.HResult >= 0) return size;
         }
-        throw new InvalidOperationException("DWM rejected every thumbnail size from 512px to 1px");
+        throw new InvalidOperationException("DWM rejected every thumbnail size from 512px to 32px");
     }
 
     private static void CheckAccepted(Submission submission, string context) =>
@@ -147,8 +150,8 @@ internal static class Program
         Trace.Listeners.Add(new ConsoleTraceListener());
         var app = new Application();
         var icons = LoadIcons(app);
-        // 客户区需容纳服务提交的 400px live preview；小窗口会被 DWM 以 E_INVALIDARG 拒绝。
-        var window = new Window { Title = "PureTune taskbar checks", Width = 600, Height = 600 };
+        // Minimized windows can report an empty client rect. Keep room for the 960x540 fallback.
+        var window = new Window { Title = "PureTune taskbar checks", Width = 1060, Height = 675, ShowActivated = false };
         int previous = 0, playPause = 0, next = 0;
         using var preview = new TaskbarPreviewService(window, () => previous++, () => playPause++, () => next++);
         var submissions = new List<Submission>();
@@ -165,18 +168,22 @@ internal static class Program
             timer.Start();
             Dispatcher.PushFrame(frame);
             var hwnd = new WindowInteropHelper(window).Handle;
-            bool enabled = (bool)typeof(TaskbarPreviewService).GetField("_customPreviewEnabled", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(preview)!;
-            Check(enabled, "DWM rejected iconic bitmap attributes");
+            preview.SetCoverPreviewEnabled(false);
+            submissions.Clear();
+            SendMessage(hwnd, WmDwmSendIconicThumbnail, IntPtr.Zero, (IntPtr)((128 << 16) | 128));
+            Check(submissions.Count == 0, "disabled preview still submits bitmaps");
+            preview.SetCoverPreviewEnabled(true);
 
             var first = new TrackItem { Id = 1, Name = "First", Artists = "Fixture" };
             var second = new TrackItem { Id = 2, Name = "Second", Artists = "Fixture" };
             preview.SetTrack(first);
+            var placeholder = Pixel(preview);
             preview.SetArtwork(first, Solid(255, 0, 0));
             Check(Pixel(preview)[2] == 255, "first artwork missing");
             preview.SetTrack(second);
-            Check(Pixel(preview)[2] != 255, "previous artwork leaked across track change");
+            Check(Pixel(preview).SequenceEqual(placeholder), "previous artwork leaked across track change");
             preview.SetArtwork(first, Solid(255, 0, 0));
-            Check(Pixel(preview)[2] != 255, "stale artwork callback was accepted");
+            Check(Pixel(preview).SequenceEqual(placeholder), "stale artwork callback was accepted");
             preview.SetArtwork(second, Solid(0, 0, 255));
             Check(Pixel(preview)[0] == 255 && info.Description.Contains("Second"), "current artwork/description mismatch");
             Console.WriteLine("PASS artwork switching, stale completion, tooltip and thumbnail dimensions");
@@ -223,7 +230,6 @@ internal static class Program
             SendMessage(hwnd, WmDwmSendIconicLivePreviewBitmap, IntPtr.Zero, IntPtr.Zero);
             Check(submissions.Count == 0, "disposed service still submits bitmaps for window messages");
             Check(window.TaskbarItemInfo == null, "taskbar state not released");
-            Check(!(bool)typeof(TaskbarPreviewService).GetField("_customPreviewEnabled", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(preview)!, "custom preview not disabled");
             Console.WriteLine($"PASS 100 message-driven submissions, GDI lifetime ({before} -> {after}), native teardown and idempotent disposal");
             Console.WriteLine("4 taskbar checks passed on Windows; no music service or account used.");
             return 0;

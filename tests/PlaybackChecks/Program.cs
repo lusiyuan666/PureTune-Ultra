@@ -45,20 +45,20 @@ internal static class Program
     {
         using var engine = new BassGaplessEngine();
         await engine.PlayAsync(Track(42), "local", true, null, true, CancellationToken.None);
-        engine.RequestExclusive(true);
-        Check(SpinWait.SpinUntil(() => engine.ExclusiveActive, 2000), "acquire exclusive output when playing");
+        Check(engine.SetExclusiveMode(true, out _), "enable exclusive output");
+        Check(SpinWait.SpinUntil(() => engine.IsExclusiveModeActive, 2000), "acquire exclusive output when playing");
         engine.Pause();
-        Check(SpinWait.SpinUntil(() => !engine.ExclusiveActive, 2000) && engine.ExclusiveRequested,
-            "pause releases exclusive output and retains preference");
+        Check(SpinWait.SpinUntil(() => !engine.IsPlaying, 2000) && engine.IsExclusiveModeRequested,
+            "pause interrupts playback and retains preference");
         engine.Resume();
-        Check(SpinWait.SpinUntil(() => engine.ExclusiveActive, 2000), "resume reacquires exclusive output");
+        Check(SpinWait.SpinUntil(() => engine.IsPlaying && engine.IsExclusiveModeActive, 2000), "resume retains exclusive output");
         for (int i = 0; i < 20; ++i)
         {
             engine.Pause();
             engine.Resume();
         }
-        engine.RequestExclusive(false);
-        Check(SpinWait.SpinUntil(() => !engine.ExclusiveActive, 2000) && engine.IsPlaying, "return to shared playback");
+        Check(engine.SetExclusiveMode(false, out _), "disable exclusive output");
+        Check(SpinWait.SpinUntil(() => !engine.IsExclusiveModeActive, 2000) && engine.IsPlaying, "return to shared playback");
     }
 
     private static async Task PreparationRetries()
@@ -109,10 +109,9 @@ internal static class Program
         revisions.Advance(MusicSource.QQ);
         Check(revisions.IsCurrent(ne, 1) && !revisions.IsCurrent(qq, 1), "QQ preference change preserves active Netease prefetch");
         var qqDirect = qq with { SourceRevision = revisions.Get(MusicSource.QQ) };
-        var fallback = qqDirect with { NeteaseSessionRevision = 1, NeteaseFallbackRevision = 0 };
-        Check(!revisions.IsCurrent(fallback, 2) && revisions.IsCurrent(qqDirect, 2), "session rotation invalidates fallback while keeping direct QQ cache");
+        Check(!revisions.IsCurrent(ne, 2) && revisions.IsCurrent(qqDirect, 2), "session rotation only invalidates the corresponding provider");
         revisions.Advance(MusicSource.Netease);
-        Check(!revisions.IsCurrent(fallback, 1) && revisions.IsCurrent(qqDirect, 1), "Netease preference only invalidates QQ prefetch that actually uses fallback");
+        Check(!revisions.IsCurrent(ne, 1) && revisions.IsCurrent(qqDirect, 1), "Netease preference leaves QQ prefetch intact");
         Check(PlaybackPreparation.IsQqCdnUrl("https://ws.stream.qqmusic.qq.com/song") &&
             !PlaybackPreparation.IsQqCdnUrl("https://qq.com.attacker.example/song") &&
             !PlaybackPreparation.IsQqCdnUrl("https://music.126.net/song?host=qq.com") &&

@@ -61,76 +61,32 @@ internal static partial class Program
     {
         try
         {
-            await Run("playlist creation and edit requests use the selected personal playlist", async () =>
+            await Run("personal playlist add rejects invalid requests before sending", async () =>
             {
-                var paths = new List<string>();
-                var handler = new Fake((request, _, _) =>
-                {
-                    paths.Add(request.RequestUri!.AbsolutePath);
-                    return Task.FromResult(Json(new { code = 200, playlist = new { id = 42 } }));
-                });
+                var handler = new Fake((_, _, _) => Task.FromResult(Json(new { code = 200 })));
                 using var netease = Client(handler);
-                Check(await netease.CreatePlaylistAsync("test") == 0 && handler.Calls == 0, "requires login");
+                Check(await netease.AddTrackToPlaylistAsync(42, 7) == (false, false), "requires login");
                 netease.CurrentUser.UserId = 1;
-                Check(await netease.CreatePlaylistAsync(" 测试 ") == 42, "created playlist ID");
-                Check(await netease.ChangePlaylistSongAsync(42, 7, true), "add song");
-                Check(await netease.ChangePlaylistSongAsync(42, 7, false), "remove song");
-                Check(paths.Count == 3 && paths[0].EndsWith("/playlist/create") &&
-                    paths.Skip(1).All(p => p.EndsWith("/playlist/manipulate/tracks")), "NetEase playlist endpoints");
-
-                var methods = new List<string>();
-                using var qq = new QQMusicApiClient(new Fake((_, body, _) =>
-                {
-                    using var doc = JsonDocument.Parse(body);
-                    var req = doc.RootElement.GetProperty("req_1");
-                    var param = req.GetProperty("param");
-                    methods.Add(req.GetProperty("method").GetString()!);
-                    if (methods.Count == 1)
-                        Check(param.GetProperty("dirName").GetString() == "测试", "QQ name");
-                    else
-                        Check(param.GetProperty("dirId").GetInt32() == 7 && param.GetProperty("tid").GetInt64() == 123 &&
-                            param.GetProperty("v_songInfo")[0].GetProperty("songId").GetInt64() == 8, "QQ playlist and song IDs");
-                    return Task.FromResult(Json(new { req_1 = new { code = 0, data = new { retCode = 0, result = new { dirId = 7 } } } }));
-                }));
-                var field = typeof(QQMusicApiClient).GetField("_cookies", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-                ((CookieContainer)field.GetValue(qq)!).Add(new Uri("https://u.y.qq.com"), new Cookie("qm_keyst", "mock"));
-                Check(await qq.CreatePlaylistAsync(" 测试 ") == 7, "QQ created directory ID");
-                var playlist = new PlaylistItem { IsMine = true, Source = MusicSource.QQ, ExternalKind = 7, ExternalId = "123" };
-                var item = new TrackItem { Source = MusicSource.QQ, Id = -8 };
-                Check(await qq.ChangePlaylistSongAsync(playlist, item, true) && await qq.ChangePlaylistSongAsync(playlist, item, false), "QQ add/remove");
-                Check(methods.SequenceEqual(new[] { "AddPlaylist", "AddSonglist", "DelSonglist" }), "QQ playlist methods");
+                foreach (var (listId, songId) in new[] { (0, 7), (-1, 7), (42, 0), (42, -8) })
+                    Check(await netease.AddTrackToPlaylistAsync(listId, songId) == (false, false), "invalid ID rejected");
+                Check(handler.Calls == 0, "invalid playlist targets must never reach the network");
             });
 
-            await Run("playlist move verifies the destination before removing the source", async () =>
+            await Run("personal playlist add distinguishes duplicate and failure without destructive retries", async () =>
             {
-                var song = new TrackItem { Id = 20, Source = MusicSource.Netease };
-                var from = new PlaylistItem { Id = 1, IsMine = true, Source = song.Source };
-                var to = new PlaylistItem { Id = 2, IsMine = true, Source = song.Source };
-                var likes = new PlaylistItem { Id = 3, IsMine = true, Source = song.Source, ExternalKind = 5 };
-                var qq = new PlaylistItem { Id = -3, IsMine = true, Source = MusicSource.QQ, ExternalKind = 2, ExternalId = "19" };
-                var calls = new List<bool>();
-                List<TrackItem> source = [song], target = [];
-                bool allow = false;
-                var editor = new PlaylistSongEditor(
-                    list => Task.FromResult(list == from ? source : target),
-                    (list, item, add) =>
+                foreach (var (code, expected) in new[] { (200, (true, false)), (502, (false, true)), (403, (false, false)) })
+                {
+                    var paths = new List<string>();
+                    var handler = new Fake((request, _, _) =>
                     {
-                        calls.Add(add);
-                        if (!allow) return Task.FromResult(false);
-                        if (add && list == to) target.Add(item);
-                        if (!add && list == from) source.Remove(item);
-                        return Task.FromResult(true);
-                    }, (_, _) => { });
-                await editor.EditAsync(song, from, likes);
-                await editor.EditAsync(song, from, qq);
-                Check(calls.Count == 0, "special and cross-source lists must be protected");
-                await editor.EditAsync(song, from, to);
-                Check(calls.SequenceEqual(new[] { true }) && source.Contains(song), "failed add must preserve source");
-                allow = true;
-                await editor.EditAsync(song, from, to);
-                Check(calls.SequenceEqual(new[] { true, true, false }) && source.Count == 0 && target.Single() == song, "move order");
-                await editor.EditAsync(song, null, to);
-                Check(calls.Count == 3, "skip duplicate");
+                        paths.Add(request.RequestUri!.AbsolutePath);
+                        return Task.FromResult(Json(new { code }));
+                    });
+                    using var netease = Client(handler);
+                    netease.CurrentUser.UserId = 1;
+                    Check(await netease.AddTrackToPlaylistAsync(42, 7) == expected, $"playlist result {code}");
+                    Check(paths.Count == 1 && paths[0].EndsWith("/playlist/manipulate/tracks"), "one playlist write");
+                }
             });
 
             await Run("seven native v1 quality levels and encrypted PC identity", async () =>
@@ -147,7 +103,7 @@ internal static partial class Program
                         Check(root.GetProperty("encodeType").GetString() == (quality >= AudioQuality.Lossless ? "flac" : "mp3"), "wrong codec");
                         var header = root.GetProperty("header");
                         Check(header.GetProperty("os").GetString() == "pc", "os missing");
-                        Check(header.GetProperty("appver").GetString() == "3.1.17.204416", "appver missing");
+                        Check(header.GetProperty("appver").GetString() == "3.1.29.205117", "appver missing");
                         Check(header.GetProperty("osver").GetString() == "Microsoft-Windows-10-Professional-build-19045-64bit", "osver missing");
                         Check(header.GetProperty("channel").GetString() == "netease", "channel missing");
                         Check(header.GetProperty("requestId").GetString()!.Contains('_'), "request id missing");
@@ -201,9 +157,9 @@ internal static partial class Program
                 {
                     var handler = new Fake((request, body, ct) => Task.FromResult(Json(new { code })));
                     using var client = Client(handler);
-                    bool threw = false;
-                    try { await client.GetSongUrlAsync(101, AudioQuality.Master); } catch (HttpRequestException) { threw = true; }
-                    Check(threw && handler.Calls == 1, "challenge swallowed/retried");
+                    var result = await client.GetSongUrlDetailedAsync(101, AudioQuality.Master);
+                    Check(result.Url == null && result.FailureReason == NeteaseApiClient.SongUrlFailureReason.RateLimitedOrRisk &&
+                          handler.Calls == 1, "challenge swallowed/retried");
                 });
             }
             await Run("HTTP 429 and network failure stop retries", async () =>
@@ -214,9 +170,10 @@ internal static partial class Program
                         ? Task.FromException<HttpResponseMessage>(new HttpRequestException("fixture connection failure"))
                         : Task.FromResult(Json(new { }, HttpStatusCode.TooManyRequests)));
                     using var client = Client(handler);
-                    bool threw = false;
-                    try { await client.GetSongUrlAsync(101, AudioQuality.Master); } catch (HttpRequestException) { threw = true; }
-                    Check(threw && handler.Calls == 1, "transport failure retried");
+                    var result = await client.GetSongUrlDetailedAsync(101, AudioQuality.Master);
+                    var expected = network ? NeteaseApiClient.SongUrlFailureReason.NetworkOrPolicyError
+                                           : NeteaseApiClient.SongUrlFailureReason.RateLimitedOrRisk;
+                    Check(result.Url == null && result.FailureReason == expected && handler.Calls == 1, "transport failure retried");
                 }
             });
             await Run("cancelled request never retries or populates cache", async () =>
@@ -241,7 +198,7 @@ internal static partial class Program
                         Check(Form(body)["type"] == "3" && !Form(body).ContainsKey("params"), "QR must use a plain type=3 form");
                         Check(Header(request, "User-Agent").Contains("NeteaseMusicDesktop"), "QR PC UA missing");
                         var initialCookies = Header(request, "Cookie");
-                        foreach (var field in new[] { "os=pc", "appver=3.1.17.204416", "channel=netease", "osver=Microsoft-Windows-10-Professional-build-19045-64bit" })
+                        foreach (var field in new[] { "os=pc", "appver=3.1.29.205117", "channel=netease", "osver=Microsoft-Windows-10-Professional-build-19045-64bit" })
                             Check(initialCookies.Contains(field), "first QR request lacks PC identity " + field);
                         Check(!initialCookies.Contains("MUSIC_U"), "first QR request reused active authentication");
                         var response = Json(new { code = 200, data = new { unikey = "fixture/key+1" }, cookie = "MUSIC_U=qr-candidate; __csrf=qr-csrf" });
@@ -284,6 +241,7 @@ internal static partial class Program
                 Check(confirmed.Code == 803 && client.CurrentUser.UserId == 42 && polls == 1 && profiles == 2, "spent QR was polled again");
                 await client.GetSongUrlAsync(101, AudioQuality.ExHigh);
                 Check(handler.Calls == 6, "login did not invalidate URL cache");
+                Check(handler.MembershipCalls == 1 && client.CurrentUser.VipInfoLoaded, "confirmed login refreshes membership once");
                 client.Logout();
                 Check((await client.CheckQrStatusAsync(key)).Code == 800 && !client.CurrentUser.IsLoggedIn, "logout revived old QR");
             });
@@ -585,10 +543,12 @@ internal static partial class Program
                 Check(cancelledHandler.Calls == 1, "caller cancellation fell back");
                 var songTimeout = new Fake((request, body, ct) => Task.FromException<HttpResponseMessage>(new TaskCanceledException("timeout")));
                 using var songClient = Client(songTimeout);
-                await Throws<OperationCanceledException>(() => songClient.GetSongUrlAsync(101, AudioQuality.Master));
+                var timeout = await songClient.GetSongUrlDetailedAsync(101, AudioQuality.Master);
+                Check(timeout.Url == null && timeout.FailureReason == NeteaseApiClient.SongUrlFailureReason.NetworkOrPolicyError,
+                    "transport timeout must be distinguishable from caller cancellation");
                 Check(songTimeout.Calls == 1, "song timeout must stop instead of expanding the endpoint ladder");
             });
-            await Run("profile network service and invalid responses become guest", async () =>
+            await Run("missing ticket initializes guest once and transient errors preserve the session", async () =>
             {
                 foreach (var kind in new[] { "network", "service", "invalid", "timeout" })
                 {
@@ -601,7 +561,11 @@ internal static partial class Program
                     });
                     using var client = Client(handler);
                     Check(!(await client.RefreshUserProfileAsync()).IsLoggedIn, "profile failure was not guest: " + kind);
-                    Check(handler.Calls == 2, "guest initialization was not attempted once");
+                    Check(handler.Calls == 1 && handler.GuestCalls == 1, "guest initialization was not attempted once");
+                    await handler.SeedTicketAsync(client, "MUSIC_A");
+                    Check(!(await client.RefreshUserProfileAsync()).IsLoggedIn && client.LastProfileRefreshTransientError,
+                        "transient profile error was not reported: " + kind);
+                    Check(handler.Calls == 3 && handler.GuestCalls == 1, "profile failure retried guest creation");
                 }
                 using var cancellation = new CancellationTokenSource();
                 var cancelledHandler = new Fake((request, body, ct) =>
@@ -669,6 +633,7 @@ internal static partial class Program
                     return response;
                 });
                 using var client = Client(handler);
+                await handler.SeedTicketAsync(client, "MUSIC_U");
                 var pending = client.RefreshUserProfileAsync();
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
                 await client.GetUserPlaylistsAsync(1);
@@ -690,8 +655,9 @@ internal static partial class Program
                         return Task.FromResult(response);
                     });
                     using var client = Client(handler);
+                    if (rotate) await handler.SeedTicketAsync(client, "MUSIC_U");
                     var user = await client.RefreshUserProfileAsync();
-                    Check(rotate ? user.UserId == 43 && profiles == 2 : !user.IsLoggedIn && profiles == 1,
+                    Check(rotate ? user.UserId == 43 && profiles == 2 : !user.IsLoggedIn && profiles == 0 && handler.GuestCalls == 1,
                         "profile ticket/rotation contract failed");
                 }
                 int perpetualCalls = 0;
@@ -702,6 +668,7 @@ internal static partial class Program
                     return Task.FromResult(response);
                 });
                 using var bounded = Client(perpetual);
+                await perpetual.SeedTicketAsync(bounded, "MUSIC_U");
                 Check(!(await bounded.RefreshUserProfileAsync()).IsLoggedIn && perpetualCalls == 2, "profile rotation retries were unbounded");
             });
             await Run("QR profile failure cancellation and missing ticket never adopt or persist", async () =>
@@ -805,7 +772,8 @@ internal static partial class Program
                 }
             });
             await RunSongUrlRefreshChecks();
-            await RunAudioChecks();
+            try { await RunAudioChecks(); }
+            finally { Directory.Delete(AppSettingsService.ActiveAudioTempCacheDir, recursive: true); }
             Console.WriteLine($"{_passed} checks passed; all HTTP was handled in memory.");
             return 0;
         }
@@ -822,28 +790,44 @@ internal static partial class Program
     {
         await Run("audio host policy accepts constrained CDN nodes only", () =>
         {
-            foreach (var host in new[] { "m7.music.126.net", "m8.music.126.net", "m701c.music.126.net", "m801c.music.126.net", "M10.MUSIC.126.NET" })
+            foreach (var host in new[] { "m7.music.126.net", "m8.music.126.net", "m701c.music.126.net", "m801c.music.126.net", "M10.MUSIC.126.NET",
+                    "m1234.music.126.net", "ymusic1.music.126.net", "vod1.music.126.net" })
                 Check(NeteaseAudioUrlPolicy.TryGetTrustedUri("https://" + host + "/audio", out _), "CDN node rejected: " + host);
             foreach (var url in new[] { "http://127.0.0.1/a", "http://[::1]/a", "https://localhost/a", "https://music.163.com/a",
                 "https://interfacepc.music.163.com/a", "https://music.126.net/a", "https://p1.music.126.net/a", "https://m801.music.126.net.evil.test/a",
                 "https://other.m801.music.126.net/a", "https://m801.music.126.net:444/a", "https://user@ m801.music.126.net/a",
-                "https://user@m801.music.126.net/a", "https://m801.music.126.net/a#fragment", "file:///C:/audio", "https://m1234.music.126.net/a" })
+                "https://user@m801.music.126.net/a", "https://m801.music.126.net/a#fragment", "file:///C:/audio", "https://mnode.music.126.net/a" })
                 Check(!NeteaseAudioUrlPolicy.TryGetTrustedUri(url, out _), "untrusted audio accepted: " + url);
             return Task.CompletedTask;
         });
-        await Run("DNS rejects special-use addresses and mixed public/private answers", async () =>
+        await Run("DNS filters mixed answers and rejects responses without an allowed address", async () =>
         {
-            foreach (var text in new[] { "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.168.1.1",
-                "192.0.2.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "::", "::1", "fc00::1", "fe80::1",
+            foreach (var text in new[] { "0.0.0.0", "10.1.2.3", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.168.1.1",
+                "192.0.2.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "240.0.0.1", "::", "::1", "fe80::1",
                 "ff02::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1", "2001:db8::1", "2002:7f00:1::1", "3fff::1" })
             {
                 int connections = 0;
                 var policy = new NeteaseAudioUrlPolicy(
-                    (host, ct) => ValueTask.FromResult(new[] { IPAddress.Parse("8.8.8.8"), IPAddress.Parse(text) }),
+                    (host, ct) => ValueTask.FromResult(new[] { IPAddress.Parse(text) }),
                     (address, port, ct) => { connections++; return ValueTask.FromException<Stream>(new InvalidOperationException()); });
                 await Throws<HttpRequestException>(() => policy.ValidateAsync(new Uri("https://m801.music.126.net/audio"), default));
                 Check(connections == 0, "DNS rejection connected: " + text);
             }
+            foreach (var tunnel in new[] { "100.64.0.1", "198.18.0.1", "fc00::1" })
+                Check(NeteaseAudioUrlPolicy.IsAllowedAudioAddress(IPAddress.Parse(tunnel)), "TUN endpoint rejected: " + tunnel);
+
+            var allowed = IPAddress.Parse("8.8.8.8");
+            var attempted = new List<IPAddress>();
+            var mixed = new NeteaseAudioUrlPolicy(
+                (host, ct) => ValueTask.FromResult(new[] { IPAddress.Loopback, allowed, IPAddress.Parse("10.1.2.3") }),
+                (address, port, ct) =>
+                {
+                    attempted.Add(address);
+                    return ValueTask.FromException<Stream>(new HttpRequestException("fixture offline"));
+                });
+            using var http = mixed.CreateHttpClient();
+            await Throws<HttpRequestException>(() => mixed.GetAsync(http, new Uri("http://m801.music.126.net/audio"), default));
+            Check(attempted.Count > 0 && attempted.All(allowed.Equals), "mixed DNS must connect only to approved addresses");
             Check(NeteaseAudioUrlPolicy.IsPublicAddress(IPAddress.Parse("223.5.5.5")) &&
                 NeteaseAudioUrlPolicy.IsPublicAddress(IPAddress.Parse("2606:4700:4700::1111")), "public DNS addresses rejected");
         });
@@ -940,7 +924,7 @@ internal static partial class Program
             });
             var handler = new Fake((request, body, ct) => Task.FromResult(Json(Empty)));
             using var client = new NeteaseApiClient(handler, audioPolicy: harness.Policy);
-            var directory = Path.Combine(Path.GetTempPath(), "CloudLitePlayer");
+            var directory = AppSettingsService.ActiveAudioTempCacheDir;
             await Throws<OperationCanceledException>(() => client.DownloadAudioToTempFileAsync("http://m801.music.126.net/audio", 919191, cancellation.Token));
             Check(!Directory.GetFiles(directory, "stream_919191_*").Any(), "cancelled download left a file");
             var truncated = new AudioHarness(index => "HTTP/1.1 200 OK\r\nContent-Length: 40\r\nConnection: close\r\n\r\nsong");
@@ -993,9 +977,33 @@ internal static partial class Program
     private sealed class Fake(Func<HttpRequestMessage, string, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         public int Calls { get; private set; }
+        public int MembershipCalls { get; private set; }
+        public int GuestCalls { get; private set; }
+        private string? _seedTicket;
+
+        public async Task SeedTicketAsync(NeteaseApiClient client, string name)
+        {
+            _seedTicket = name;
+            await client.GetUserPlaylistsAsync(1);
+            Check(_seedTicket == null, "ticket fixture was not consumed");
+        }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            // Profile confirmation now issues a separate membership query.
+            if (request.RequestUri?.AbsolutePath == "/weapi/music-vip-membership/client/vip/info")
+            {
+                MembershipCalls++;
+                return Json(new { code = 200, data = new { } });
+            }
             Calls++;
+            if (_seedTicket != null)
+            {
+                var response = Json(new { code = 200, playlist = Array.Empty<object>() });
+                response.Headers.TryAddWithoutValidation("Set-Cookie", $"{_seedTicket}=test-session; Path=/");
+                _seedTicket = null;
+                return response;
+            }
+            if (request.RequestUri?.AbsolutePath == "/weapi/register/anonimous") GuestCalls++;
             string body = request.Content == null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
             return await send(request, body, cancellationToken);
         }

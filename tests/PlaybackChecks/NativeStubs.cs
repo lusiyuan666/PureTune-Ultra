@@ -4,15 +4,18 @@ using System.Collections.Concurrent;
 namespace ManagedBass
 {
     public enum Errors { OK, Already }
-    public enum Configuration { NetBufferLength, NetPreBuffer, NetReadTimeOut, NetTimeOut, UpdatePeriod, PlaybackBufferLength }
-    public enum DeviceInitFlags { Default }
+    public enum Configuration { FloatDSP, SRCQuality, NetBufferLength, NetPreBuffer, NetReadTimeOut, NetTimeOut, UpdatePeriod, PlaybackBufferLength }
+    public enum DeviceInitFlags { Default, Frequency }
     [Flags] public enum BassFlags { Float = 1, MixerNonStop = 2, Decode = 4, Prescan = 8, MixerChanNoRampin = 16, AutoFree = 32, MixerChanPause = 64 }
     [Flags] public enum SyncFlags { End = 1, Mixtime = 2 }
     public enum PositionFlags { Bytes }
     public enum DataFlags { FFT256 }
-    public enum ChannelAttribute { Volume, MixerLatency }
-    public enum PlaybackState { Playing }
+    public enum ChannelAttribute { Volume, SampleRateConversion }
+    public enum PlaybackState { Stopped, Playing }
     public readonly record struct DeviceInfo(string Name, bool IsEnabled, bool IsDefault, string? Driver = null);
+    public delegate void DSPProcedure(int handle, int channel, IntPtr buffer, int lengthBytes, IntPtr user);
+    public readonly record struct ChannelInfo(int Frequency, int Channels);
+    public readonly record struct BassInfo(int SampleRate);
     public delegate void SyncProcedure(int syncHandle, int channel, int data, IntPtr user);
 
     public static class Bass
@@ -31,6 +34,16 @@ namespace ManagedBass
         public static string NetAgent { get; set; } = "";
         public static int Version => 1;
         public static bool Configure(Configuration option, int value) => true;
+        public static bool Configure(Configuration option, bool value) => true;
+        public static int ChannelSetDSP(int mixer, DSPProcedure procedure, IntPtr user, int priority) => priority;
+        public static bool ChannelRemoveDSP(int mixer, int dsp) => true;
+        public static bool ChannelStop(int mixer) => true;
+        public static bool GetInfo(out BassInfo info) { info = new(48000); return true; }
+        public static bool ChannelGetInfo(int handle, out ChannelInfo info)
+        {
+            info = new(48000, 2);
+            return handle != 0 && !Freed.ContainsKey(handle);
+        }
         public static int CurrentDevice { get; set; } = 1;
         public static int DeviceCount => 2;
         public static bool GetDeviceInfo(int device, out DeviceInfo info)
@@ -98,17 +111,63 @@ namespace ManagedBass.Mix
     }
 }
 
+// Avoid registering a notification callback or opening a real output device on the test host.
+namespace NAudio.CoreAudioApi.Interfaces
+{
+    public interface IMMNotificationClient
+    {
+        void OnDeviceStateChanged(string deviceId, DeviceState newState);
+        void OnDeviceAdded(string deviceId);
+        void OnDeviceRemoved(string deviceId);
+        void OnPropertyValueChanged(string deviceId, PropertyKey key);
+        void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId);
+    }
+}
+
+namespace NAudio.CoreAudioApi
+{
+    public enum DeviceState { Active }
+    public enum DataFlow { Render }
+    public enum Role { Multimedia }
+    public readonly struct PropertyKey { }
+    public sealed class MMDeviceEnumerator : IDisposable
+    {
+        public sealed class Device : IDisposable
+        {
+            public string FriendlyName => "Mock";
+            public string ID => "fake-endpoint";
+            public void Dispose() { }
+        }
+        public Device GetDefaultAudioEndpoint(DataFlow flow, Role role) => new();
+        public Device[] EnumerateAudioEndPoints(DataFlow flow, DeviceState state) => [new()];
+        public void RegisterEndpointNotificationCallback(Interfaces.IMMNotificationClient client) { }
+        public void UnregisterEndpointNotificationCallback(Interfaces.IMMNotificationClient client) { }
+        public void Dispose() { }
+    }
+}
+
 namespace CloudLitePlayer.Services
 {
-    internal sealed class BassOutput
+    internal sealed class WasapiExclusiveSink : IDisposable
     {
-        public bool IsExclusive { get; private set; }
-        public int Generation => 0;
-        public event Action<int>? DeviceChanged { add { } remove { } }
-        public static int FindAvailableDevice(string name, out string error) { error = ""; return 1; }
-        public bool Start(int device, int mixer) => IsExclusive = true;
-        public bool Close() { IsExclusive = false; return true; }
-        public bool ReadSpectrum(float[] data) => false;
+        public bool IsRunning => true;
+        public string? ActiveEndpointId => "fake-endpoint";
+        public int SampleRate { get; private set; }
+        public int BitDepth => 32;
+        public bool IsFloat => true;
+        public string DeviceName => "Test output";
+        public bool TryStart(string? name, int rate, Func<int> getMixer, Func<float> getVolume, out string? error)
+        {
+            SampleRate = rate;
+            error = null;
+            return true;
+        }
+        public void PrepareRate(int rate) { }
+        public bool NeedsSwitch(int rate) => rate != SampleRate;
+        public void DrainBoundary() { }
+        public bool TryGetSpectrum(float[] data) => false;
+        public void Stop() => SampleRate = 0;
+        public void Dispose() => Stop();
     }
 
     public static class DiagnosticLogger
