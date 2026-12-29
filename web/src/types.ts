@@ -100,6 +100,9 @@ export interface AccountsState {
 }
 
 export interface AppSettingsDto {
+  neteaseTrialReminder?: number;
+  qqTrialReminder?: number;
+  recheckTrialAccess?: boolean;
   themePreset: string;
   isDark: boolean;
   glassIntensity: string;

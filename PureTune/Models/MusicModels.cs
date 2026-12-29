@@ -392,6 +392,7 @@ public class UserProfile
     public int VipType { get; set; }
     public bool IsSvip { get; set; }
     public bool VipInfoLoaded { get; set; }
+    internal bool TrialMembershipKnown { get; set; }
     public bool IsLoggedIn => UserId > 0;
     public string VipDisplayLabel => IsSvip ? "黑胶 SVIP" : (VipType > 0 ? "黑胶 VIP" : string.Empty);
 }

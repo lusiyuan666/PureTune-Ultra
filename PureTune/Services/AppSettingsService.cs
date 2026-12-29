@@ -43,6 +43,11 @@ public class DeviceAudioProfile
 
 public class AppSettings
 {
+    // 仅保存偏好。播放状态、曲目和账号均不随此功能写入设置。
+    public int NeteaseTrialReminder { get; set; }
+    public int QqTrialReminder { get; set; }
+    public bool RecheckTrialAccess { get; set; }
+
     public const string CurrentAppVersion = "1.4.0";
 
     public string LastSeenVersion { get; set; } = string.Empty;

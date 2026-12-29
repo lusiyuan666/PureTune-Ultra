@@ -38,6 +38,9 @@ public class NeteaseApiClient : IDisposable
     // QR identity changes are independent of active MUSIC_A/MUSIC_U ticket rotations.
     // Read and update this generation only under _sessionLock.
     private long _identityGeneration;
+    // 首次同步已保存账号时 SessionRevision 会变，只有退出或替换登录才更换此标记。
+    private long _loginStamp;
+    internal long LoginStamp => Interlocked.Read(ref _loginStamp);
     private QrCandidate? _qrCandidate;
     private readonly Dictionary<(long SongId, AudioQuality Quality), (string Url, string? Level, long Size, double? ReplayGainDb, double? ReplayPeak, DateTime ExpiresAt)> _urlCache = new();
     private readonly Dictionary<long, long> _urlCacheVersions = new();
@@ -204,6 +207,7 @@ public class NeteaseApiClient : IDisposable
             _identityGeneration++;
             _qrCandidate = null;
             _cookies = new CookieContainer();
+            Interlocked.Increment(ref _loginStamp);
             ApplyPcIdentity(_cookies);
             CurrentUser = new UserProfile();
             LastProfileRefreshTransientError = false;
@@ -530,6 +534,7 @@ public class NeteaseApiClient : IDisposable
                     return (802, "已确认，正在等待账号会话生效。");
                 ApplyPcIdentity(candidate.Cookies);
                 _cookies = candidate.Cookies;
+                Interlocked.Increment(ref _loginStamp);
                 CurrentUser = user;
                 LastProfileRefreshTransientError = false;
                 ClearUrlCache();
@@ -623,6 +628,7 @@ public class NeteaseApiClient : IDisposable
             ct.ThrowIfCancellationRequested();
             ApplyPcIdentity(candidate);
             _cookies = candidate;
+            Interlocked.Increment(ref _loginStamp);
             CurrentUser = user;
             LastProfileRefreshTransientError = false;
             _identityGeneration++;
@@ -687,6 +693,13 @@ public class NeteaseApiClient : IDisposable
             bool hasSvip = HasActiveRight(data, "redplus", nowMs);
             bool hasVip = HasActiveRight(data, "associator", nowMs) || HasActiveRight(data, "musicPackage", nowMs);
 
+            // 仅返回成功码、没有会员字段时，不能据此给用户发送非会员提示。
+            static bool HasStatus(JsonElement parent, string name) =>
+                parent.TryGetProperty(name, out var obj) && obj.ValueKind == JsonValueKind.Object &&
+                ((obj.TryGetProperty("rights", out var rights) && rights.ValueKind is JsonValueKind.True or JsonValueKind.False) ||
+                 (obj.TryGetProperty("expireTime", out var expiry) && long.TryParse(expiry.ToString(), out _)));
+            user.TrialMembershipKnown = HasStatus(data, "associator") || HasStatus(data, "redplus") ||
+                HasStatus(data, "musicPackage");
             user.VipInfoLoaded = true;
             user.IsSvip = hasSvip;
             if ((hasSvip || hasVip) && user.VipType <= 0)
@@ -730,6 +743,7 @@ public class NeteaseApiClient : IDisposable
                     if (!ReferenceEquals(cookies, _cookies)) return CurrentUser;
                     LastProfileRefreshTransientError = false;
                     var accountChanged = CurrentUser.UserId != 0;
+                    if (accountChanged) Interlocked.Increment(ref _loginStamp);
                     CurrentUser = new UserProfile();
                     if (accountChanged)
                     {
@@ -794,6 +808,7 @@ public class NeteaseApiClient : IDisposable
                     user = new UserProfile();
                 LastProfileRefreshTransientError = false;
                 var accountChanged = CurrentUser.UserId != user.UserId;
+                if (accountChanged && CurrentUser.IsLoggedIn) Interlocked.Increment(ref _loginStamp);
                 CurrentUser = user;
                 if (accountChanged)
                 {

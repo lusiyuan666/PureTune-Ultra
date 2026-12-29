@@ -135,6 +135,8 @@ public sealed partial class PureTuneBridge
 
     private void ResetLibrary(MusicSource source)
     {
+        if (source == MusicSource.QQ) ++_trialQqRevision;
+        ClearTrial(source);
         if (source == MusicSource.QQ)
         {
             ++_qqLoadId;

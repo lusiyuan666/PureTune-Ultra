@@ -385,6 +385,7 @@ public sealed partial class PureTuneBridge
 
         _player.PositionUpdated += (pos, dur) =>
         {
+            ObserveTrial(pos, dur);
             UpdateActiveLyricLine(pos);
             bool boundary = pos == TimeSpan.Zero || pos == dur;
             PushPosition(pos, dur, boundary);
@@ -398,6 +399,7 @@ public sealed partial class PureTuneBridge
 
         _player.TrackChanged += track =>
         {
+            StartTrialObservation();
             CheckHeartbeatTrack(track);
             var effectivePos = _player.Position > TimeSpan.Zero
                 ? _player.Position
@@ -566,6 +568,7 @@ public sealed partial class PureTuneBridge
         ++_playRequestSeq;
         _disposed = true;
         ConfigureSessionChecks();
+        StopTrialTimer();
         _spectrumTimer?.Stop();
         try
         {
@@ -707,6 +710,7 @@ public sealed partial class PureTuneBridge
                 "account.startQqQr" => await StartQqQrAsync(GetBool(p, "wechat")),
                 "account.pollQqQr" => await PollQqQrAsync(GetBool(p, "wechat")),
                 "account.loginQqCookie" => await LoginQqCookieAsync(GetStr(p, "cookie")),
+                "trial.status" => await TrialRpcAsync(p),
                 "account.logout" => await LogoutAsync(GetStr(p, "source")),
 
                 // Discovery & Library
@@ -858,6 +862,8 @@ public sealed partial class PureTuneBridge
             : MusicSource.Netease;
         ++_heartbeatRequest;
         _activeSource = target;
+        ScheduleTrialChecks();
+        NotifyTrial();
         _settings.LastMusicSource = target == MusicSource.QQ ? "QQ" : "Netease";
         _player.Quality = target == MusicSource.QQ ? _settings.QQQuality : _settings.Quality;
         AppSettingsService.SaveAsync(_settings);
@@ -1807,10 +1813,16 @@ public sealed partial class PureTuneBridge
             _ = LoadTrackSidecarsAsync(track);
 
             var target = TargetQuality(track.Source);
-            var (url, isLocal, error, actual) = await ResolvePlayableUrlAsync(track, target);
+            StartTrialObservation();
+            var trialKey = TrialKey(track);
+            bool limited = false;
+            var (url, isLocal, error, actual) = await ResolvePlayableUrlAsync(track, target, () => limited = true);
             if (!Current()) return;
             if (string.IsNullOrEmpty(url))
             {
+                if ((limited || error == nameof(NeteaseApiClient.SongUrlFailureReason.VipRequired)) &&
+                    await RecordTrialAsync(track, trialKey, false)) return;
+                if (!Current()) return;
                 PushToast(error ?? $"《{track.Name}》暂无可用播放音源", "warn");
                 return;
             }
@@ -1914,7 +1926,7 @@ public sealed partial class PureTuneBridge
     }
 
     private async Task<(string? Url, bool IsLocal, string? Error, AudioQuality? Actual)> ResolvePlayableUrlAsync(
-        TrackItem track, AudioQuality target)
+        TrackItem track, AudioQuality target, Action? restricted = null)
     {
         if (track.Source == MusicSource.Local)
         {
@@ -1924,7 +1936,7 @@ public sealed partial class PureTuneBridge
         }
         if (track.Source == MusicSource.QQ)
         {
-            var (url, actual, err) = await _qq.GetSongUrlAsync(track.ExternalId, target, track.MediaMid);
+            var (url, actual, err) = await _qq.ResolveSongAccessAsync(track.ExternalId, target, track.MediaMid, default, restricted);
             return (url, false, err, actual);
         }
         long playId = track.CloudSongId > 0 ? track.CloudSongId : track.Id;
@@ -2272,10 +2284,14 @@ public sealed partial class PureTuneBridge
         _isLoadingTrack = _hasLoadedAudio = false;
         _pendingResumeSec = _pendingResumeTrackId = 0;
         _nextQuality = null;
+        StartTrialObservation();
         _player.ClearQueue();
+        NotifyTrial();
         _player.Mode = _globalPlayMode;
         _sidecarKey = null;
-        _currentLyrics = [];
+        _currentLyrics = _unshiftedLyrics = [];
+        _lyricCues = [];
+        _timingTrack = null;
         _currentChorus = null;
         _activeLyricIndex = -1;
         _currentCoverImage = null;
@@ -2426,6 +2442,8 @@ public sealed partial class PureTuneBridge
 
     private object UpdateSettingsRpc(JsonObject p)
     {
+        if (p["neteaseTrialReminder"] != null || p["qqTrialReminder"] != null || p["recheckTrialAccess"] != null)
+            UpdateTrialSettings(p);
         bool hotkeysTouched = false;
         if (p["themePreset"] != null)
         {
@@ -2729,6 +2747,7 @@ public sealed partial class PureTuneBridge
 
     private void PushLibraryUpdated()
     {
+        if (_trials.Count > 0) NotifyTrial();
         PostEvent("library.updated", new
         {
             activeSource = _activeSource.ToString(),
@@ -2793,6 +2812,9 @@ public sealed partial class PureTuneBridge
 
     private object BuildSettingsDto() => new
     {
+        neteaseTrialReminder = _settings.NeteaseTrialReminder,
+        qqTrialReminder = _settings.QqTrialReminder,
+        recheckTrialAccess = _settings.RecheckTrialAccess,
         themePreset = _settings.ThemePreset,
         isDark = IsDarkTheme,
         glassIntensity = _settings.GlassIntensity,

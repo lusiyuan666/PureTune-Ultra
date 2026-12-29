@@ -1,4 +1,5 @@
 import { searchKey, switchSearch } from './searchRoutes';
+import { TrialBadge } from './components/TrialAccess';
 import { startTitleDrag } from './windowEvents';
 import {flushSync} from 'react-dom';
 import type {TrackArtist} from './types';
@@ -1196,6 +1197,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1">
+            <TrialBadge />
             <button
               onClick={() => {
                 setSettingsTab('appearance');

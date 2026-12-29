@@ -35,7 +35,10 @@ internal sealed class PlaybackRevisions
 
 internal sealed record PlaybackResolution(PlaybackCacheKey Key, string? Url,
     AudioQuality? ActualQuality = null, string? Error = null,
-    double? ReplayGainDb = null, double? ReplayPeak = null);
+    double? ReplayGainDb = null, double? ReplayPeak = null)
+{
+    internal bool AccessRestricted { get; init; }
+}
 
 internal sealed record PrefetchedPlayback(PlaybackResolution Resolution, DateTime At);
 internal sealed record BufferedPlayback(string Path, AudioQuality? ActualQuality,
