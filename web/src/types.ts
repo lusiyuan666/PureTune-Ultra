@@ -69,6 +69,7 @@ export interface LyricWord {
 }
 
 export interface LyricLine {
+  cueMs?: number;
   timeMs: number;
   durationMs: number;
   text: string;

@@ -313,7 +313,7 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
     let lo = 0, hi = lyrics.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (lyrics[mid].timeMs <= ms + 60) lo = mid + 1;
+      if ((lyrics[mid].cueMs ?? lyrics[mid].timeMs) <= ms) lo = mid + 1;
       else hi = mid;
     }
     const line = lo - 1;
@@ -633,6 +633,7 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
     };
   }, [open, coverFocus, settings.autoHideImmersiveControls, settings.autoHideOnCoverFocusPage, isDraggingVol, draggingMs]);
 
+  const press = useRef<{ row: number; x: number; y: number; pointer: number } | null>(null);
   const handleLyricsWheel = (e: React.WheelEvent) => {
     e.stopPropagation();
     setManualScrollActive(true);
@@ -751,7 +752,18 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
           ref={(el) => {
             lineRefs.current[i] = el;
           }}
-          onClick={() => {
+          onPointerDown={e => {
+            press.current = e.button === 0 ? { row: i, x: e.clientX, y: e.clientY, pointer: e.pointerId } : null;
+          }}
+          onPointerMove={e => {
+            const p = press.current;
+            if (p && (p.pointer !== e.pointerId || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5)) press.current = null;
+          }}
+          onPointerCancel={() => { press.current = null; }}
+          onClick={e => {
+            const p = press.current;
+            press.current = null;
+            if (e.detail && (!p || p.row !== i || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5)) return;
             setManualScrollActive(false);
             seekHoldRef.current = { targetMs: line.timeMs, untilPerf: performance.now() + 950 };
             lastSyncRef.current = { pos: line.timeMs, perf: performance.now() };
@@ -1108,7 +1120,7 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
         {/* Right: PureTune Wave-Cascade 120Hz Lyrics Stage (exact v1.3.1 font, 28px+16px spacing & hover highlight box) */}
         <div
           ref={viewportRef}
-          onWheel={handleLyricsWheel}
+          onWheel={e => { press.current = null; handleLyricsWheel(e); }}
           className="lyric-viewport overflow-hidden relative"
           style={{
             maskImage: 'linear-gradient(to bottom, transparent 0%, black 9%, black 80%, transparent 100%)',

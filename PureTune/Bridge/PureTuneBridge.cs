@@ -66,6 +66,7 @@ public sealed class PureTuneBridge
     private HashSet<string> _qqLikedKeys = new(StringComparer.OrdinalIgnoreCase);
 
     private List<LyricLine> _currentLyrics = [];
+    private TimeSpan[] _lyricCues = [];
     private int _activeLyricIndex = -1;
     private long _playRequestSeq;
     private bool _isLoadingTrack;
@@ -1999,6 +2000,7 @@ public sealed class PureTuneBridge
             Interlocked.Increment(ref _sidecarVersion);
             _sidecarKey = null;
             _currentLyrics = [];
+            _lyricCues = [];
             _activeLyricIndex = -1;
             _currentChorus = null;
             _currentCoverImage = null;
@@ -2038,6 +2040,7 @@ public sealed class PureTuneBridge
             if (_disposed || version != Interlocked.Read(ref _sidecarVersion) || !SameTrack(_player.CurrentTrack, track)) return;
 
             _currentLyrics = lyricTask.Result;
+            _lyricCues = LyricCues.Build(_currentLyrics);
             _activeLyricIndex = -1;
             _currentChorus = chorusTask.Result;
             var (edHex, deepHex, priHex, secHex, accHex) = colorTask.Result;
@@ -2178,15 +2181,7 @@ public sealed class PureTuneBridge
     private void UpdateActiveLyricLine(TimeSpan pos)
     {
         if (_currentLyrics.Count == 0) return;
-        var lines = _currentLyrics;
-        int lo = 0, hi = lines.Count;
-        while (lo < hi)
-        {
-            int mid = lo + ((hi - lo) >> 1);
-            if (lines[mid].Time <= pos) lo = mid + 1;
-            else hi = mid;
-        }
-        int idx = lo - 1;
+        int idx = LyricCues.Find(_lyricCues, pos, _activeLyricIndex);
         if (idx != _activeLyricIndex)
         {
             _activeLyricIndex = idx;
@@ -2910,9 +2905,12 @@ public sealed class PureTuneBridge
         avatarUrl = NormalizeCoverUrl(a.AvatarUrl)
     };
 
-    private static List<object> SerializeLyrics(IReadOnlyList<LyricLine> lines) =>
-        lines.Select(l => (object)new
+    private static List<object> SerializeLyrics(IReadOnlyList<LyricLine> lines)
+    {
+        var cues = LyricCues.Build(lines);
+        return lines.Select((l, i) => (object)new
         {
+            cueMs = (long)cues[i].TotalMilliseconds,
             timeMs = (long)l.Time.TotalMilliseconds,
             durationMs = (long)l.Duration.TotalMilliseconds,
             text = l.Text,
@@ -2926,6 +2924,7 @@ public sealed class PureTuneBridge
                 text = w.Text
             }).ToList()
         }).ToList();
+    }
 
     private void IndexTracks(List<TrackItem> tracks)
     {
