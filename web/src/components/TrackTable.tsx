@@ -12,23 +12,22 @@ import {
   Trash2,
   FolderOpen,
   PlusCircle,
-  ChevronRight,
   Music2,
 } from 'lucide-react';
-import { PlaylistItem, TrackArtist, TrackItem } from '../types';
+import { TrackArtist, TrackItem } from '../types';
 
 interface TrackTableProps {
   tracks: TrackItem[];
   currentTrack: TrackItem | null;
   isPlaying: boolean;
   isLoading: boolean;
-  userPlaylists: PlaylistItem[];
+
   canRemove?: boolean;
   removeLabel?: string;
   onPlay: (track: TrackItem, queue: TrackItem[]) => void;
   onInsertNext: (track: TrackItem) => void;
   onToggleLike: (track: TrackItem) => void;
-  onAddToPlaylist: (playlist: PlaylistItem, track: TrackItem) => void;
+  onAddToPlaylist: (track: TrackItem) => void;
   onRemoveTrack?: (track: TrackItem) => void;
   onOpenArtist: (artist: TrackArtist) => void;
   onOpenAlbum: (track: TrackItem) => void;
@@ -39,7 +38,6 @@ interface MenuState {
   x: number;
   y: number;
   track: TrackItem;
-  showPlaylists: boolean;
 }
 
 type RowProps = Pick<TrackTableProps, 'tracks' | 'onPlay' | 'onToggleLike' | 'onOpenArtist' | 'onOpenAlbum' | 'isPlaying' | 'isLoading'> & {
@@ -194,7 +192,7 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
   tracks,
   currentTrack,
   isPlaying, isLoading,
-  userPlaylists,
+
   canRemove = false,
   removeLabel = '从歌单中移除',
   onPlay,
@@ -271,12 +269,10 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
     e.preventDefault();
     const x = Math.min(e.clientX, window.innerWidth - 235);
     const y = Math.min(e.clientY, window.innerHeight - 310);
-    setMenu({ x: Math.max(8, x), y: Math.max(8, y), track, showPlaylists: false });
+    setMenu({ x: Math.max(8, x), y: Math.max(8, y), track });
   }, []);
 
-  const compatiblePlaylists = menu
-    ? userPlaylists.filter((p) => p.isMine && p.source === menu.track.source)
-    : [];
+
 
   return (
     <div ref={root} data-track-list="" className="select-none pb-[124px]">
@@ -359,38 +355,10 @@ export const TrackTable: React.FC<TrackTableProps> = React.memo(({
             </button>
           )}
 
-          {compatiblePlaylists.length > 0 && (
-            <div className="relative">
-              <button
-                onClick={() => setMenu((m) => (m ? { ...m, showPlaylists: !m.showPlaylists } : null))}
-                className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <PlusCircle className="w-3.5 h-3.5" /> 收藏到歌单
-                </span>
-                <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-              </button>
-              {menu.showPlaylists && (
-                <div
-                  style={{ background: 'var(--bg-modal)', border: '1px solid var(--border-strong)' }}
-                  className="mt-1 mb-1 max-h-[160px] overflow-y-auto rounded-lg p-1 space-y-0.5"
-                >
-                  {compatiblePlaylists.map((pl) => (
-                    <button
-                      key={`add-${pl.id}-${pl.externalId}`}
-                      onClick={() => {
-                        onAddToPlaylist(pl, menu.track);
-                        setMenu(null);
-                      }}
-                      className="w-full px-2 py-1 rounded text-left text-[12px] truncate hover:bg-[var(--bg-hover)] cursor-pointer"
-                    >
-                      {pl.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+          <button onClick={() => { onAddToPlaylist(menu.track); setMenu(null); }}
+            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--bg-hover)]">
+            <PlusCircle className="w-3.5 h-3.5" /> 收藏到歌单
+          </button>
 
           <div className="my-1 border-t border-[var(--border-subtle)]" />
 

@@ -11,6 +11,9 @@ namespace CloudLitePlayer.Services;
 /// </summary>
 internal sealed class ProxyFallbackHttpHandler : HttpMessageHandler
 {
+    // A transport error can occur after the server has committed a mutation.
+    internal static readonly HttpRequestOptionsKey<bool> NoReplay = new("PureTune.NoReplay");
+
     private readonly HttpMessageInvoker _proxied;
     private readonly HttpMessageInvoker _direct;
 
@@ -53,6 +56,9 @@ internal sealed class ProxyFallbackHttpHandler : HttpMessageHandler
     {
         if (cancellationToken.IsCancellationRequested)
             throw new OperationCanceledException(cancellationToken);
+
+        if (request.Options.TryGetValue(NoReplay, out bool singleAttempt) && singleAttempt)
+            return await _proxied.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
         byte[]? body = null;
         if (request.Content != null)

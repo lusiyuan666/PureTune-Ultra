@@ -322,6 +322,8 @@ public class NeteaseApiClient : IDisposable
         string userAgent, CookieContainer cookies, CancellationToken ct, bool absorbCookies, params int[] allowedCodes)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        if (request.RequestUri!.AbsolutePath is "/weapi/playlist/create" or "/weapi/playlist/manipulate/tracks")
+            request.Options.Set(ProxyFallbackHttpHandler.NoReplay, true);
         request.Content = new FormUrlEncodedContent(form);
         request.Content.Headers.ContentType!.CharSet = "utf-8";
         request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
@@ -1331,11 +1333,14 @@ public class NeteaseApiClient : IDisposable
         return list;
     }
 
-    public async Task<List<TrackItem>> GetPlaylistTracksAsync(long playlistId, CancellationToken ct = default)
+    public async Task<List<TrackItem>> GetPlaylistTracksAsync(long playlistId, CancellationToken ct = default, bool requireComplete = false)
     {
         using var doc = await PostWeApiAsync("/weapi/v6/playlist/detail", new { id = playlistId, n = 1000, s = 8 }, ct);
         if (!doc.RootElement.TryGetProperty("playlist", out var pl))
+        {
+            if (requireComplete) throw new InvalidDataException("无法核对歌单详情");
             return [];
+        }
 
         var trackIds = new List<long>();
         if (pl.TryGetProperty("trackIds", out var idsArr) && idsArr.ValueKind == JsonValueKind.Array)
@@ -1346,6 +1351,14 @@ public class NeteaseApiClient : IDisposable
                     trackIds.Add(idEl.GetInt64());
             }
         }
+
+        if (requireComplete &&
+            (ReadInt(doc.RootElement, "code") != 200 || ReadLongFlexible(pl, "id") != playlistId ||
+             ReadLongFlexible(pl, "userId") != CurrentUser.UserId || ReadInt(pl, "specialType") == 5 ||
+             !pl.TryGetProperty("trackCount", out var count) || !count.TryGetInt32(out int total) ||
+             idsArr.ValueKind != JsonValueKind.Array || idsArr.GetArrayLength() != total ||
+             trackIds.Count != total || trackIds.Any(id => id <= 0) || trackIds.Distinct().Count() != total))
+            throw new InvalidDataException("无法核对歌单归属或完整曲目");
 
         // Reuse pl.tracks first: NetEase embeds the most complete privateCloud (`pc`) metadata here
         // for the first 1000 tracks, avoiding redundant song/detail requests and preserving real titles.
@@ -1364,6 +1377,7 @@ public class NeteaseApiClient : IDisposable
 
         if (trackIds.Count == 0)
         {
+            if (requireComplete && directFallback.Count != 0) throw new InvalidDataException("歌单计数不符");
             for (int i = 0; i < directFallback.Count; i++)
                 directFallback[i].Index = i + 1;
             return directFallback;
@@ -1416,6 +1430,7 @@ public class NeteaseApiClient : IDisposable
             }
         }
 
+        if (requireComplete && result.Count != trackIds.Count) throw new InvalidDataException("曲目详情不完整");
         return result;
     }
 
@@ -1681,7 +1696,21 @@ public class NeteaseApiClient : IDisposable
         }
     }
 
-    public async Task<(bool Ok, bool AlreadyExists)> AddTrackToPlaylistAsync(long playlistId, long trackId, CancellationToken ct = default)
+    public Task<(bool Ok, bool AlreadyExists)> AddTrackToPlaylistAsync(long playlistId, long trackId, CancellationToken ct = default)
+        => ChangePlaylistSongAsync(playlistId, trackId, true, ct);
+
+    internal async Task<long> CreatePlaylistAsync(string name, CancellationToken ct = default)
+    {
+        if (!CurrentUser.IsLoggedIn || string.IsNullOrWhiteSpace(name)) return 0;
+        using var doc = await PostWeApiAsync("/weapi/playlist/create",
+            new { name = name.Trim(), privacy = 10, type = "NORMAL" }, ct);
+        var root = doc.RootElement;
+        if (ReadInt(root, "code") != 200) return 0;
+        return ReadLongFlexible(root.TryGetProperty("playlist", out var p) ? p : root, "id");
+    }
+
+    internal async Task<(bool Ok, bool AlreadyExists)> ChangePlaylistSongAsync(
+        long playlistId, long trackId, bool add, CancellationToken ct = default)
     {
         if (!CurrentUser.IsLoggedIn || playlistId <= 0 || trackId <= 0)
             return (false, false);
@@ -1691,14 +1720,14 @@ public class NeteaseApiClient : IDisposable
             // HTTP failures and all other endpoints retain the normal error handling.
             using var doc = await PostWeApiWithCookiesAsync("/weapi/playlist/manipulate/tracks", new
             {
-                op = "add",
+                op = add ? "add" : "del",
                 pid = playlistId,
                 trackIds = $"[{trackId}]",
                 imme = "true"
             }, SessionCookies(), ct, 502);
             int code = doc.RootElement.TryGetProperty("code", out var c) ? c.GetInt32() : 0;
             if (code == 200) return (true, false);
-            if (code == 502) return (false, true);
+            if (add && code == 502) return (false, true);
             return (false, false);
         }
         catch

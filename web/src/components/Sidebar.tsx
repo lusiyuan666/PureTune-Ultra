@@ -38,6 +38,7 @@ interface SidebarProps {
   onGoBack: () => void;
   onNavigate: (view: RouteView) => void;
   onStartRoam: () => void;
+  onManageLists: () => void;
   onSearchSubmit: (kw: string) => void;
   onPlaySingleTrack: (track: TrackItem) => void;
   activeSource: MusicSource;
@@ -58,6 +59,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onGoBack,
   onNavigate,
   onStartRoam,
+  onManageLists,
   onSearchSubmit,
   onPlaySingleTrack,
   activeSource,
@@ -316,6 +318,12 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                 },
               },
               {
+                key: 'playlist-manager',
+                label: '新建 / 本机歌单',
+                active: false,
+                onClick: () => navClick(onManageLists),
+              },
+              {
                 key: 'local',
                 label: '本地音乐',
                 active: isRouteActive('local'),
@@ -340,7 +348,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                     }`}
                   />
                   <span className="w-[44px] flex items-center justify-center shrink-0">
-                    <PaneGlyph name={item.key} />
+                    {item.key === 'playlist-manager' ? <ListMusic size={17} /> : <PaneGlyph name={item.key} />}
                   </span>
                   <span
                     className={`nav-label truncate transition-opacity duration-200 ${

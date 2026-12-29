@@ -52,7 +52,7 @@ import { QueueDrawer } from './components/QueueDrawer';
 import { SettingsModal, SettingsTab } from './components/SettingsModal';
 import {AudioCenterModal} from './components/AudioCenterModal';
 import { WhatsNewModal } from './components/WhatsNewModal';
-import {useModalPresence} from './components/useModalPresence';
+import { PlaylistManager } from './components/PlaylistManager';
 
 const CHART_EDITORIAL_PALETTE = [
   { bg: 'linear-gradient(140deg, #F65D84 0%, #DF416C 100%)', tint: '#F65D84' },
@@ -284,12 +284,12 @@ async function loadPage(route: RouteView, source: MusicSource): Promise<PageData
     });
     return {list: {
       title: data.name || pl.name,
-      subtitle: `${data.creatorName || pl.creatorName || '歌单'} · ${(data.tracks || []).length} 首歌曲`,
+      subtitle: data.localCount ? '平台 '+(data.tracks.length-data.localCount)+' 首 · 本机附加 '+data.localCount+' 首' : `${data.creatorName || pl.creatorName || '歌单'} · ${(data.tracks || []).length} 首歌曲`,
       description: data.description,
       coverUrl: data.coverUrl || pl.coverUrl,
       tracks: data.tracks || [],
       canRemove: Boolean(data.isMine),
-      removeLabel: '从歌单中移除',
+      removeLabel: '移动或移除歌曲',
       playlistId: data.id || pl.id,
       playlistExternalKind: data.externalKind ?? pl.externalKind,
       playlistSource: data.source || pl.source,
@@ -450,8 +450,9 @@ export default function App() {
   const homeShelves = useRef<Record<string, HTMLDivElement | null>>({});
   const [changingBatch, setChangingBatch] = useState(false);
   const [collectTrack, setCollectTrack] = useState<TrackItem | null>(null);
-  const collectModal = useModalPresence(collectTrack);
-  const collecting = collectModal.content;
+  const [manageLists, setManageLists] = useState(false);
+  const [editSource, setEditSource] = useState<PlaylistItem | null>(null);
+  const closeManager = () => { setManageLists(false); setEditSource(null); setCollectTrack(null); };
   const [audioOpen, setAudioOpen] = useState(false);
   const [searchRequest, setSearchRequest] = useState(0);
   const sentQueue = useRef<WeakRef<TrackItem[]> | null>(null);
@@ -626,7 +627,7 @@ export default function App() {
                 list: {
                   ...entry.list,
                   title: data.name || entry.list.title,
-                  subtitle: `${data.creatorName || '歌单'} · ${tracks.length} 首歌曲`,
+                  subtitle: data.localCount ? '平台 '+(data.tracks.length-data.localCount)+' 首 · 本机附加 '+data.localCount+' 首' : `${data.creatorName || '歌单'} · ${tracks.length} 首歌曲`,
                   description: data.description ?? entry.list.description,
                   coverUrl: data.coverUrl || entry.list.coverUrl,
                   tracks,
@@ -665,7 +666,7 @@ export default function App() {
   useEffect(() => {
     const triggerBackAction = () => {
       if (audioOpen) setAudioOpen(false);
-      else if (collectTrack) setCollectTrack(null);
+      else if (collectTrack || manageLists) closeManager();
       else if (settingsOpen) setSettingsOpen(false);
       else if (queueOpen) setQueueOpen(false);
       else if (lyricsOpen) {
@@ -686,7 +687,7 @@ export default function App() {
         send('player.togglePlay');
       } else if (e.key === 'Escape') {
         if (audioOpen) setAudioOpen(false);
-        else if (collectTrack) setCollectTrack(null);
+        else if (collectTrack || manageLists) closeManager();
         else if (settingsOpen) setSettingsOpen(false);
         else if (queueOpen) setQueueOpen(false);
         else if (lyricsOpen) {
@@ -699,7 +700,7 @@ export default function App() {
         triggerBackAction();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        if (!settingsOpen && !audioOpen && !collectTrack && !lyricsOpen) {
+        if (!settingsOpen && !audioOpen && !collectTrack && !manageLists && !lyricsOpen) {
           setSidebarOpen(true);
           setSearchRequest(n => n + 1);
         }
@@ -722,7 +723,7 @@ export default function App() {
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [audioOpen, collectTrack, settingsOpen, queueOpen, lyricsOpen, isFullscreen, sidebarOpen, goBack, resizeLyricsWindow]);
+  }, [audioOpen, manageLists, collectTrack, settingsOpen, queueOpen, lyricsOpen, isFullscreen, sidebarOpen, goBack, resizeLyricsWindow]);
 
   const [covered, setCovered] = useState(false);
   useEffect(() => {
@@ -848,37 +849,6 @@ export default function App() {
     [showToast]
   );
 
-  const handleAddToPlaylist = useCallback(
-    async (pl: PlaylistItem, track: TrackItem) => {
-      try {
-        const res = await rpc<{ ok: boolean; alreadyExists: boolean }>('playlist.addTrack', {
-          source: pl.source,
-          playlistId: pl.id,
-          externalKind: pl.externalKind,
-          trackId: track.id,
-        });
-        if (res.alreadyExists) showToast(`《${track.name}》已在「${pl.name}」中`);
-        else if (res.ok) {
-          setPages(prev => {
-            const next = new Map(prev);
-            for (const [k, {list}] of prev) {
-              if (list && list.playlistSource === pl.source && list.playlistId === pl.id &&
-                  list.playlistExternalKind === pl.externalKind &&
-                  !list.tracks.some(t => t.id === track.id && t.externalId === track.externalId))
-                next.set(k, {list: {...list, tracks: [track, ...list.tracks]}});
-            }
-            return next;
-          });
-          showToast(`已收藏到「${pl.name}」`);
-        }
-        else showToast('收藏到歌单失败');
-      } catch (err: any) {
-        showToast(err?.message || '收藏失败');
-      }
-    },
-    [showToast]
-  );
-
   const handleRemoveTrack = useCallback(
     async (track: TrackItem) => {
       if (route.kind === 'local') {
@@ -889,31 +859,12 @@ export default function App() {
         }
         return;
       }
-      if (visibleTrackPage?.playlistId) {
-        const res = await rpc<{ ok: boolean }>('playlist.removeTrack', {
-          source: visibleTrackPage.playlistSource || activeSource,
-          playlistId: visibleTrackPage.playlistId,
-          externalKind: visibleTrackPage.playlistExternalKind || 0,
-          trackId: track.id,
-        });
-        if (res.ok) {
-          setTrackPageData((cur) =>
-            cur
-              ? {
-                  ...cur,
-                  tracks: cur.tracks.filter(
-                    (t) => !(t.source === track.source && t.id === track.id && t.externalId === track.externalId)
-                  ),
-                }
-              : cur
-          );
-          showToast(`已从歌单移除《${track.name}》`);
-        } else {
-          showToast('移除歌曲失败');
-        }
+      if (route.kind === 'playlist') {
+        setEditSource(route.playlist);
+        setCollectTrack(track);
       }
     },
-    [route.kind, visibleTrackPage, activeSource, showToast, setTrackPageData]
+    [route, showToast, setTrackPageData]
   );
 
   const handleOpenArtistFromTrack = useCallback(
@@ -1159,6 +1110,7 @@ export default function App() {
         onGoBack={goBack}
         onNavigate={navigate}
         onStartRoam={handleStartRoam}
+        onManageLists={() => setManageLists(true)}
         onSearchSubmit={(kw) => navigate({ kind: 'search', keyword: kw, source: activeSource === 'QQ' ? 'QQ' : 'Netease' })}
         onPlaySingleTrack={(t) => handlePlayTrack(t, [t], false, 0, '搜索单曲')}
         activeSource={activeSource}
@@ -1737,13 +1689,13 @@ export default function App() {
                                 tracks={filteredVisibleTracks}
                                 currentTrack={player.track}
                                 isPlaying={player.isPlaying} isLoading={player.isLoading}
-                                userPlaylists={playlists}
+
                                 canRemove={visibleTrackPage.canRemove}
                                 removeLabel={visibleTrackPage.removeLabel}
                                 onPlay={playListTrack}
                                 onInsertNext={insertNext}
                                 onToggleLike={handleToggleLike}
-                                onAddToPlaylist={handleAddToPlaylist}
+                                onAddToPlaylist={setCollectTrack}
                                 onRemoveTrack={handleRemoveTrack}
                                 onOpenArtist={handleOpenArtistFromTrack}
                                 onOpenAlbum={handleOpenAlbumFromTrack}
@@ -1818,13 +1770,13 @@ export default function App() {
                       currentTrack={player.track}
                       isPlaying={player.isPlaying}
                       isLoading={player.isLoading}
-                      userPlaylists={playlists}
+
                       onPlayTrack={(t: TrackItem, q?: TrackItem[], force?: boolean) => {
                         void handlePlayTrack(t, q, !!force, 0, `搜索 · ${visibleSearchData.keyword}`);
                       }}
                       onInsertNext={insertNext}
                       onToggleLike={handleToggleLike}
-                      onAddToPlaylist={handleAddToPlaylist}
+                      onAddToPlaylist={setCollectTrack}
                       onOpenArtist={(ar) =>
                         navigate({
                           kind: 'artist',
@@ -1907,13 +1859,13 @@ export default function App() {
                       currentTrack={player.track}
                       isPlaying={player.isPlaying}
                       isLoading={player.isLoading}
-                      userPlaylists={playlists}
+
                       onPlayTrack={(t: TrackItem, q?: TrackItem[], force?: boolean) => {
                         void handlePlayTrack(t, q, !!force, 0, `艺人热门 · ${visibleArtistData.name}`);
                       }}
                       onInsertNext={insertNext}
                       onToggleLike={handleToggleLike}
-                      onAddToPlaylist={handleAddToPlaylist}
+                      onAddToPlaylist={setCollectTrack}
                       onOpenArtist={handleOpenArtistFromTrack}
                       onOpenAlbumFromTrack={handleOpenAlbumFromTrack}
                       onBackToArtist={() => {
@@ -2197,20 +2149,15 @@ export default function App() {
         }}
       />
 
-      {collecting && (
-        <div {...collectModal.props} className="fixed inset-0 z-[55] grid place-items-center bg-black/40" onClick={() => setCollectTrack(null)}>
-          <section role="dialog" aria-label="收藏到歌单" className="w-[360px] max-h-[min(456px,85vh)] overflow-y-auto rounded-[22px] glass-panel bg-[var(--panel-bg,var(--bg-modal))] p-5 shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between mb-3">
-              <h2 className="font-semibold">收藏到歌单</h2>
-              <button onClick={() => setCollectTrack(null)} aria-label="关闭"><X size={16}/></button>
-            </div>
-            {!playlists.some(pl => pl.isMine && pl.source === collecting.source) && <p className="text-sm">当前平台暂无可用歌单</p>}
-            {playlists.filter(pl => pl.isMine && pl.source === collecting.source).map(pl => (
-              <button key={pl.externalId || pl.id} className="w-full truncate text-left text-[13px] px-3 py-2 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
-                onClick={() => { setCollectTrack(null); handleAddToPlaylist(pl, collecting); }}>{pl.name}</button>
-            ))}
-          </section>
-        </div>
+      {(manageLists || collectTrack) && (
+        <PlaylistManager key={accountScope} track={collectTrack} from={editSource} activeSource={activeSource}
+          close={closeManager} notify={showToast}
+          onChange={deleted => {
+            sentQueue.current = null;
+            setPages(prev => new Map([...prev].filter(([,page]) => !page.list?.playlistSource)));
+            if (route.kind === 'playlist' && deleted && route.playlist.externalId === deleted) goBack();
+          }}
+          onOpen={playlist => { closeManager(); navigate({kind:'playlist', playlist}); }}/>
       )}
       {/* v1.4.0 First-Launch What's New Modal */}
       <WhatsNewModal open={whatsNewOpen} version={version} onClose={handleCloseWhatsNew} />

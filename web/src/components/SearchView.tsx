@@ -562,11 +562,11 @@ interface SearchMoreViewProps {
   currentTrack: TrackItem | null;
   isPlaying: boolean;
   isLoading: boolean;
-  userPlaylists: PlaylistItem[];
+
   onPlayTrack: (t: TrackItem, queue?: TrackItem[], force?: boolean) => void;
   onInsertNext: (t: TrackItem) => void;
   onToggleLike: (t: TrackItem) => void;
-  onAddToPlaylist: (playlist: PlaylistItem, track: TrackItem) => void;
+  onAddToPlaylist: (track: TrackItem) => void;
   onOpenArtist: (ar: ArtistSuggestion) => void;
   onOpenArtistFromTrack: (artist: TrackArtist) => void;
   onOpenAlbum: (al: AlbumItem) => void;
@@ -589,7 +589,7 @@ export const SearchMoreView: React.FC<SearchMoreViewProps> = ({
   currentTrack,
   isPlaying,
   isLoading,
-  userPlaylists,
+
   onPlayTrack,
   onInsertNext,
   onToggleLike,
@@ -678,7 +678,7 @@ export const SearchMoreView: React.FC<SearchMoreViewProps> = ({
           currentTrack={currentTrack}
           isPlaying={isPlaying}
           isLoading={isLoading}
-          userPlaylists={userPlaylists}
+
           onPlay={(t, q) => onPlayTrack(t, q)}
           onInsertNext={onInsertNext}
           onToggleLike={onToggleLike}

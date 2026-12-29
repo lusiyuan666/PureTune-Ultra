@@ -718,8 +718,8 @@ public sealed partial class PureTuneBridge
             "discover.featured" => await LoadFeaturedAsync(GetStr(p, "source"), GetInt(p, "offset")),
                 "daily.load" => await LoadDailyAsync(),
                 "playlist.load" => await LoadPlaylistAsync(p),
-                "playlist.addTrack" => await AddTrackToPlaylistAsync(p),
-                "playlist.removeTrack" => await RemoveTrackFromPlaylistAsync(p),
+                "playlist.targets" => PlaylistTargets(p),
+                "playlist.edit" => await EditPlaylistAsync(p),
                 "album.load" => await LoadAlbumAsync(p),
                 "album.collect" => await CollectAlbumAsync(p),
                 "artist.load" => await LoadArtistAsync(p),
@@ -1112,6 +1112,20 @@ public sealed partial class PureTuneBridge
             .FirstOrDefault(pl => source == MusicSource.QQ
                 ? (!string.IsNullOrEmpty(extId) && pl.ExternalId == extId) || pl.Id == id
                 : pl.Id == id);
+        int nativeCount = tracks.Count;
+        if (matched != null && PlaylistSongEditor.CanEdit(matched) && PlaylistOwner(source) is { } account)
+        {
+            try
+            {
+                var extra = _deviceLists.Read(DevicePlaylistStore.Overlay(matched, account)).Tracks;
+                if (extra.Count > 0)
+                {
+                    tracks = [..tracks, ..extra];
+                    IndexTracks(tracks);
+                }
+            }
+            catch (Exception) { PushToast("本机附加歌曲读取失败，原文件已保留。", "warn"); }
+        }
 
         return new
         {
@@ -1119,11 +1133,12 @@ public sealed partial class PureTuneBridge
             externalId = extId,
             externalKind = extKind,
             source = source.ToString(),
+            localCount = tracks.Count - nativeCount,
             name = matched?.Name ?? fallbackName,
             creatorName = matched?.CreatorName ?? fallbackCreator,
             description = matched?.Description ?? string.Empty,
             coverUrl = NormalizeCoverUrl(matched?.CoverUrl ?? tracks.FirstOrDefault()?.CoverUrl),
-            isMine = matched?.IsMine ?? false,
+            isMine = matched != null && PlaylistSongEditor.CanEdit(matched),
             tracks = tracks.Select(SerializeTrack).ToList()
         };
     }
@@ -1187,6 +1202,7 @@ public sealed partial class PureTuneBridge
         string fallbackName = GetStr(p, "name");
         string fallbackCreator = GetStr(p, "creatorName");
         string sourceStr = GetStr(p, "source");
+        if (sourceStr == "Local") return LoadDeviceList(extId);
         var source = string.Equals(sourceStr, "QQ", StringComparison.OrdinalIgnoreCase)
             ? MusicSource.QQ
             : string.Equals(sourceStr, "Netease", StringComparison.OrdinalIgnoreCase)
@@ -1221,47 +1237,6 @@ public sealed partial class PureTuneBridge
             _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(cacheKey, tracks));
         }
         return BuildPlaylistPayload(source, id, extId, extKind, fallbackName, fallbackCreator, tracks);
-    }
-
-    private async Task<object> AddTrackToPlaylistAsync(JsonObject p)
-    {
-        var source = string.Equals(GetStr(p, "source"), "QQ", StringComparison.OrdinalIgnoreCase) ? MusicSource.QQ : MusicSource.Netease;
-        long playlistId = GetLong(p, "playlistId");
-        int dirId = GetInt(p, "externalKind");
-        long trackId = GetLong(p, "trackId");
-        if (source == MusicSource.QQ)
-        {
-            bool ok = await _qq.AddTrackToPlaylistAsync(dirId, playlistId, trackId);
-            if (ok) _playlistTrackCache.Remove(MakePlaylistCacheKey(MusicSource.QQ, playlistId, "", dirId));
-            return new { ok, alreadyExists = false };
-        }
-        var (added, exists) = await _netease.AddTrackToPlaylistAsync(playlistId, trackId);
-        if (added) _playlistTrackCache.Remove(MakePlaylistCacheKey(MusicSource.Netease, playlistId, "", 0));
-        return new { ok = added, alreadyExists = exists };
-    }
-
-    private async Task<object> RemoveTrackFromPlaylistAsync(JsonObject p)
-    {
-        var source = string.Equals(GetStr(p, "source"), "QQ", StringComparison.OrdinalIgnoreCase) ? MusicSource.QQ : MusicSource.Netease;
-        long playlistId = GetLong(p, "playlistId");
-        int dirId = GetInt(p, "externalKind");
-        long trackId = GetLong(p, "trackId");
-        bool ok = source == MusicSource.QQ
-            ? await _qq.RemoveTrackFromPlaylistAsync(dirId, playlistId, trackId)
-            : await _netease.RemoveTrackFromPlaylistAsync(playlistId, trackId);
-        if (ok)
-        {
-            if (source == MusicSource.QQ)
-            {
-                foreach (var k in _playlistTrackCache.Keys.Where(k => k.StartsWith("qq_", StringComparison.OrdinalIgnoreCase)).ToList())
-                    _playlistTrackCache.Remove(k);
-            }
-            else
-            {
-                _playlistTrackCache.Remove(MakePlaylistCacheKey(MusicSource.Netease, playlistId, "", 0));
-            }
-        }
-        return new { ok };
     }
 
     private async Task<object> LoadAlbumAsync(JsonObject p)
@@ -2913,6 +2888,8 @@ public sealed partial class PureTuneBridge
         {
             id = t.Id,
             cloudSongId = t.CloudSongId,
+            isSyntheticQqId = t.IsSyntheticQqId,
+            hasCloudCatalogMatch = t.HasCloudCatalogMatch,
             source = t.Source.ToString(),
             externalId = t.ExternalId,
             mediaMid = t.MediaMid,
@@ -2948,6 +2925,8 @@ public sealed partial class PureTuneBridge
         {
             Id = GetLong(o, "id"),
             CloudSongId = GetLong(o, "cloudSongId"),
+            IsSyntheticQqId = GetBool(o, "isSyntheticQqId"),
+            HasCloudCatalogMatch = GetBool(o, "hasCloudCatalogMatch"),
             Source = source,
             ExternalId = GetStr(o, "externalId"),
             MediaMid = GetStr(o, "mediaMid"),

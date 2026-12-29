@@ -17,4 +17,5 @@
     <Compile Include="../../PureTune/Services/ProxyFallbackHttpHandler.cs" Link="Services/ProxyFallbackHttpHandler.cs" />
   </ItemGroup>
   <ItemGroup><Compile Include="../../PureTune/Services/StreamTempStore.cs" Link="Services/StreamTempStore.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../PureTune/Services/PlaylistSongEditor.cs" Link="Production/PlaylistSongEditor.cs" /></ItemGroup>
 </Project>
