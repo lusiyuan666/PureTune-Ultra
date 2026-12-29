@@ -108,6 +108,10 @@ public class AppSettings
     public double SpatialDepth { get; set; } = 0.70;
     public double SpatialClarity { get; set; } = 0.65;
     public bool LoudnessNormEnabled { get; set; } = false;
+    public int GlobalLyricOffsetSteps { get; set; }
+    public Dictionary<string, int> SongLyricOffsetSteps { get; set; } = [];
+    public Dictionary<string, LyricMatch> LyricMatches { get; set; } = [];
+    public bool MatchLocalLyricsOnline { get; set; }
     public bool ShowLyricsTranslation { get; set; } = true;
     public bool ShowLyricsRomaji { get; set; } = false;
 
@@ -136,6 +140,8 @@ public class AppSettings
     {
         var snapshot = (AppSettings)MemberwiseClone();
         snapshot.LastTrack = LastTrack?.Snapshot();
+        snapshot.SongLyricOffsetSteps = new(SongLyricOffsetSteps);
+        snapshot.LyricMatches = new(LyricMatches);
         snapshot.EqBands = DeviceAudioProfile.NormalizeEqBands(EqBands);
         var profilesCopy = new Dictionary<string, DeviceAudioProfile>(StringComparer.OrdinalIgnoreCase);
         if (DeviceAudioProfiles != null)
@@ -308,6 +314,8 @@ public static class AppSettingsService
             {
                 var json = File.ReadAllText(SettingsPath);
                 var loaded = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+            loaded.SongLyricOffsetSteps ??= [];
+            loaded.LyricMatches ??= [];
                 var normalizedProfiles = new Dictionary<string, DeviceAudioProfile>(StringComparer.OrdinalIgnoreCase);
                 if (loaded.DeviceAudioProfiles != null)
                 {

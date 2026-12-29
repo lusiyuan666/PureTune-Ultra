@@ -1,3 +1,4 @@
+import { TimingMenu } from './TimingMenu';
 import { startTitleDrag } from '../windowEvents';
 import {BufferedCover} from './BufferedCover';
 import { MarqueeText } from './MarqueeText';
@@ -260,7 +261,10 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
   // Keep the subtree alive through the entire closing transition.
   const [parked, setParked] = useState(!open);
   useLayoutEffect(() => { if (open) setParked(false); }, [open]);
-  const [controlsHidden, setControlsHidden] = useState(false);
+  const [idle, setControlsHidden] = useState(false);
+  const [timing, setTiming] = useState(false);
+  const controlsHidden = idle && !timing;
+  useEffect(() => setTiming(false), [open, player.track?.source, player.track?.externalId, player.track?.id]);
   const [coverFocus, setCoverFocus] = useState(false);
   const [scrollOffsetY, setScrollOffsetY] = useState(0);
   const [manualScrollActive, setManualScrollActive] = useState(false);
@@ -872,6 +876,11 @@ export const LyricsOverlay: React.FC<LyricsOverlayProps> = ({
           >
             <ChevronDown className="size-[13px]" /> 收起歌词
           </button>
+          {track && <div className="relative">
+            <button className="rounded-full h-[30px] px-3 bg-white/10 hover:bg-white/20 text-xs"
+              aria-expanded={timing} onClick={() => setTiming(v => !v)}>校时与匹配</button>
+            {timing && <TimingMenu track={track} onClose={() => setTiming(false)} />}
+          </div>}
           <button
             onClick={() => onUpdateSettings({ desktopLyricsVisible: !settings.desktopLyricsVisible })}
             className={`px-3 h-[30px] rounded-full text-[12px] transition-colors cursor-pointer ${

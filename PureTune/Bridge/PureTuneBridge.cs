@@ -13,7 +13,7 @@ using QRCoder;
 
 namespace CloudLitePlayer.Bridge;
 
-public sealed class PureTuneBridge
+public sealed partial class PureTuneBridge
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -712,6 +712,7 @@ public sealed class PureTuneBridge
                 "local.addFolder" => AddLocalFolder(),
                 "local.removeTrack" => RemoveLocalTrack(GetStr(p, "path")),
                 "local.openLocation" => OpenLocalFileLocation(GetStr(p, "path")),
+                "lyrics.edit" => await EditLyricsAsync(p),
                 "search.run" => await RunSearchAsync(GetStr(p, "keyword"), GetStr(p, "source")),
                 "search.suggest" => await GetSearchSuggestAsync(GetStr(p, "keyword")),
                 "stats.load" => await LoadStatsAsync(),
@@ -2028,18 +2029,21 @@ public sealed class PureTuneBridge
         long version = Interlocked.Increment(ref _sidecarVersion);
         try
         {
+            var selected = _settings.LyricMatches.GetValueOrDefault(LyricTools.Key(track) ?? "");
+            bool online = _settings.MatchLocalLyricsOnline;
+            long matchVersion = _matchVersion;
             var lyricTask = Task.Run(async () =>
             {
-                if (track.Source == MusicSource.Local)
+                if (selected != null)
                 {
-                    string lrcPath = Path.ChangeExtension(track.ExternalId, ".lrc");
-                    if (File.Exists(lrcPath))
-                        return LrcParser.Parse(await File.ReadAllTextAsync(lrcPath), null);
-                    return new List<LyricLine>();
+                    try
+                    {
+                        var lines = await FetchVersionAsync(selected);
+                        if (lines.Count > 0) return lines;
+                    }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
                 }
-                if (track.Source == MusicSource.QQ)
-                    return await _qq.GetLyricsAsync(track.ExternalId, track.Id);
-                return await _netease.GetLyricsAsync(track.CloudSongId > 0 ? track.CloudSongId : track.Id);
+                return await DefaultLyricsAsync(track, online);
             });
 
             var chorusTask = track.Source == MusicSource.Netease && track.Id > 0
@@ -2051,7 +2055,12 @@ public sealed class PureTuneBridge
             await Task.WhenAll(lyricTask, chorusTask, colorTask);
             if (_disposed || version != Interlocked.Read(ref _sidecarVersion) || !SameTrack(_player.CurrentTrack, track)) return;
 
-            _currentLyrics = lyricTask.Result;
+            if (matchVersion == _matchVersion || _timingTrack != key)
+            {
+                _unshiftedLyrics = lyricTask.Result;
+                _timingTrack = key;
+            }
+            _currentLyrics = ApplyTiming(track);
             _lyricCues = LyricCues.Build(_currentLyrics);
             _activeLyricIndex = -1;
             _currentChorus = chorusTask.Result;
