@@ -131,6 +131,7 @@ export interface AppSettingsDto {
   exclusiveMode: boolean;
   desktopLyricsWords?: 'Follow' | 'Smart' | 'Timed' | 'Line';
   desktopLyricsGameMode?: boolean;
+  recheckLogin?: boolean;
   desktopLyricsVisible: boolean;
   desktopLyricsOnMinimize: boolean;
   desktopLyricsClickThrough: boolean;

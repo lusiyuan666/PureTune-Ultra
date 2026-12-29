@@ -564,6 +564,7 @@ public sealed partial class PureTuneBridge
         ++_heartbeatRequest;
         ++_playRequestSeq;
         _disposed = true;
+        ConfigureSessionChecks();
         _spectrumTimer?.Stop();
         try
         {
@@ -776,40 +777,8 @@ public sealed partial class PureTuneBridge
     private async Task<object> BootstrapAsync()
     {
         // 并行刷新双平台已保存登录态
-        var neTask = Task.Run(async () =>
-        {
-            try
-            {
-                if (_netease.HasSavedLoginTicket)
-                {
-                    _neteaseProfile = await _netease.RefreshUserProfileAsync();
-                    if (_neteaseProfile.IsLoggedIn)
-                    {
-                        var plTask = _netease.GetUserPlaylistsAsync(_neteaseProfile.UserId);
-                        var likeTask = _netease.GetLikedSongIdsAsync(_neteaseProfile.UserId);
-                        await Task.WhenAll(plTask, likeTask);
-                        _neteasePlaylists = plTask.Result;
-                        _neteaseLikedIds = likeTask.Result;
-                    }
-                }
-            }
-            catch (Exception ex) { DiagnosticLogger.Warn("Bootstrap", $"NetEase init: {ex.Message}"); }
-        });
-
-        var qqTask = Task.Run(async () =>
-        {
-            try
-            {
-                if (_qq.HasCookie)
-                {
-                    _qqProfileReady = await _qq.LoadProfileAsync();
-                    _qqPlaylists = await _qq.GetUserPlaylistsAsync();
-                }
-            }
-            catch (Exception ex) { DiagnosticLogger.Warn("Bootstrap", $"QQ init: {ex.Message}"); }
-        });
-
-        await Task.WhenAll(neTask, qqTask);
+        await Task.WhenAll(ReloadNeteaseAsync(), ReloadQqAsync());
+        ConfigureSessionChecks();
         await RefreshCollectedAlbumsAsync();
 
         // 恢复上次退出时的完整播放队列与进度秒数（不自动出声）
@@ -859,16 +828,17 @@ public sealed partial class PureTuneBridge
 
     private async Task RefreshCollectedAlbumsAsync()
     {
+        long version = ++_collectionLoadId;
+        var source = _activeSource;
         try
         {
-            if (_activeSource == MusicSource.QQ && _qq.HasCookie)
-                _collectedAlbums = await _qq.GetCollectedAlbumsAsync(40);
-            else if (_activeSource == MusicSource.Netease && _neteaseProfile.IsLoggedIn)
-                _collectedAlbums = await _netease.GetCollectedAlbumsAsync(40);
-            else
-                _collectedAlbums = [];
+            List<AlbumItem> albums = source == MusicSource.QQ && _qq.HasCookie
+                ? await _qq.GetCollectedAlbumsAsync(40)
+                : source == MusicSource.Netease && _neteaseProfile.IsLoggedIn
+                    ? await _netease.GetCollectedAlbumsAsync(40) : [];
+            if (!_disposed && version == _collectionLoadId && source == _activeSource) _collectedAlbums = albums;
         }
-        catch { _collectedAlbums = []; }
+        catch { if (version == _collectionLoadId) _collectedAlbums = []; }
     }
 
     private async Task<object> SwitchSourceAsync(string source)
@@ -884,12 +854,11 @@ public sealed partial class PureTuneBridge
 
         if (target == MusicSource.QQ && _qq.HasCookie && _qqPlaylists.Count == 0)
         {
-            _qqProfileReady = await _qq.LoadProfileAsync();
-            _qqPlaylists = await _qq.GetUserPlaylistsAsync();
+            await ReloadQqAsync();
         }
         else if (target == MusicSource.Netease && _neteaseProfile.IsLoggedIn && _neteasePlaylists.Count == 0)
         {
-            _neteasePlaylists = await _netease.GetUserPlaylistsAsync(_neteaseProfile.UserId);
+            await ReloadNeteaseAsync();
         }
         await RefreshCollectedAlbumsAsync();
 
@@ -924,14 +893,10 @@ public sealed partial class PureTuneBridge
         var (code, msg) = await _netease.CheckQrStatusAsync(key);
         if (code == 803)
         {
-            _neteaseProfile = await _netease.RefreshUserProfileAsync();
-            if (_neteaseProfile.IsLoggedIn)
-            {
-                _neteasePlaylists = await _netease.GetUserPlaylistsAsync(_neteaseProfile.UserId);
-                _neteaseLikedIds = await _netease.GetLikedSongIdsAsync(_neteaseProfile.UserId);
-                if (_activeSource == MusicSource.Netease) await RefreshCollectedAlbumsAsync();
-                PushLibraryUpdated();
-            }
+            ResetLibrary(MusicSource.Netease);
+            await ReloadNeteaseAsync();
+            if (_activeSource == MusicSource.Netease) await RefreshCollectedAlbumsAsync();
+            PushLibraryUpdated();
         }
         return new { code, message = msg, loggedIn = code == 803 };
     }
@@ -941,14 +906,10 @@ public sealed partial class PureTuneBridge
         var (ok, msg) = await _netease.LoginWithCookieAsync(cookie);
         if (ok)
         {
-            _neteaseProfile = await _netease.RefreshUserProfileAsync();
-            if (_neteaseProfile.IsLoggedIn)
-            {
-                _neteasePlaylists = await _netease.GetUserPlaylistsAsync(_neteaseProfile.UserId);
-                _neteaseLikedIds = await _netease.GetLikedSongIdsAsync(_neteaseProfile.UserId);
-                if (_activeSource == MusicSource.Netease) await RefreshCollectedAlbumsAsync();
-                PushLibraryUpdated();
-            }
+            ResetLibrary(MusicSource.Netease);
+            await ReloadNeteaseAsync();
+            if (_activeSource == MusicSource.Netease) await RefreshCollectedAlbumsAsync();
+            PushLibraryUpdated();
         }
         return new { ok, message = msg };
     }
@@ -971,8 +932,10 @@ public sealed partial class PureTuneBridge
         bool loggedIn = state.Status == QqQrStatus.Success;
         if (loggedIn)
         {
-            _qqProfileReady = await _qq.LoadProfileAsync();
-            _qqPlaylists = await _qq.GetUserPlaylistsAsync();
+            var generation = _qq.LoginGeneration;
+            ResetLibrary(MusicSource.QQ);
+            await ReloadQqAsync();
+            loggedIn = _qq.IsCurrentLogin(generation) && _qqProfileReady;
             if (_activeSource == MusicSource.QQ) await RefreshCollectedAlbumsAsync();
             PushLibraryUpdated();
         }
@@ -983,10 +946,12 @@ public sealed partial class PureTuneBridge
     {
         bool saved = _qq.SaveCookieString(cookie);
         if (!saved) return new { ok = false, message = "Cookie 格式无效，请包含 uin 与 qm_keyst" };
-        bool ok = _qqProfileReady = await _qq.LoadProfileAsync();
+        var generation = _qq.LoginGeneration;
+        ResetLibrary(MusicSource.QQ);
+        await ReloadQqAsync();
+        bool ok = _qq.IsCurrentLogin(generation) && _qqProfileReady;
         if (ok)
         {
-            _qqPlaylists = await _qq.GetUserPlaylistsAsync();
             if (_activeSource == MusicSource.QQ) await RefreshCollectedAlbumsAsync();
             PushLibraryUpdated();
         }
@@ -998,28 +963,12 @@ public sealed partial class PureTuneBridge
         if (string.Equals(source, "QQ", StringComparison.OrdinalIgnoreCase))
         {
             _qq.ClearCookie();
-            _qqPlaylists = [];
-            _dailyTrackCache.TryRemove(MusicSource.QQ, out _);
-            foreach (var k in _playlistTrackCache.Keys.Where(k => k.StartsWith("qq_", StringComparison.OrdinalIgnoreCase)).ToList())
-                _playlistTrackCache.Remove(k);
-            foreach (var k in _albumCache.Keys.Where(k => k.StartsWith("qq_", StringComparison.OrdinalIgnoreCase)).ToList())
-                _albumCache.Remove(k);
-            foreach (var k in _artistCache.Keys.Where(k => k.StartsWith("qq_", StringComparison.OrdinalIgnoreCase)).ToList())
-                _artistCache.Remove(k);
+            ResetLibrary(MusicSource.QQ);
         }
         else
         {
             _netease.Logout();
-            _neteaseProfile = new UserProfile();
-            _neteasePlaylists = [];
-            _neteaseLikedIds = [];
-            _dailyTrackCache.TryRemove(MusicSource.Netease, out _);
-            foreach (var k in _playlistTrackCache.Keys.Where(k => k.StartsWith("ne_", StringComparison.OrdinalIgnoreCase)).ToList())
-                _playlistTrackCache.Remove(k);
-            foreach (var k in _albumCache.Keys.Where(k => k.StartsWith("ne_", StringComparison.OrdinalIgnoreCase)).ToList())
-                _albumCache.Remove(k);
-            foreach (var k in _artistCache.Keys.Where(k => k.StartsWith("ne_", StringComparison.OrdinalIgnoreCase)).ToList())
-                _artistCache.Remove(k);
+            ResetLibrary(MusicSource.Netease);
         }
         await RefreshCollectedAlbumsAsync();
         PushLibraryUpdated();
@@ -2429,6 +2378,11 @@ public sealed partial class PureTuneBridge
         }
         if (p["enableLyricBlur"] != null) _settings.EnableLyricBlur = GetBool(p, "enableLyricBlur");
         if (p["enableCoverRhythm"] != null) _settings.EnableCoverRhythm = GetBool(p, "enableCoverRhythm");
+        if (p["recheckLogin"] != null)
+        {
+            _settings.RecheckLogin = GetBool(p, "recheckLogin");
+            ConfigureSessionChecks();
+        }
         if (p["enableLyricsVisualizer"] != null)
         {
             _settings.EnableLyricsVisualizer = GetBool(p, "enableLyricsVisualizer");
@@ -2798,6 +2752,7 @@ public sealed partial class PureTuneBridge
         exclusiveMode = _settings.AudioExclusiveMode,
         desktopLyricsWords = _settings.DesktopLyricsWords,
         desktopLyricsGameMode = _settings.DesktopLyricsGameMode,
+        recheckLogin = _settings.RecheckLogin,
         desktopLyricsVisible = _desktopLyrics is { IsVisible: true },
         desktopLyricsOnMinimize = _settings.DesktopLyricsOnMinimize == true,
         desktopLyricsClickThrough = _settings.DesktopLyricsClickThrough,

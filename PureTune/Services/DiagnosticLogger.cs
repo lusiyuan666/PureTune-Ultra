@@ -28,6 +28,7 @@ public static class DiagnosticLogger
 
     private static void Write(string level, string category, string message)
     {
+        if (AppContext.TryGetSwitch("CloudLitePlayer.DisableDiagnosticLog", out bool disabled) && disabled) return;
         try
         {
             lock (Sync)

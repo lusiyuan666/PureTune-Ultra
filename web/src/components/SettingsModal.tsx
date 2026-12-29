@@ -832,6 +832,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* ── TAB 5: ACCOUNTS ──────────────────────────────────────── */}
             {tab === 'account' && (
               <>
+                <ToggleRow label="自动复核登录状态" desc="唤醒、网络恢复及每半小时检查登录与会员信息，网络异常时保留当前资料"
+                  checked={settings.recheckLogin !== false} onToggle={() => onUpdateSettings({recheckLogin: settings.recheckLogin === false})} />
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col justify-between gap-3">
                     <div className="flex items-center gap-3">

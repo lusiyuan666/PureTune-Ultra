@@ -88,6 +88,7 @@ public class AppSettings
     public int LastPlayMode { get; set; } = 0;
     public AudioQuality Quality { get; set; } = AudioQuality.ExHigh;
     public AudioQuality QQQuality { get; set; } = AudioQuality.ExHigh;
+    public bool RecheckLogin { get; set; } = true;
     // 记忆上次使用的音源账号："Netease" 或 "QQ"
     public string LastMusicSource { get; set; } = "Netease";
     public string PreferredAudioDeviceName { get; set; } = string.Empty;
