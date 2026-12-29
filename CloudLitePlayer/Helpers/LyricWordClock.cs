@@ -101,7 +101,7 @@ public sealed class LyricWordClock
     private void Render(object? sender, EventArgs e) =>
         EnsureRendered(((RenderingEventArgs)e).RenderingTime);
 
-    // Both WPF and the optional HDR overlay must sample the same word position
+    // Both the WPF and embedded HDR paths must sample the same word position
     // even after pause or seek changes the order of Rendering subscriptions.
     internal void EnsureRendered(TimeSpan stamp)
     {

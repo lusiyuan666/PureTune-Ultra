@@ -7,8 +7,8 @@ using Vortice.Mathematics;
 
 namespace CloudLitePlayer.Helpers;
 
-// No screen capture or 4K copies. Keep the WPF scene intact; send only extra
-// linear light to the compositor in small premultiplied scRGB surfaces.
+// DirectComposition belongs to the player HWND. Small premultiplied scRGB
+// surfaces carry full singing glyphs or just the extra light for artwork.
 internal sealed partial class HighlightScene : IDisposable
 {
     private readonly ID3D11Device _device;

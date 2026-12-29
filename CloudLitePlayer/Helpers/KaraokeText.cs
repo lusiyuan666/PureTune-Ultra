@@ -42,7 +42,32 @@ public sealed class KaraokeText : Control
     }
 
     private FormattedText? _layout;
+    private FormattedText? _paintedLayout;
     private Prepared? _singingRuns;
+
+    // A single owner for the singing glyphs. Keep the SDR drawing available
+    // for comparison, occlusion and device loss, but detach its commands while
+    // the HWND's scRGB surface contains the complete ink. Untimed punctuation,
+    // annotations and the outgoing row remain ordinary WPF content.
+    private DrawingGroup? _inkSlot, _sdrInk;
+    internal bool CanEmbedInk => Singing && _paintedLayout != null && _sdrInk != null;
+    internal bool HasEmbeddedInk => _inkSlot is { Children.Count: 0 };
+
+    internal void SetEmbeddedInk(bool embedded)
+    {
+        if (_inkSlot == null || _sdrInk == null || embedded == HasEmbeddedInk) return;
+        if (embedded) _inkSlot.Children.Clear();
+        else _inkSlot.Children.Add(_sdrInk);
+    }
+
+    private DrawingContext OpenSingingInk(DrawingContext target, bool embedded)
+    {
+        _inkSlot = new DrawingGroup();
+        _sdrInk = new DrawingGroup();
+        if (!embedded) _inkSlot.Children.Add(_sdrInk);
+        target.DrawDrawing(_inkSlot);
+        return _sdrInk.Open();
+    }
 
     // Keep the final sung colour until the row has dimmed. Both LRC and
     // time-aligned lines use the same handoff. Only outgoing rows animate.
@@ -110,6 +135,8 @@ public sealed class KaraokeText : Control
         Focusable = false;
         DataContextChanged += (_, _) =>
         {
+            SetEmbeddedInk(false);
+            _paintedLayout = null;
             ResetExitInk();
             _singingRuns = null;
             InvalidateMeasure();
@@ -127,7 +154,7 @@ public sealed class KaraokeText : Control
     {
         base.OnDpiChanged(oldDpi, newDpi);
         if (Clock?.Next is { } next && next.Layout == _layout) Clock.Next = null;
-        _layout = null;
+        _layout = _paintedLayout = null;
         InvalidateMeasure();
         InvalidateVisual();
     }
@@ -150,6 +177,10 @@ public sealed class KaraokeText : Control
 
     protected override void OnRender(DrawingContext dc)
     {
+        bool embedded = HasEmbeddedInk;
+        _inkSlot = _sdrInk = null;
+        var previousLayout = _paintedLayout;
+        _paintedLayout = Singing ? _layout : null;
         if (Singing)
         {
             ResetExitInk();
@@ -168,7 +199,9 @@ public sealed class KaraokeText : Control
                     SetRestingInk(_layout);
                     // Preserve each last baseline through the outgoing fade. Recycled
                     // or reflowed rows must never inherit another line's transforms.
-                    if (outgoing?.Layout == _layout && IsVisible && IsLoaded)
+                    if (outgoing != null && outgoing.Layout == previousLayout &&
+                        previousLayout.Width == _layout.Width && previousLayout.Height == _layout.Height &&
+                        IsVisible && IsLoaded)
                     {
                         foreach (var item in outgoing.StaticParts) dc.DrawDrawing(item);
                         foreach (var (run, slice) in outgoing.Parts)
@@ -189,7 +222,12 @@ public sealed class KaraokeText : Control
                         return;
                     }
                 }
-                dc.DrawText(_layout, new Point());
+                if (Singing)
+                {
+                    using var ink = OpenSingingInk(dc, embedded);
+                    ink.DrawText(_layout, new Point());
+                }
+                else dc.DrawText(_layout, new Point());
             }
             return;
         }
@@ -199,22 +237,26 @@ public sealed class KaraokeText : Control
         else Clock.Next = null;
         _singingRuns = ready;
         foreach (var item in ready.StaticParts) dc.DrawDrawing(item);
+        using var paint = OpenSingingInk(dc, embedded);
         foreach (var (run, slice) in ready.Parts)
         {
             var lit = (Highlight as SolidColorBrush)?.Color ?? (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             var dim = (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             slice.Ink.GradientStops[0].Color = lit;
             slice.Ink.GradientStops[1].Color = Color.FromArgb(119, dim.R, dim.G, dim.B);
-            dc.PushTransform(slice.Motion);
-            dc.DrawGlyphRun(slice.Ink, run);
-            dc.Pop();
+            paint.PushTransform(slice.Motion);
+            paint.DrawGlyphRun(slice.Ink, run);
+            paint.Pop();
         }
         if (IsVisible) Clock.Attach(this);
     }
 
     // The HDR pass consumes this exact shaped layout, including wrapped and fallback runs.
     internal Prepared? HighlightRuns => _singingRuns;
-    internal FormattedText? HighlightLayout => _layout;
+    // A width change may remeasure a short line without changing its desired
+    // size. WPF then retains its drawing and never calls OnRender. Consume
+    // the layout that actually produced the runs, until a replacement draws.
+    internal FormattedText? HighlightLayout => _paintedLayout ?? _layout;
     internal double HighlightPosition => _lastPosition;
 
     internal sealed class Prepared(FormattedText layout)

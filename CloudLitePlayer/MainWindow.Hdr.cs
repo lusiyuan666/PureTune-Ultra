@@ -235,7 +235,7 @@ public partial class MainWindow
             // highlights too. A popup HWND already occludes the composition.
             if (SettingsOverlay.IsVisible || LoginOverlay.IsVisible || WhatsNewOverlay.IsVisible ||
                 ArtistBioOverlay.IsVisible || RoamPrompt.IsVisible || HdrCompareButton.IsPressed ||
-                QueueOverlay.IsVisible || QualityCard.IsVisible || _inSizeMove)
+                QueueOverlay.IsVisible || QualityCard.IsVisible)
             {
                 _hdrRenderer.Hide();
                 return;
@@ -272,11 +272,10 @@ public partial class MainWindow
                     }
                 }
             }
-            // The base glyph passes through an SDR opacity blend. Ease its
-            // additive light in early so even the opening frames gain contrast.
-            float lyricFade = 1 - (1 - fade) * (1 - fade);
+            // The glyphs and their light share one HWND-local transform and
+            // opacity. Native movement of that HWND needs no screen offset.
             _hdrRenderer.Render(BigCoverContainer, artReady ? BigCoverImage.Source : null,
-                BigCoverClip.RadiusX, active, lyricFade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity, fade);
+                BigCoverClip.RadiusX, active, fade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity, fade);
         }
         catch (Exception error) { FailHdr(error); }
     }

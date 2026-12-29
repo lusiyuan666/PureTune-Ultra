@@ -7,14 +7,17 @@ using static CloudLitePlayer.Helpers.HighlightScene;
 
 namespace CloudLitePlayer.Helpers;
 
-// WPF remains the source of layout, coverage and motion. HDR contributes
-// additive light (alpha zero), so it never replaces the glass or the SDR base.
+// WPF shapes the line and advances its word clock. The singing runs are drawn
+// once in the window's FP16 tree, including the unlit tail and stroke coverage.
+// Only artwork uses additive light over its original WPF image.
 internal sealed class HdrHighlights : IDisposable
 {
     private readonly HighlightScene _scene;
     private readonly Window _window;
     private readonly double _dpi;
     private float _lyricLight, _coverLight, _broadLight;
+    private float _paperWhite;
+    private KaraokeText? _owner;
     private float _lyricFrom, _coverFrom;
     private long _gainChanged;
     private object? _nextLine;
@@ -32,7 +35,7 @@ internal sealed class HdrHighlights : IDisposable
     private Color _accent;
     private readonly List<Ink> _ink = [];
     internal bool HasCover => _scene.IsVisible && _art != null;
-    internal bool HasLyric => _scene.IsVisible && _ink.Any(i => i.Visible);
+    internal bool HasLyric => _scene.IsVisible && _owner is { HasEmbeddedInk: true };
 
     // Relative to the current Windows SDR white, in linear scRGB (80 nits/unit).
     // Keep the old 101–150% cover range for saved profiles, bounded by the panel.
@@ -68,15 +71,15 @@ internal sealed class HdrHighlights : IDisposable
         float nextBroad = screen.FullFrame > screen.PaperWhite
             ? (float)((screen.FullFrame - screen.PaperWhite) / 80) : nextCover * .45f;
         nextBroad = Math.Min(nextBroad, nextCover * .65f);
-        if (!initial && (_lyricLight, _coverLight, _broadLight) == (nextLyric, nextCover, nextBroad)) return;
+        float white = (float)(screen.PaperWhite / 80);
+        if (!initial && (_lyricLight, _coverLight, _broadLight, _paperWhite) ==
+            (nextLyric, nextCover, nextBroad, white)) return;
+        _paperWhite = white;
         _lyricFrom = initial || nextLyric <= _lyricLight ? 1 : _lyricLight / nextLyric;
         _coverFrom = initial || nextCover <= _coverLight ? 1 : _coverLight / nextCover;
         _gainChanged = Environment.TickCount64;
-        if (nextLyric != _lyricLight)
-        {
-            HdrInk.Fill(_coverage, nextLyric);
-            foreach (var ink in _ink) ink.InvalidateGain();
-        }
+        HdrInk.Fill(_coverage, nextLyric);
+        foreach (var ink in _ink) ink.InvalidateGain();
         _lyricLight = nextLyric;
         if (nextLyric == 0) PrepareNext(null);
         _coverLight = nextCover;
@@ -206,23 +209,30 @@ internal sealed class HdrHighlights : IDisposable
         }
     }
 
-    private void UpdateLyric(KaraokeText? text, float opacity)
+    private void ChangeOwner(KaraokeText? text)
     {
-        if (opacity <= 0 || _lyricLight == 0 || text is not { Singing: true, IsVisible: true,
+        if (_owner != text) _owner?.SetEmbeddedInk(false);
+        _owner = text;
+        text?.SetEmbeddedInk(true);
+    }
+
+    private KaraokeText? UpdateLyric(KaraokeText? text, float opacity, float gain)
+    {
+        if (opacity <= 0 || _lyricLight == 0 || text is not { CanEmbedInk: true, IsVisible: true,
             HighlightLayout: { } layout, Highlight: SolidColorBrush accent } ||
             !text.IsArrangeValid || !text.IsMeasureValid)
         {
             ClearLine();
-            return;
+            return null;
         }
 
         var transform = ToWindow(text);
         // The transform already tracks the active line's 0.92 -> 1 focus
         // animation. Scaling its light again would delay the first syllable.
-        if (accent.Color.ScA < .95f)
+        if (accent.Color.ScA < .95f || accent.Opacity < 1)
         {
             ClearLine();
-            return;
+            return null;
         }
         var parts = text.HighlightRuns;
         // OnRender may still be shaping the new syllables. Never substitute
@@ -231,7 +241,7 @@ internal sealed class HdrHighlights : IDisposable
             (parts == null || parts.Layout != layout || parts.Parts.Count == 0))
         {
             ClearLine();
-            return;
+            return null;
         }
         object key = (object?)parts ?? layout;
         if (_line != key || _accent != accent.Color)
@@ -258,7 +268,14 @@ internal sealed class HdrHighlights : IDisposable
             else
                 _ink.Add(new Ink(new Rect(0, 0, layout.Width, layout.Height), null, null));
         }
-        foreach (var ink in _ink) ink.Update(this, layout, transform, text.HighlightPosition, opacity);
+        foreach (var ink in _ink)
+        {
+            if (ink.Update(this, layout, transform, text.HighlightPosition, opacity, gain)) continue;
+            // Never hide part of a WPF row if any run could not be prepared.
+            ClearLine();
+            return null;
+        }
+        return _ink.Count == 0 ? null : text;
     }
 
     private sealed class Ink(Rect bounds, GlyphRun? run, KaraokeText.Slice? slice)
@@ -268,9 +285,8 @@ internal sealed class HdrHighlights : IDisposable
         private float _phaseX, _phaseY;
         private byte[] _mask = [];
         private Half[] _rgba = [];
-        private float _edge = float.NaN;
+        private float _edge = float.NaN, _gain;
         internal void InvalidateGain() => _edge = float.NaN;
-        internal bool Visible => _tile != null;
 
         internal void Clear()
         {
@@ -304,13 +320,9 @@ internal sealed class HdrHighlights : IDisposable
             return true;
         }
 
-        internal void Update(HdrHighlights owner, FormattedText layout, Matrix3x2 matrix, double ms, float opacity)
+        internal bool Update(HdrHighlights owner, FormattedText layout, Matrix3x2 matrix,
+            double ms, float opacity, float gain)
         {
-            if (slice?.IsUnsung(ms) == true)
-            {
-                if (_tile != null) Clear();
-                return;
-            }
             double scale = owner._dpi;
             float lift = (float)((slice?.Motion.Y ?? 0) * scale);
             if (_tile == null)
@@ -319,30 +331,45 @@ internal sealed class HdrHighlights : IDisposable
                 // transform below carries any residual motion (including lift).
                 if (_mask.Length == 0 && !Rasterize(layout, scale,
                     matrix.M31 - MathF.Round(matrix.M31),
-                    matrix.M32 + lift - MathF.Round(matrix.M32 + lift))) return;
+                    matrix.M32 + lift - MathF.Round(matrix.M32 + lift))) return false;
                 _tile = new Tile(owner._scene, _w, _h);
             }
 
             var offset = Matrix3x2.CreateTranslation(_x - _phaseX, _y + lift - _phaseY);
             _tile.Move(offset * matrix);
             _tile.SetOpacity(opacity);
-            float edge = slice == null ? _w + 1 : (float)(slice.Ink.EndPoint.X * scale - _x + _phaseX);
-            if (edge == _edge) return;
-            _edge = edge;
             float feather = slice == null ? 1 : Math.Max(1, (float)((slice.Ink.EndPoint.X - slice.Ink.StartPoint.X) * scale));
+            // Clamp both ends so the rest of a long line can stay GPU-resident.
+            float edge = slice == null ? _w + feather : slice.IsUnsung(ms) ? 0 :
+                Math.Clamp((float)(slice.Ink.EndPoint.X * scale - _x + _phaseX), 0, _w + feather);
+            if (edge == _edge && _gain == gain) return true;
+            _edge = edge;
+            _gain = gain;
             var c = owner._accent;
+            var dim = slice?.Ink.GradientStops[1].Color ?? c;
+            // For plain lines DrawText already includes the brush alpha in A.
+            float litAlpha = slice == null ? 1 : c.ScA;
+            var lit = new Vector3(c.ScR, c.ScG, c.ScB) * litAlpha;
+            var rest = new Vector3(dim.ScR, dim.ScG, dim.ScB) * dim.ScA;
             for (int x = 0; x < _w; x++)
             {
-                float level = owner._lyricLight * Smooth((edge - x - .5f) / feather);
+                float t = Math.Clamp((edge - x - .5f) / feather, 0, 1);
+                float level = gain * Smooth(t);
+                var paper = Vector3.Lerp(rest, lit, t) * owner._paperWhite;
+                float alpha = dim.ScA + (litAlpha - dim.ScA) * t;
                 for (int i = x * 4; i < _mask.Length; i += _w * 4)
                 {
-                    float value = level * owner._coverage[_mask[i]];
-                    _rgba[i] = (Half)(value * c.ScR);
-                    _rgba[i+1] = (Half)(value * c.ScG);
-                    _rgba[i+2] = (Half)(value * c.ScB);
+                    float coverage = _mask[i+3] / 255f;
+                    if (coverage == 0) continue;
+                    var color = paper * coverage + lit * (level * owner._coverage[_mask[i]]);
+                    _rgba[i] = (Half)color.X;
+                    _rgba[i+1] = (Half)color.Y;
+                    _rgba[i+2] = (Half)color.Z;
+                    _rgba[i+3] = (Half)(coverage * alpha);
                 }
             }
             _tile.Paint(_rgba);
+            return true;
         }
     }
 
@@ -354,9 +381,10 @@ internal sealed class HdrHighlights : IDisposable
         float progress = Smooth((Environment.TickCount64 - _gainChanged) / 180f);
         float coverGain = _coverLight + (_broadLight - _coverLight) * _brightArea;
         _art?.SetOpacity(coverOpacity * (coverGain / _coverScale) * (_coverFrom + (1 - _coverFrom) * progress));
-        UpdateLyric(text, lyricOpacity * (_lyricFrom + (1 - _lyricFrom) * progress));
+        var ready = UpdateLyric(text, lyricOpacity, _lyricLight * (_lyricFrom + (1 - _lyricFrom) * progress));
         _scene.SetVisible(true);
         _scene.Commit();
+        ChangeOwner(ready);
     }
 
     internal void Hide()
@@ -365,6 +393,7 @@ internal sealed class HdrHighlights : IDisposable
         // new positions and any new song before making them visible again.
         _scene.SetVisible(false);
         _scene.Commit();
+        ChangeOwner(null);
     }
 
     private void ClearCover()
@@ -384,6 +413,7 @@ internal sealed class HdrHighlights : IDisposable
 
     public void Dispose()
     {
+        ChangeOwner(null);
         ClearCover();
         ClearLine();
         _scene.Dispose();

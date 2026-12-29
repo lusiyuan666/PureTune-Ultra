@@ -76,7 +76,13 @@ internal static class HdrChecks
         {
             try
             {
-                await new MainWindow().CheckHdrAsync(args.Contains("--demo"), args.Contains("--require-hdr"));
+                var player = new MainWindow();
+                if (args.Contains("--test-layered"))
+                {
+                    player.WindowStyle = WindowStyle.None;
+                    player.AllowsTransparency = true;
+                }
+                await player.CheckHdrAsync(args.Contains("--demo"), args.Contains("--require-hdr"));
                 app.Shutdown(0);
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
@@ -222,7 +228,8 @@ public partial class MainWindow
         _lyrics = phrases.Select((text, i) => new LyricLine
         {
             Time = TimeSpan.FromMilliseconds(i * period), Text = text,
-            Words = text.Select((_, j) => new LyricWord(j, 1, i * period + j * 360, 360)).ToList()
+            Words = i == 1 && !demo ? [] :
+                text.Select((_, j) => new LyricWord(j, 1, i * period + j * 360, 360)).ToList()
         }).ToList();
         _lyricsBound = false;
         OpenLyricsView_Click(this, new RoutedEventArgs());
@@ -239,7 +246,25 @@ public partial class MainWindow
         await Task.Delay(500);
         Check(_activeLyricIndex == 2 && ImmersiveLyricsLayer.IsVisible && ImmersiveLyricsLayer.Opacity == 1 &&
               _hdrRenderer == null, "Initial SDR layout or current lyric missing");
-        // Toggling the additive layer must leave the SDR type and line layout alone.
+        // A WPF-only capture excludes DirectComposition. For a fully timed row
+        // this should contain ink in SDR and no second copy while HDR owns it.
+        KaraokeText CueText(int index) =>
+            LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement row &&
+            FindDescendant<KaraokeText>(row) is { } text ? text : throw new InvalidOperationException("Missing lyric row");
+        static int WpfInk(KaraokeText text)
+        {
+            int w = (int)Math.Ceiling(text.ActualWidth), h = (int)Math.Ceiling(text.ActualHeight);
+            var bitmap = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(text);
+            byte[] pixels = new byte[4 * w * h];
+            bitmap.CopyPixels(pixels, w * 4, 0);
+            int painted = 0;
+            for (int i = 3; i < pixels.Length; i += 4)
+                if (pixels[i] > 0) ++painted;
+            return painted;
+        }
+        int sdrPixels = WpfInk(CueText(2));
+        Check(sdrPixels > 0, "No SDR reference ink");
         (FontWeight Weight, double Size, double Width, double Height, TextHintingMode Hinting) GlyphStyle()
         {
             if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(2) is not FrameworkElement row ||
@@ -317,6 +342,96 @@ public partial class MainWindow
         Console.WriteLine("PASS HDR preserves lyric weight, font size, measured bounds and hinting");
         // The light fades out with the page. The device stays warm for re-entry.
         var warm = _hdrRenderer;
+        if (hdr)
+        {
+            int duplicatePixels = WpfInk(CueText(2));
+            double originalLeft = Left;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            void MoveMessage(int message)
+            {
+                bool handled = false;
+                WndProcHook(hwnd, message, IntPtr.Zero, IntPtr.Zero, ref handled);
+            }
+            int lost = 0, moves = 0;
+            MoveMessage(0x0231); // WM_ENTERSIZEMOVE
+            try
+            {
+                for (int i = 1; i <= 12; ++i)
+                {
+                    MoveMessage(0x0216); // WM_MOVING
+                    Left = originalLeft + 3 * i;
+                    await Task.Delay(24);
+                    if (_hdrRenderer != warm || warm is not { HasCover: true, HasLyric: true }) ++lost;
+                    if (Math.Abs(Left - originalLeft) > 1) ++moves;
+                }
+            }
+            finally
+            {
+                MoveMessage(0x0232); // WM_EXITSIZEMOVE
+                Left = originalLeft;
+            }
+            Console.WriteLine($"SDR pixels={sdrPixels}, second WPF copy={duplicatePixels}, moved={moves}, HDR missing={lost}/12");
+            Check(moves > 0 && lost == 0, "Lost HDR on same-monitor move");
+            Check(duplicatePixels == 0, "Duplicate SDR karaoke under HDR");
+            await Task.Delay(200);
+            Check(_hdrRenderer == warm && warm?.HasLyric == true, "Moving recreated the HDR scene");
+            double originalWidth = Width;
+            MoveMessage(0x0231);
+            try
+            {
+                MoveMessage(0x0214); // WM_SIZING
+                for (int i = 1; i <= 4; ++i)
+                {
+                    Width = originalWidth + i * 12;
+                    await Task.Delay(64);
+                    var row = CueText(2);
+                    int pixels = WpfInk(row);
+                    Check(_hdrRenderer == warm && warm?.HasLyric == true && pixels == 0,
+                        $"Resize {i}: scene={_hdrRenderer == warm} HDR={warm?.HasLyric} WPF={pixels} " +
+                        $"active={row.Singing} layout={row.HighlightRuns?.Layout == row.HighlightLayout} " +
+                        $"valid={row.IsMeasureValid}/{row.IsArrangeValid} embedded={row.HasEmbeddedInk}");
+                }
+            }
+            finally
+            {
+                MoveMessage(0x0232);
+                Width = originalWidth;
+            }
+            Console.WriteLine("PASS live resize and move without recreating the HDR scene");
+
+            // Exercise the ownership handoff while both row transforms are
+            // moving. WPF is still responsible for the outgoing, fading line.
+            await Task.Delay(200);
+            int sampled = 0, dual = 0, unowned = 0;
+            void SampleOwner(object? sender, EventArgs args)
+            {
+                ++sampled;
+                for (int i = 1; i <= 3; ++i)
+                {
+                    var row = CueText(i);
+                    if (i != _activeLyricIndex && row.HasEmbeddedInk) ++dual;
+                    if (i == _activeLyricIndex && (!row.HasEmbeddedInk || _hdrRenderer?.HasLyric != true)) ++unowned;
+                }
+            }
+            CompositionTarget.Rendering += SampleOwner;
+            try
+            {
+                foreach (int index in new[] { 3, 2, 1, 2, 3, 2, 1, 2 })
+                {
+                    Frame(index * period + 360);
+                    await Task.Delay(100);
+                    Check(_activeLyricIndex == index && CueText(index).HasEmbeddedInk &&
+                        WpfInk(CueText(index)) == 0, $"Dual or missing glyphs on cue {index}");
+                    Frame(index * period + 20);
+                    await Task.Delay(40);
+                }
+            }
+            finally { CompositionTarget.Rendering -= SampleOwner; }
+            Console.WriteLine($"Handoffs frames={sampled}, stale={dual}, unowned={unowned}");
+            Check(sampled > 0 && dual == 0 && unowned == 0, "Stale or unowned cue during transition");
+            Frame(2 * period + 1900);
+            await Task.Delay(400);
+        }
         HdrBaseSlider.Value = 85;
         await Verify(70, 38);
         Check(_hdrBase == (hdr ? 85 : 100) && _hdrRenderer == warm, "SDR base influenced HDR scene");
@@ -327,6 +442,7 @@ public partial class MainWindow
             Check(_hdrBase == 100 && ShellBaseTone.Visibility == Visibility.Collapsed, "Comparison left a tint");
             await Task.Delay(80);
             Check(warm is { HasLyric: false, HasCover: false }, "Comparison left scene visible");
+            Check(WpfInk(CueText(2)) > 0, "Comparison lost the SDR lyric");
             pressed.SetValue(HdrCompareButton, false);
             Check(_hdrRenderer == warm && _hdrBase == 85, "Comparison did not restore the scene");
             // Exercise a display update through the production handler, without
@@ -334,6 +450,7 @@ public partial class MainWindow
             ApplyHdrDisplay(HdrDisplay.FromPq(200, 1000, 500));
             Check(_hdrRenderer == warm && _hdrBase == 85, "White-level change rebuilt the device");
             ApplyHdrDisplay(new(false, 80, 80, "SDR"));
+            Check(WpfInk(CueText(2)) > 0, "SDR transition blanked the current lyric");
             Check(_hdrBase == 100 && _hdrRenderer == null && !_hdrAttached && !HdrCompareButton.IsVisible,
                 "SDR left HDR content active");
             ApplyHdrDisplay(screen);
@@ -471,6 +588,7 @@ public partial class MainWindow
         await Verify(0, 0);
         Check(_hdrRenderer == null && !_hdrAttached, "Zero-strength highlighter still rendering");
         await Verify(0, 150);
+        Check(WpfInk(CueText(2)) > 0, "Cover-only HDR hid the lyric");
         await Verify(100, 0);
         Check(HdrLyricPeaks.Children.Count == 8, "Missing lyric signal options");
         foreach (System.Windows.Controls.RadioButton choice in HdrLyricPeaks.Children)
@@ -481,11 +599,12 @@ public partial class MainWindow
         }
         ((System.Windows.Controls.RadioButton)HdrLyricPeaks.Children[0]).IsChecked = true;
         await Verify(100, 0);
-        if (hdr) Check(HighlightScene.ArtVerified && HighlightScene.TextVerified,
+        if (hdr) Check(HighlightScene.ArtVerified && HighlightScene.TextVerified && HighlightScene.TailVerified,
             "Missing GPU verification for cover or lyric");
         ChkHdrHighlights.IsChecked = false;
         await Verify(100, 0);
         Check(_hdrRenderer == null && BigCoverImage.Source == cover && _lyrics[2].IsActive, "SDR restore failed");
+        Check(WpfInk(CueText(2)) > 0, "Renderer disposal did not restore SDR ink");
         ChkHdrHighlights.IsChecked = true;
         HdrLyricBoostSlider.Value = 38;
         HdrCoverBoostSlider.Value = 49;

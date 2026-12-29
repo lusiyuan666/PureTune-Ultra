@@ -6,14 +6,24 @@ namespace CloudLitePlayer.Helpers;
 
 internal sealed partial class HighlightScene
 {
-    internal static bool VerifyPixels, ArtVerified, TextVerified;
+    internal static bool VerifyPixels, ArtVerified, TextVerified, TailVerified;
 
     // Read only our own just-written box, before EndDraw. Never capture the screen.
     partial void VerifyUpload(ID3D11Texture2D texture, Box box, Half[] pixels, int width, int height)
     {
         if (!VerifyPixels) return;
-        bool art = width >= 160 && width == height;
-        if ((art ? ArtVerified : TextVerified) || pixels.Max() <= (Half)0) return;
+        if (ArtVerified && TextVerified && TailVerified) return;
+        float alpha = 0;
+        for (int i = 3; i < pixels.Length; i += 4)
+        {
+            float a = (float)pixels[i];
+            if (!(a >= 0 && a <= 1)) throw new InvalidOperationException("Invalid FP16 alpha");
+            alpha = Math.Max(a, alpha);
+        }
+        bool art = alpha == 0;
+        bool tail = alpha > 0 && Math.Abs(alpha - 119 / 255f) < .001f;
+        if ((art ? ArtVerified : tail ? TailVerified : TextVerified) ||
+            (!art && !tail && alpha < .99f) || pixels.Max() <= (Half)0) return;
         var desc = new Texture2DDescription
         {
             Width = (uint)width, Height = (uint)height, Format = Vortice.DXGI.Format.R16G16B16A16_Float,
@@ -34,8 +44,9 @@ internal sealed partial class HighlightScene
             }
         }
         finally { _context.Unmap(copy, 0); }
-        Console.WriteLine($"FP16 {(art ? "cover" : "lyric")} {width}x{height} peak +{pixels.Max()} scRGB");
+        Console.WriteLine($"FP16 {(art ? "cover" : tail ? "tail" : "lyric")} {width}x{height} peak={pixels.Max()} scRGB alpha={alpha:F3}");
         if (art) ArtVerified = true;
+        else if (tail) TailVerified = true;
         else TextVerified = true;
     }
 }

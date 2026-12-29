@@ -1,7 +1,7 @@
 namespace CloudLitePlayer.Helpers;
 
-// WPF already paints the antialiased SDR glyph. Only modulate the extra
-// light. A fixed fraction of a 3000-nit signal can turn a faint edge into
+// Protect only the extra light, preserving antialiasing on the base ink.
+// A fixed fraction of a 3000-nit signal can turn a faint edge into
 // a second bright stroke, particularly on thin text.
 internal static class HdrInk
 {
