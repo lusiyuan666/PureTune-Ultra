@@ -129,6 +129,8 @@ export interface AppSettingsDto {
   spatialClarity: number;
   loudnessNormEnabled: boolean;
   exclusiveMode: boolean;
+  desktopLyricsWords?: 'Follow' | 'Smart' | 'Timed' | 'Line';
+  desktopLyricsGameMode?: boolean;
   desktopLyricsVisible: boolean;
   desktopLyricsOnMinimize: boolean;
   desktopLyricsClickThrough: boolean;

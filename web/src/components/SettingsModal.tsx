@@ -438,6 +438,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onToggle={() => onUpdateSettings({ showLyricsRomaji: !settings.showLyricsRomaji })}
                   />
                   <ToggleRow
+                    label="游戏静态单行"
+                    desc="仅换行，强制置顶和鼠标穿透，适合无边框窗口。独占全屏可能无法显示。"
+                    checked={!!settings.desktopLyricsGameMode}
+                    onToggle={() => onUpdateSettings({ desktopLyricsGameMode: !settings.desktopLyricsGameMode })}
+                  />
+                  <label className="flex items-center justify-between gap-3 py-3 text-sm">
+                    桌面歌词高亮
+                    <select className="rounded-lg p-2 bg-[var(--bg-surface)]" value={settings.desktopLyricsWords ?? 'Line'}
+                      disabled={settings.desktopLyricsGameMode}
+                      onChange={e => onUpdateSettings({ desktopLyricsWords: e.target.value as AppSettingsDto['desktopLyricsWords'] })}>
+                      <option value="Line">整句</option><option value="Timed">仅真实逐字</option>
+                      <option value="Smart">智能逐字</option><option value="Follow">跟随歌词页</option>
+                    </select>
+                  </label>
+                  <ToggleRow
                     label="开启桌面悬浮歌词"
                     checked={settings.desktopLyricsVisible}
                     onToggle={() => onUpdateSettings({ desktopLyricsVisible: !settings.desktopLyricsVisible })}

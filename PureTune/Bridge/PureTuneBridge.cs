@@ -199,16 +199,16 @@ public sealed partial class PureTuneBridge
             _settings.DesktopLyricsLeft,
             _settings.DesktopLyricsTop,
             _settings.ShowLyricsTranslation,
-            _settings.DesktopLyricsClickThrough);
+            _settings.DesktopLyricsClickThrough, _settings.DesktopLyricsGameMode);
         win.SetTopmost(_settings.DesktopLyricsTopmost);
         win.SetImmersiveFade(_settings.DesktopLyricsImmersiveFade);
-        win.SetWordByWordEnabled(_settings.EnableWordByWordLyrics);
+        win.SetWordByWordEnabled(false); // A single painter owns the desktop word effects.
         win.SetRomajiState(_settings.ShowLyricsRomaji, _currentLyrics.Any(l => l.HasRomaji));
     }
 
     public void SaveDesktopLyricsConfig(DesktopLyricsWindow.DesktopLyricsConfig cfg)
     {
-        _settings.DesktopLyricsStyle = cfg.Style;
+        if (!_settings.DesktopLyricsGameMode) _settings.DesktopLyricsStyle = cfg.Style;
         _settings.DesktopLyricsFontSize = cfg.ClassicFontSize;
         _settings.DesktopLyricsImmersiveFontSize = cfg.ImmersiveFontSize;
         _settings.DesktopLyricsOpacity = cfg.Opacity;
@@ -541,6 +541,9 @@ public sealed partial class PureTuneBridge
     public void OnDesktopLyricsShown()
     {
         SyncForegroundLyricsCadence();
+        if (_activeLyricIndex >= 0 && _activeLyricIndex < _currentLyrics.Count)
+            _desktopLyrics?.UpdateActiveLine(_activeLyricIndex, _currentLyrics[_activeLyricIndex]);
+        PostEvent("settings.updated", BuildSettingsDto());
         if (_sidecarDeferredWhileHidden && _player.CurrentTrack is { } cur)
         {
             _sidecarDeferredWhileHidden = false;
@@ -2209,7 +2212,11 @@ public sealed partial class PureTuneBridge
             _desktopLyrics?.UpdateActiveLine(idx, idx >= 0 && idx < _currentLyrics.Count ? _currentLyrics[idx] : null);
         }
         if (_desktopLyrics is { IsVisible: true })
+        {
             _desktopLyrics.UpdatePlaybackPosition(pos);
+            _desktopLyrics.UpdateWords(idx >= 0 && idx < lines.Count ? lines[idx] : null,
+                pos, _settings.DesktopLyricsWords, _settings.EnableWordByWordLyrics);
+        }
     }
 
     // ─── Controls / Audio / Settings RPCs ───────────────────────────────────
@@ -2440,7 +2447,7 @@ public sealed partial class PureTuneBridge
         if (p["enableWordByWordLyrics"] != null)
         {
             _settings.EnableWordByWordLyrics = GetBool(p, "enableWordByWordLyrics");
-            _ = _dispatcher.BeginInvoke(() => _desktopLyrics?.SetWordByWordEnabled(_settings.EnableWordByWordLyrics));
+
         }
         if (p["autoHideImmersiveControls"] != null) _settings.AutoHideImmersiveControls = GetBool(p, "autoHideImmersiveControls");
         if (p["autoHideOnCoverFocusPage"] != null) _settings.AutoHideOnCoverFocusPage = GetBool(p, "autoHideOnCoverFocusPage");
@@ -2471,10 +2478,29 @@ public sealed partial class PureTuneBridge
             _settings.DesktopLyricsImmersiveFade = GetBool(p, "desktopLyricsImmersiveFade");
             _ = _dispatcher.BeginInvoke(() => _desktopLyrics?.SetImmersiveFade(_settings.DesktopLyricsImmersiveFade));
         }
+        if (p["desktopLyricsWords"] != null)
+            _settings.DesktopLyricsWords = GetStr(p, "desktopLyricsWords") switch
+            {
+                "Follow" or "Smart" or "Timed" => GetStr(p, "desktopLyricsWords"),
+                _ => "Line"
+            };
+        if (p["desktopLyricsGameMode"] != null)
+        {
+            _settings.DesktopLyricsGameMode = GetBool(p, "desktopLyricsGameMode");
+            if (_desktopLyrics is { } win)
+            {
+                ApplyDesktopLyricsSavedConfig(win);
+                if (win.IsVisible)
+                {
+                    AttachDesktopLyrics(win);
+                    OnDesktopLyricsShown();
+                }
+            }
+        }
         if (p["desktopLyricsVisible"] != null)
         {
             bool show = GetBool(p, "desktopLyricsVisible");
-            _ = _dispatcher.BeginInvoke(() => _window.SetDesktopLyricsVisible(show));
+            _window.SetDesktopLyricsVisible(show);
         }
         if (p["enableGlobalHotkeys"] != null) { _settings.EnableGlobalHotkeys = GetBool(p, "enableGlobalHotkeys"); hotkeysTouched = true; }
         if (p["hotkeyPlayPause"] != null) { _settings.HotkeyPlayPause = GetStr(p, "hotkeyPlayPause"); hotkeysTouched = true; }
@@ -2765,6 +2791,8 @@ public sealed partial class PureTuneBridge
         spatialClarity = _settings.SpatialClarity,
         loudnessNormEnabled = _settings.LoudnessNormEnabled,
         exclusiveMode = _settings.AudioExclusiveMode,
+        desktopLyricsWords = _settings.DesktopLyricsWords,
+        desktopLyricsGameMode = _settings.DesktopLyricsGameMode,
         desktopLyricsVisible = _desktopLyrics is { IsVisible: true },
         desktopLyricsOnMinimize = _settings.DesktopLyricsOnMinimize == true,
         desktopLyricsClickThrough = _settings.DesktopLyricsClickThrough,

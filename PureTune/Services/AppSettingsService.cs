@@ -124,6 +124,8 @@ public class AppSettings
     // 桌面歌词“歌词页”模式下是否启用上下歌词渐隐模糊（关闭后完整清晰显示上下全部歌词）
     public bool DesktopLyricsImmersiveFade { get; set; } = true;
     // "Immersive"（歌词页滚动多行模式）或 "Classic"（传统单行模式）
+    public string DesktopLyricsWords { get; set; } = "Line";
+    public bool DesktopLyricsGameMode { get; set; }
     public string DesktopLyricsStyle { get; set; } = "Immersive";
     public double DesktopLyricsFontSize { get; set; } = 26.0;
     public double DesktopLyricsImmersiveFontSize { get; set; } = 22.0;

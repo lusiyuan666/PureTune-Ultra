@@ -14,10 +14,40 @@ using System.Windows.Threading;
 using CloudLitePlayer.Models;
 using Microsoft.Win32;
 
+using System.Windows.Controls;
+
 namespace CloudLitePlayer;
 
 public partial class DesktopLyricsWindow : Window
 {
+    private bool _gameMode;
+    private readonly DesktopWordHighlight _words = new();
+
+    public void UpdateWords(LyricLine? line, TimeSpan position, string mode, bool follow)
+    {
+        if (line == null || !DesktopWordHighlight.Enabled(mode, follow, _gameMode, line))
+        {
+            ClearWords();
+            return;
+        }
+
+        if (!_words.IsAttached)
+        {
+            TextBlock? target = MainLyricText;
+            if (_isImmersiveMode)
+            {
+                if (ImmersiveLyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(_activeIndex)
+                    is not ContentPresenter { IsLoaded: true } presenter) return;
+                target = presenter.ContentTemplate?.FindName("DesktopLineText", presenter) as TextBlock;
+            }
+            if (target == null || !target.IsLoaded || string.IsNullOrEmpty(target.Text)) return;
+            _words.Attach(target, line);
+        }
+        _words.Paint(position);
+    }
+
+    private void ClearWords() => _words.Clear();
+
     public sealed class DesktopLyricItem : INotifyPropertyChanged
     {
         public string Text { get; init; } = string.Empty;
@@ -552,9 +582,11 @@ public partial class DesktopLyricsWindow : Window
         double? left,
         double? top,
         bool showTranslation,
-        bool clickThrough)
+        bool clickThrough,
+        bool gameMode = false)
     {
-        _isImmersiveMode = !string.Equals(style, "Classic", StringComparison.OrdinalIgnoreCase);
+        _gameMode = gameMode;
+        _isImmersiveMode = !_gameMode && !string.Equals(style, "Classic", StringComparison.OrdinalIgnoreCase);
         _classicFontSize = Math.Clamp(classicFontSize, 16.0, 48.0);
         _immersiveFontSize = Math.Clamp(immersiveFontSize, 14.0, 40.0);
         _lyricOpacity = Math.Clamp(opacity, 0.20, 1.0);
@@ -593,6 +625,7 @@ public partial class DesktopLyricsWindow : Window
 
     public void SetClickThrough(bool enabled)
     {
+        enabled |= _gameMode;
         _isClickThrough = enabled;
         IsHitTestVisible = !enabled;
         if (enabled)
@@ -626,6 +659,7 @@ public partial class DesktopLyricsWindow : Window
 
     public void SetTopmost(bool enabled)
     {
+        enabled |= _gameMode;
         _isTopmost = enabled;
         Topmost = enabled;
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -751,6 +785,7 @@ public partial class DesktopLyricsWindow : Window
 
     private void ReleaseHiddenLyrics()
     {
+        ClearWords();
         StopSmoothScroll();
         ResetActiveWordRuns();
         MainLyricTranslate.BeginAnimation(TranslateTransform.YProperty, null);
@@ -806,6 +841,15 @@ public partial class DesktopLyricsWindow : Window
         _activeIndex = -1;
         StopSmoothScroll();
         ResetActiveWordRuns();
+
+        ClearWords();
+        if (_gameMode)
+        {
+            ImmersiveLyricsItemsControl.ItemsSource = null;
+            _items.Clear();
+            GameLyricText.Text = _fallbackTitle;
+            return;
+        }
 
         var built = new List<DesktopLyricItem>(lines.Count);
         var wordsList = new List<LyricWord[]>(lines.Count);
@@ -880,6 +924,12 @@ public partial class DesktopLyricsWindow : Window
 
     public void UpdateActiveLine(int index, LyricLine? line)
     {
+        ClearWords();
+        if (_gameMode)
+        {
+            GameLyricText.Text = line?.Text ?? _fallbackTitle;
+            return;
+        }
         // 1) 更新传统单行模式文本
         if (line == null || string.IsNullOrWhiteSpace(line.Text))
         {
@@ -1228,6 +1278,7 @@ public partial class DesktopLyricsWindow : Window
 
     private void SetClassicDisplayText(string main, string romaji, string trans, bool animate)
     {
+        if (_gameMode) return;
         bool changed = !string.Equals(main, _lastMainText, StringComparison.Ordinal) ||
                        !string.Equals(romaji, _lastRomajiText, StringComparison.Ordinal) ||
                        !string.Equals(trans, _lastTransText, StringComparison.Ordinal);
@@ -1294,6 +1345,15 @@ public partial class DesktopLyricsWindow : Window
 
     private void ApplyModeVisuals()
     {
+        GameLyricPanel.Visibility = _gameMode ? Visibility.Visible : Visibility.Collapsed;
+        MainLyricText.Visibility = _gameMode ? Visibility.Collapsed : Visibility.Visible;
+        if (_gameMode)
+        {
+            MainLyricTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            MainLyricText.BeginAnimation(OpacityProperty, null);
+            RomajiLyricText.Visibility = TransLyricText.Visibility = Visibility.Collapsed;
+            _lastMainText = string.Empty;
+        }
         ImmersiveLyricsContainer.Visibility = _isImmersiveMode ? Visibility.Visible : Visibility.Collapsed;
         ClassicLyricsContainer.Visibility = _isImmersiveMode ? Visibility.Collapsed : Visibility.Visible;
 
@@ -1393,6 +1453,7 @@ public partial class DesktopLyricsWindow : Window
 
     private void EmitConfigChanged()
     {
+        if (_gameMode) return;
         if (_isImmersiveMode)
         {
             _immersiveWidth = Width;
@@ -1508,6 +1569,7 @@ public partial class DesktopLyricsWindow : Window
             _classicHeight = Height;
         }
 
+        ClearWords();
         _isImmersiveMode = !_isImmersiveMode;
         ApplyModeWindowBounds(preserveAnchor: true);
         ApplyModeVisuals();

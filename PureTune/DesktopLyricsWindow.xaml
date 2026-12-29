@@ -313,7 +313,7 @@
                                                     </Style>
                                                 </StackPanel.Style>
                                                 <TextBlock Tag="MainLyric"
-                                                           Text="{Binding Text}"
+                                                           x:Name="DesktopLineText" Text="{Binding Text}"
                                                            FontFamily="SF Pro Display, SF Pro, PingFang SC, 苹方-简, HarmonyOS Sans SC, Segoe UI Variable Display, Noto Sans SC, Microsoft YaHei UI"
                                                            FontSize="{Binding DisplayFontSize}"
                                                            FontWeight="{Binding DisplayFontWeight}"
@@ -375,6 +375,10 @@
                         <StackPanel.Effect>
                             <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="1.5" Direction="270" Opacity="0.74"/>
                         </StackPanel.Effect>
+                        <Viewbox x:Name="GameLyricPanel" Visibility="Collapsed" StretchDirection="DownOnly">
+                            <TextBlock x:Name="GameLyricText" Foreground="White" FontWeight="Bold"
+                                       FontSize="{Binding FontSize, ElementName=MainLyricText}" TextWrapping="NoWrap"/>
+                        </Viewbox>
                         <TextBlock x:Name="MainLyricText"
                                    Text="PureTune"
                                    FontFamily="SF Pro Display, SF Pro, PingFang SC, 苹方-简, HarmonyOS Sans SC, Segoe UI Variable Display, Noto Sans SC, Microsoft YaHei UI"

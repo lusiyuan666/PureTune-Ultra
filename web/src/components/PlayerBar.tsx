@@ -6,6 +6,7 @@ import { resizeCoverUrl } from '../cover';
 import { TransportGlyph } from './TransportGlyph';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Captions,
   Repeat,
   Repeat1,
   Shuffle,
@@ -33,6 +34,8 @@ interface PlayerBarProps {
   onToggleLike: () => void;
   onOpenLyrics: () => void;
   onOpenArtist: (artist: TrackArtist) => void;
+  desktopOpen: boolean;
+  onDesktop: () => void;
   onOpenQueue: () => void;
   onOpenAudioSettings: () => void;
 }
@@ -51,6 +54,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   onToggleLike,
   onOpenLyrics,
   onOpenArtist,
+  desktopOpen, onDesktop,
   onOpenQueue,
   onOpenAudioSettings,
 }) => {
@@ -420,6 +424,11 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
               )}
             </button>
 
+            <button onClick={onDesktop} aria-pressed={desktopOpen} title="桌面歌词"
+              className="w-7 h-7 rounded-lg grid place-items-center hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{color: desktopOpen ? 'var(--accent)' : 'var(--text-secondary)'}}>
+              <Captions size={18} />
+            </button>
             <button
               onClick={onOpenQueue}
               title="播放队列"

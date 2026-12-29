@@ -2050,6 +2050,8 @@ export default function App() {
 
       {/* Bottom Floating Player Bar + 68px Pure-Black Scrim */}
       <PlayerBar
+        desktopOpen={settings.desktopLyricsVisible}
+        onDesktop={() => handleUpdateSettings({desktopLyricsVisible: !settings.desktopLyricsVisible})}
         player={player}
         glassEnabled={glassEnabled}
         onTogglePlay={() => send('player.togglePlay')}
