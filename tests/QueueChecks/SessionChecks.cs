@@ -11,6 +11,8 @@ internal static class SessionChecks
     {
         internal int Requests, Renewals, Playback;
         internal string Account = "123";
+        internal string Nickname = "fixture", LastProfileTicket = "";
+        internal int ProfileCalls;
         internal int Result;
         internal bool NetworkError, WrongId;
         internal TaskCompletionSource? Hold;
@@ -22,11 +24,23 @@ internal static class SessionChecks
                 { Content = new StringContent(JsonSerializer.Serialize(value)) };
             if (NetworkError) throw new HttpRequestException("fixture");
             if (msg.RequestUri!.Host == "music.163.com")
-                return Result == 0 ? Json(new { code = 200, profile = new { userId = 42, nickname = "fixture", vipType = 0 } })
-                    : Json(new { code = Result });
+            {
+                if (msg.RequestUri.AbsolutePath.EndsWith("/account/get")) ProfileCalls++;
+                return Result == 0 ? Json(new { code = 200, profile = new { userId = 42, nickname = Nickname, vipType = 0 } })
+                                   : Json(new { code = Result });
+            }
             using var body = JsonDocument.Parse(await msg.Content!.ReadAsStringAsync(ct));
             var root = body.RootElement;
             string method = root.GetProperty("req_1").GetProperty("method").GetString()!;
+            if (method == "GetHomepageHeader")
+            {
+                LastProfileTicket = root.GetProperty("comm").GetProperty("authst").GetString()!;
+                return Json(new { code = 0, req_1 = new { code = 0, data = new { Info = new
+                {
+                    BaseInfo = new { Name = "fixture", Avatar = "https://example.invalid/avatar" },
+                    NewIconInfo = new { iconlist = Array.Empty<object>() }
+                } } } });
+            }
             if (method == "Login")
             {
                 Interlocked.Increment(ref Renewals);
@@ -57,6 +71,7 @@ internal static class SessionChecks
             var transport = new Reply { Hold = new() };
             using (var qq = new QQMusicApiClient(transport, false, dir))
             {
+                Check(!await qq.LoadProfileAsync() && transport.Requests == 0, "signed-out QQ issued a request");
                 Check(qq.SaveCookieString(first), "could not seed");
                 long login = qq.LoginGeneration;
                 var work = Enumerable.Range(0, 8).Select(_ => qq.TryRefreshSessionAsync(false)).ToArray();
@@ -64,6 +79,8 @@ internal static class SessionChecks
                 transport.Hold.SetResult();
                 Check((await Task.WhenAll(work)).All(v => v) && transport.Renewals == 1, "parallel refresh");
                 Check(qq.LoginGeneration == login && qq.AccountId == "123", "no account switch");
+                Check(await qq.LoadProfileAsync() && transport.LastProfileTicket == "rotated" &&
+                    transport.Renewals == 1, "next QQ request did not use the renewed ticket");
                 var raw = File.ReadAllText(Path.Combine(dir, "qq_cookie.txt"));
                 Check(raw.Contains("rotated") && !raw.Contains("Fixture") &&
                     File.Exists(Path.Combine(dir, "qq_renewal.bin")), "rotate and protect");
@@ -134,7 +151,11 @@ internal static class SessionChecks
             Check((await n.RefreshUserProfileAsync()).UserId == 42 && ne.Requests == count + 1, "no automatic retries when off");
             ne.NetworkError = false;
             n.KeepSignedIn = true;
-            Check((await n.RefreshUserProfileAsync()).IsLoggedIn && !n.LastProfileRefreshTransientError, "reconnect");
+            ne.Nickname = "restored";
+            int before = ne.ProfileCalls;
+            var profile = await n.RefreshUserProfileAsync();
+            Check(profile.IsLoggedIn && !n.LastProfileRefreshTransientError && profile.Nickname == "restored" &&
+                n.CurrentUser.Nickname == "restored" && ne.ProfileCalls > before, "reconnect returned cached profile");
             ne.Result = 301;
             Check(!(await n.RefreshUserProfileAsync()).IsLoggedIn && !n.LastProfileRefreshTransientError, "confirmed expiry");
             ne.NetworkError = true;

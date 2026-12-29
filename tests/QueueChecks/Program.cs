@@ -234,8 +234,14 @@ internal static class QueueChecks
         Console.WriteLine("PASS presentation selection, saved preferences, high DPI and standard override");
     }
 
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Contains("--session-only"))
+        {
+            SessionChecks.Run().GetAwaiter().GetResult();
+            return;
+        }
+
         QueuePersistenceChecks.Run();
         CheckAdvance().GetAwaiter().GetResult();
         CheckPresentation();

@@ -1278,23 +1278,46 @@ public partial class MainWindow : Window
 
     private void RenderUserHeader(UserProfile user)
     {
+        if (!user.IsLoggedIn)
+        {
+            UserNameText.Text = "未登录";
+            UserSubText.Text = "点击扫码登录网易云";
+            LogoutBtn.Visibility = Visibility.Collapsed;
+            ClearUserAvatar();
+            UpdateDiscoverGreeting(null);
+            return;
+        }
         UserNameText.Text = user.Nickname;
         UserSubText.Text = user.VipType > 0 ? "黑胶 VIP" : "网易云音乐";
         LogoutBtn.Visibility = Visibility.Visible;
-        AvatarPlaceholder.Visibility = Visibility.Collapsed;
+        AvatarPlaceholder.Visibility = UserAvatarBrush.ImageSource == null ? Visibility.Visible : Visibility.Collapsed;
         UpdateDiscoverGreeting(user.Nickname);
         UpdateSourceVisuals();
     }
 
-    private async Task LoadUserAvatarAsync(string avatarUrl)
+    private readonly AccountAvatarLoader _accountAvatar = new();
+
+    private Task LoadUserAvatarAsync(string avatarUrl)
     {
         var source = _activeSource;
-        var owner = Account(source);
-        var avatar = await _imageCache.GetImageAsync(avatarUrl, 96);
-        if (avatar != null && _activeSource == source && owner == Account(source))
-        {
-            UserAvatarBrush.ImageSource = avatar;
-        }
+        long owner = source == MusicSource.QQ ? _qq.LoginGeneration : _api.CurrentUser.UserId;
+        return _accountAvatar.LoadAsync(source, owner, avatarUrl,
+            url => _imageCache.GetImageAsync(url, 96),
+            () => !_isReallyExiting && _activeSource == source && (source == MusicSource.QQ
+                ? _qq.HasCookie && owner == _qq.LoginGeneration && avatarUrl == _qq.AvatarUrl
+                : owner == _api.CurrentUser.UserId && owner > 0),
+            image =>
+            {
+                UserAvatarBrush.ImageSource = image;
+                AvatarPlaceholder.Visibility = image == null ? Visibility.Visible : Visibility.Collapsed;
+            });
+    }
+
+    private void ClearUserAvatar()
+    {
+        _accountAvatar.Reset();
+        UserAvatarBrush.ImageSource = null;
+        AvatarPlaceholder.Visibility = Visibility.Visible;
     }
 
     #region User Account & Navigation
@@ -1302,9 +1325,9 @@ public partial class MainWindow : Window
     private async Task ApplyUserProfileAsync(UserProfile user)
     {
         if (_activeSource != MusicSource.Netease || user.UserId != _api.CurrentUser.UserId) return;
+        RenderUserHeader(user);
         if (user.IsLoggedIn)
         {
-            RenderUserHeader(user);
             var avatarTask = LoadUserAvatarAsync(user.AvatarUrl);
             long likeRevision = _neteaseLikeRevision;
             var likedTask = _api.GetLikedSongIdsAsync(user.UserId);
@@ -1353,18 +1376,12 @@ public partial class MainWindow : Window
         }
         else
         {
-            UserNameText.Text = "未登录";
-            UserSubText.Text = "点击扫码登录网易云";
-            LogoutBtn.Visibility = Visibility.Collapsed;
-            AvatarPlaceholder.Visibility = Visibility.Visible;
-            UserAvatarBrush.ImageSource = null;
             _userPlaylists.Clear();
             _collectedAlbums.Clear();
             SyncSidebarPlaylistGroups();
             SyncSidebarAlbumGroup();
             _likedSongIds.Clear();
             SyncLikedFlags(_allTracksInView);
-            UpdateDiscoverGreeting(null);
         }
     }
 
@@ -3394,6 +3411,14 @@ public partial class MainWindow : Window
         await FadeContentAsync(visible: false, offset: 12, milliseconds: 150);
 
         _settings.ActiveSource = source;
+        if (source == MusicSource.Netease)
+        {
+            // 网络不可用时也不能留下上一平台的昵称或头像。
+            var user = _api.CurrentUser;
+            RenderUserHeader(user);
+            if (user.IsLoggedIn) _ = LoadUserAvatarAsync(user.AvatarUrl);
+        }
+        else ClearUserAvatar();
         AppSettingsService.Save(_settings);
         _player.Quality = GetPreferredQuality(source);
         UpdateSourceVisuals();
@@ -3604,7 +3629,7 @@ public partial class MainWindow : Window
                         InvalidateQqAccountState(previousAccount);
                         long login = _qq.LoginGeneration;
                         QQCookieStatusText.Text = useWeChat ? "QQ 音乐（微信）：已登录" : "QQ 音乐：Cookie 已保存";
-                    await _qq.LoadProfileAsync(ct);
+                    await LoadQqProfileForDisplayAsync(ct);
                         ct.ThrowIfCancellationRequested();
                         FinishLogin(login == _qq.LoginGeneration && _qq.HasCookie);
                         return;
@@ -3750,20 +3775,18 @@ public partial class MainWindow : Window
         RenderQQUserHeader(logged);
         if (logged && (!_qq.ProfileSyncedThisSession || string.IsNullOrEmpty(_qq.Nickname) || string.IsNullOrEmpty(_qq.AvatarUrl)))
         {
-            await _qq.LoadProfileAsync();
+            await LoadQqProfileForDisplayAsync();
             if (_activeSource != MusicSource.QQ || !_qq.HasCookie || login != _qq.LoginGeneration) return;
             RenderQQUserHeader(logged);
         }
 
         if (logged && !string.IsNullOrEmpty(_qq.AvatarUrl))
         {
-            AvatarPlaceholder.Visibility = Visibility.Collapsed;
             await LoadUserAvatarAsync(_qq.AvatarUrl);
         }
         else
         {
-            AvatarPlaceholder.Visibility = Visibility.Visible;
-            UserAvatarBrush.ImageSource = null;
+            ClearUserAvatar();
         }
 
         if (_activeSource != MusicSource.QQ || login != _qq.LoginGeneration) return;
@@ -3849,18 +3872,14 @@ public partial class MainWindow : Window
             if (Current() && !string.IsNullOrEmpty(_qq.Nickname))
             {
                 RenderQQUserHeader(true);
-                if (!string.IsNullOrEmpty(_qq.AvatarUrl) && UserAvatarBrush.ImageSource == null)
-                {
-                    AvatarPlaceholder.Visibility = Visibility.Collapsed;
-                    _ = LoadUserAvatarAsync(_qq.AvatarUrl);
-                }
+                _ = LoadUserAvatarAsync(_qq.AvatarUrl);
             }
 
             if (Current()) _ = LoadQQLikedIdsAsync();
         }
         catch (Exception ex)
         {
-            if (!quiet)
+            if (!quiet && Current())
                 ShowToast($"获取 QQ 歌单失败：{ex.Message}");
         }
         finally
@@ -4043,8 +4062,7 @@ public partial class MainWindow : Window
             if (_activeSource == MusicSource.QQ)
             {
                 ClearPlaylistSidebar();
-                AvatarPlaceholder.Visibility = Visibility.Visible;
-                UserAvatarBrush.ImageSource = null;
+                ClearUserAvatar();
             }
         }
     }

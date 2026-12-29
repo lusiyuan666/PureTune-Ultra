@@ -77,7 +77,7 @@ public partial class MainWindow
     {
         try
         {
-            if (source == MusicSource.QQ) await _qq.LoadProfileAsync();
+            if (source == MusicSource.QQ) await LoadQqProfileForDisplayAsync();
             else
             {
                 await _api.RefreshUserProfileAsync();

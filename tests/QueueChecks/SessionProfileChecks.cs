@@ -3,7 +3,9 @@ using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
+using CloudLitePlayer.Models;
 using CloudLitePlayer.Services;
+using ProfileCheck = CloudLitePlayer.Services.QQMusicApiClient.ProfileCheck;
 
 internal static class SessionProfileChecks
 {
@@ -161,6 +163,142 @@ internal static class SessionProfileChecks
         response.Headers.TryAddWithoutValidation("Set-Cookie", "MUSIC_U=stale; Path=/");
         lateNe.SetResult(response);
         Check(!(await refreshing).IsLoggedIn && !ne.HasAccountSession && !File.Exists(path), "NE late profile restored logout");
-        Console.WriteLine($"PASS {checks} identity, profile ordering, membership, QR and cookie isolation checks");
+        await CheckProfileRaces(Directory.CreateDirectory(Path.Combine(root, "profile-races")).FullName, Check);
+        await CheckScanIsolation(Directory.CreateDirectory(Path.Combine(root, "scan-isolation")).FullName, Check);
+        await CheckAvatarAndRetry(Directory.CreateDirectory(Path.Combine(root, "retry")).FullName, Check);
+        Console.WriteLine($"PASS {checks} identity, profile ordering, membership, QR, avatar and retry checks");
+    }
+
+    private static TaskCompletionSource<T> Pending<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static async Task CheckProfileRaces(string dir, Action<bool, string> check)
+    {
+        var reply = new Reply();
+        using var qq = new QQMusicApiClient(reply, false, dir);
+        foreach (var pair in new[] { "wxuin=11223;uin=45678", "uin=45678;wxuin=11223" })
+        {
+            check(qq.SaveCookieString(pair + ";qm_keyst=fixture") && qq.AccountId == "11223", "identity depended on cookie order");
+            using var reopened = new QQMusicApiClient(new Reply(), true, dir);
+            check(reopened.AccountId == "11223", "identity changed after restart");
+        }
+        qq.SaveCookieString("uin=12345;qm_keyst=first");
+        var fallback = Pending<HttpResponseMessage>();
+        int calls = 0;
+        reply.Respond = () => ++calls == 1
+            ? Json(new { req_1 = new { code = 0, data = new { Info = new { BaseInfo = new { Name = "partial" } } } } })
+            : fallback.Task;
+        var old = qq.LoadProfileAsync();
+        check(calls == 2 && qq.Nickname == "" && !qq.ProfileSyncedThisSession, "published partial profile");
+        reply.Respond = () => Home("current", new[] { new { Helptxt = "超级会员" } });
+        check(await qq.LoadProfileAsync(), "missing newer profile");
+        fallback.SetResult(await Json(new { req_1 = new { code = 0, data = new { info = new { logo = "stale" } } } }));
+        check(!await old && qq.Nickname == "current" && qq.IsVip && qq.AvatarUrl.EndsWith("/icon"), "old fallback won");
+
+        Task<HttpResponseMessage> Mixed(object? icons) => Json(new { req_1 = new { code = 0, data = new { Info = new
+        {
+            BaseInfo = new { Name = "current" }, NewIconInfo = new { iconlist = icons },
+            Icons = new[] { new { IconURL = "/vip/legacy" } }
+        } } } });
+        reply.Respond = () => Mixed(Array.Empty<object>());
+        check(await qq.LoadProfileAsync() && qq.MembershipKnown && !qq.IsVip && qq.VipLabel.Length == 0, "empty modern icons lost");
+        reply.Respond = () => Mixed(null);
+        check(await qq.LoadProfileAsync() && qq.IsVip, "legacy only no longer supported");
+        reply.Respond = () => Mixed(new[] { new { GreyURL = "grey", Helptxt = "绿钻" } });
+        check(await qq.LoadProfileAsync() && qq.MembershipKnown && !qq.IsVip, "grey modern icon ignored");
+        reply.Respond = () => throw new HttpRequestException("fixture");
+        check(await qq.CheckProfileAsync(default) == ProfileCheck.TransientFailure && qq.Nickname == "current" &&
+            !qq.IsVip && qq.HasCookie && !qq.HasHomeProfile && !qq.MembershipKnown,
+            "offline cached data was treated as a successful refresh");
+        reply.Respond = () => Json(new { req_1 = new { code = 1000 } });
+        check(await qq.CheckProfileAsync(default) == ProfileCheck.Skipped, "auth failure retried as network failure");
+        reply.Respond = () => Json(new { req_1 = new { code = "1000" } });
+        check(await qq.CheckProfileAsync(default) == ProfileCheck.Skipped, "string auth failure triggered a retry");
+        reply.Respond = () => Home("restored", new[] { new { Helptxt = "绿钻" } });
+        check(await qq.LoadProfileAsync() && qq.MembershipKnown && qq.IsVip && qq.Nickname == "restored",
+            "recovery did not recheck membership");
+        using var cancel = new CancellationTokenSource();
+        var late = Pending<HttpResponseMessage>();
+        reply.Respond = () => late.Task;
+        var loading = qq.CheckProfileAsync(cancel.Token);
+        cancel.Cancel();
+        late.SetResult(await Home("cancelled", Array.Empty<object>()));
+        check(await loading == ProfileCheck.Skipped && qq.Nickname == "restored" && qq.MembershipKnown && qq.IsVip,
+            "cancelled request altered a verified profile");
+    }
+
+    private static async Task CheckScanIsolation(string dir, Action<bool, string> check)
+    {
+        var reply = new Reply();
+        using var qq = new QQMusicApiClient(reply, false, dir);
+        qq.SaveCookieString("uin=12345;qm_keyst=old;refresh_key=old-key;refresh_token=old-token;wxopenid=old-id");
+        check(File.Exists(Path.Combine(dir, "qq_renewal.bin")), "missing renewal fixture");
+        await qq.CreateWeChatLoginQrAsync();
+        var response = Pending<HttpResponseMessage>();
+        int calls = 0;
+        reply.Respond = () => ++calls == 1 ? response.Task : Task.FromResult(Text("wx_errcode=408"));
+        check((await qq.PollQrLoginAsync()).Status == QqQrStatus.Expired, "wrong channel accepted");
+        var pending = qq.PollWeChatQrLoginAsync();
+        check((await qq.PollWeChatQrLoginAsync()).Status == QqQrStatus.Waiting && calls == 1, "overlapping poll sent twice");
+        response.SetResult(Text("wx_errcode=408"));
+        check((await pending).Status == QqQrStatus.Waiting, "wrong channel discarded valid QR");
+        calls = 0;
+        reply.Respond = () => ++calls == 1 ? Task.FromResult(Text("wx_errcode=405; wx_code='fixture'")) :
+            Json(new { req_1 = new { code = 0, data = new { musicid = 77889, musickey = "new" } } });
+        check((await qq.PollWeChatQrLoginAsync()).Status == QqQrStatus.Success && qq.AccountId == "77889", "scan failed");
+        check(!await qq.TryRefreshSessionAsync(true) && calls == 2 &&
+            !File.Exists(Path.Combine(dir, "qq_renewal.bin")) &&
+            !File.ReadAllText(Path.Combine(dir, "qq_cookie.txt")).Contains("old"), "old credentials survived scan");
+        using (var restored = new QQMusicApiClient(reply, true, dir))
+            check(restored.AccountId == "77889" && !await restored.TryRefreshSessionAsync(true) && calls == 2,
+                "old renewal restored on restart");
+    }
+
+    private static async Task CheckAvatarAndRetry(string dir, Action<bool, string> check)
+    {
+        var slot = new AccountAvatarLoader();
+        var slow = Pending<string?>();
+        string? shown = null;
+        long login = 1;
+        int fetches = 0;
+        Task Set(long owner, string path) => slot.LoadAsync<string>(MusicSource.QQ, owner, path,
+            url => { fetches++; return url == "slow" ? slow.Task : Task.FromResult<string?>(url); },
+            () => owner == login, image => shown = image);
+        await Set(login, "initial");
+        var pending = Set(login, "slow");
+        await Set(login, "updated");
+        slow.SetResult("old");
+        await pending;
+        await Set(login, "updated");
+        check(shown == "updated" && fetches == 3, "stale or redundant avatar");
+        slow = Pending<string?>();
+        pending = Set(login, "slow");
+        login++;
+        slow.SetResult("previous");
+        await pending;
+        check(shown == "updated", "image arrived after account switch");
+        await Set(login, "");
+        check(shown == null, "old account avatar not cleared");
+
+        int attempts = 0;
+        var reply = new Reply { Respond = () => attempts == 1 ? throw new HttpRequestException("fixture") :
+            Home("online", Array.Empty<object>()) };
+        using var qq = new QQMusicApiClient(reply, false, dir);
+        qq.SaveCookieString("uin=12345;qm_keyst=fixture");
+        await SessionRetry.RunAsync(async () =>
+        {
+            attempts++;
+            return await qq.CheckProfileAsync(default) == ProfileCheck.TransientFailure;
+        }, default, TimeSpan.FromMilliseconds(1), TimeSpan.Zero);
+        check(attempts == 2 && qq.Nickname == "online", "did not stop after recovery");
+        attempts = 0;
+        await SessionRetry.RunAsync(() => Task.FromResult(++attempts > 0), default, TimeSpan.Zero, TimeSpan.Zero);
+        check(attempts == 3, "retry limit");
+        using var stop = new CancellationTokenSource();
+        attempts = 0;
+        var wait = SessionRetry.RunAsync(() => Task.FromResult(++attempts > 0), stop.Token, TimeSpan.FromHours(1));
+        stop.Cancel();
+        try { await wait.WaitAsync(TimeSpan.FromSeconds(2)); }
+        catch (OperationCanceledException) { }
+        check(wait.IsCanceled && attempts == 1, "disabled keep-alive continued retrying");
     }
 }

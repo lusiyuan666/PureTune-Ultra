@@ -25,6 +25,7 @@ public sealed partial class QQMusicApiClient : IDisposable
     private HttpClient _http;
     private readonly HttpMessageHandler? _injectedHandler;
     private QQMusicApiClient? _qrCandidate;
+    private bool _qrIsWeChat, _qrReady, _qrPolling;
     private string _uin = "0";
     private string _encryptedUin = string.Empty;
     private string _nickname = string.Empty;
@@ -226,150 +227,165 @@ public sealed partial class QQMusicApiClient : IDisposable
     }
 
     /// <summary>拉一次 QQ 音乐账号的昵称、头像、VIP 身份与加密 UIN（同时兼容微信与 QQ 登录）。</summary>
-    private static bool LoginRejected(int code) => code is 1000 or 2001 or 100000;
+    private static bool LoginRejected(long code) => code is 1000 or 2001 or 100000;
 
-    public Task<bool> LoadProfileAsync(CancellationToken ct = default)
+    internal enum ProfileCheck { Skipped, Updated, TransientFailure }
+
+    // 主接口和补充接口都返回后，只有最新一次请求可以提交这份资料。
+    private sealed class ProfileDraft(QQMusicApiClient client)
+    {
+        internal string Nickname = client._nickname, Avatar = client._avatarUrl, EncryptedUin = client._encryptedUin;
+        internal bool IsVip = client._isVip;
+        internal string VipLabel = client._vipLabel;
+        internal bool HasHome, HasIcons;
+        internal bool NeedsDetails => Nickname.Length == 0 || Avatar.Length == 0;
+    }
+
+    public async Task<bool> LoadProfileAsync(CancellationToken ct = default) =>
+        await CheckProfileAsync(ct) == ProfileCheck.Updated;
+
+    internal Task<ProfileCheck> CheckProfileAsync(CancellationToken ct)
     {
         long generation, request;
         lock (_renewLock)
         {
-            if (ct.IsCancellationRequested || !HasCookie) return Task.FromResult(false);
+            if (ct.IsCancellationRequested || !HasCookie) return Task.FromResult(ProfileCheck.Skipped);
             generation = LoginGeneration;
             request = Interlocked.Increment(ref _profileRequest);
         }
         return LoadProfileCoreAsync(ct, true, generation, request);
     }
 
-    private async Task<bool> LoadProfileCoreAsync(CancellationToken ct, bool allowRenew, long generation, long request)
+    private async Task<ProfileCheck> LoadProfileCoreAsync(CancellationToken ct, bool allowRenew, long generation, long request)
     {
         bool Current() => generation == LoginGeneration && request == Interlocked.Read(ref _profileRequest)
             && !ct.IsCancellationRequested && HasCookie;
-        if (!Current())
-            return false;
-
-        if (allowRenew && await TryRefreshSessionAsync(NeedsLogin, ct)) allowRenew = false;
-        if (!Current()) return false;
-        // 1) 首选 UnifiedHomepageSrv.GetHomepageHeader：微信/QQ 登录都能返回真实昵称、头像、EncryptedUin 与 VIP 图标
-        try
+        bool transient = false, rejected = false, received = false;
+        async Task<bool> Renew(bool force)
         {
-            using var hpDoc = await PostPublicAsync("music.UnifiedHomepage.UnifiedHomepageSrv", "GetHomepageHeader",
-                new Dictionary<string, object?>(), ct);
-
-            if (!Current()) return false;
-            if (allowRenew && (LoginRejected(GetInt(hpDoc.RootElement, "req_1", "code")) ||
-                LoginRejected(GetInt(hpDoc.RootElement, "code"))) && await TryRefreshSessionAsync(true, ct))
-                return Current() && await LoadProfileCoreAsync(ct, false, generation, request);
+            Task<bool> renewal;
             lock (_renewLock)
             {
                 if (!Current()) return false;
-                HasHomeProfile = MembershipKnown = false;
-                if (GetInt(hpDoc.RootElement, "code") == 0 && GetInt(hpDoc.RootElement, "req_1", "code") == 0 &&
-                    TryPath(hpDoc.RootElement, out var info, "req_1", "data", "Info"))
-                {
-                    if (TryPath(info, out var baseInfo, "BaseInfo"))
-                    {
-                        var name = GetString(baseInfo, "Name");
-                        var avatar = GetString(baseInfo, "Avatar");
-                        if (string.IsNullOrEmpty(avatar))
-                            avatar = GetString(baseInfo, "BigAvatar");
-                        var encUin = GetString(baseInfo, "EncryptedUin");
-
-                        if (!string.IsNullOrEmpty(name))
-                            _nickname = name;
-                        if (!string.IsNullOrEmpty(avatar))
-                            _avatarUrl = NormalizeImageUrl(avatar);
-                        if (!string.IsNullOrEmpty(encUin))
-                            _encryptedUin = encUin;
-                    }
-
-                    HasHomeProfile = info.ValueKind == JsonValueKind.Object &&
-                        info.TryGetProperty("BaseInfo", out var profile) && profile.ValueKind == JsonValueKind.Object;
-                    MembershipKnown = HasHomeProfile &&
-                        ((TryPath(info, out var icons, "NewIconInfo", "iconlist") && icons.ValueKind == JsonValueKind.Array) ||
-                         (TryPath(info, out var legacy, "Icons") && legacy.ValueKind == JsonValueKind.Array));
-                    if (MembershipKnown) ParseVipFromHomepageInfo(info);
-                }
+                renewal = TryRefreshSessionAsync(force, ct);
             }
-        }
-        catch
-        {
-            lock (_renewLock)
-                if (Current()) HasHomeProfile = MembershipKnown = false;
+            return await renewal;
         }
 
-        // 2) 兜底一：UserInfo.userInfoServer.GetLoginUserInfo（微信/QQ 均支持，补齐昵称与头像）
-        if (!Current()) return false;
-        if (string.IsNullOrEmpty(_nickname) || string.IsNullOrEmpty(_avatarUrl))
+        async Task<JsonElement> Fetch(string module, string method, object args)
         {
             try
             {
-                using var baseDoc = await PostPublicAsync("music.UserInfo.userInfoServer", "GetLoginUserInfo",
-                    new Dictionary<string, object?>(), ct);
-
-                if (!Current()) return false;
-                if (allowRenew && (LoginRejected(GetInt(baseDoc.RootElement, "req_1", "code")) ||
-                    LoginRejected(GetInt(baseDoc.RootElement, "code"))) && await TryRefreshSessionAsync(true, ct))
-                    return Current() && await LoadProfileCoreAsync(ct, false, generation, request);
+                Task<JsonDocument> pending;
                 lock (_renewLock)
                 {
-                    if (!Current()) return false;
-                    if (GetInt(baseDoc.RootElement, "req_1", "code") == 0 &&
-                        TryPath(baseDoc.RootElement, out var uinfo, "req_1", "data", "info"))
-                    {
-                        var nick = GetString(uinfo, "nick");
-                        var logo = GetString(uinfo, "logo");
-                        if (string.IsNullOrEmpty(_nickname) && !string.IsNullOrEmpty(nick))
-                            _nickname = nick;
-                        if (string.IsNullOrEmpty(_avatarUrl) && !string.IsNullOrEmpty(logo))
-                            _avatarUrl = NormalizeImageUrl(logo);
-                    }
+                    if (!Current()) return default;
+                    pending = PostPublicAsync(module, method, args, ct);
                 }
+                using var doc = await pending;
+                if (!Current()) return default;
+                var code = GetLong(doc.RootElement, "code");
+                if (code == 0 && TryPath(doc.RootElement, out var result, "req_1"))
+                    code = GetLong(result, "code");
+                if (code == 0 && TryPath(doc.RootElement, out var data, "req_1", "data"))
+                    return data.Clone();
+                rejected |= code == 401 || LoginRejected(code);
+                transient |= code is 408 or 429 or >= 500 and < 600;
             }
-            catch
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException
+                or JsonException or InvalidOperationException)
             {
+                rejected |= e is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized };
+                transient |= e is not HttpRequestException http ||
+                    http.StatusCode is null or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests
+                        or >= HttpStatusCode.InternalServerError;
             }
+            return default;
         }
 
-        // 3) 兜底二：HomepageShareSvr.GetMusicBusinessCard（需 EncryptedUin）
-        if (!Current()) return false;
-        if (string.IsNullOrEmpty(_nickname) || string.IsNullOrEmpty(_avatarUrl))
-        {
-            try
-            {
-                using var doc = await PostPublicAsync("music.homepage.HomepageShareSvr", "GetMusicBusinessCard",
-                    new Dictionary<string, object?> { ["EncUin"] = EncUin }, ct);
-
-                lock (_renewLock)
-                {
-                    if (!Current()) return false;
-                    FindProfileFields(doc.RootElement);
-                }
-            }
-            catch
-            {
-            }
-        }
-
-        // 4) 仅 QQ 号登录（5~12 位数字）才允许退回 q1.qlogo.cn，微信 19 位 wxuin 不能拼 QQ 头像接口
+        if (allowRenew && await Renew(NeedsLogin)) allowRenew = false;
+        ProfileDraft draft;
+        string cardId;
         lock (_renewLock)
         {
-            if (!Current()) return false;
-            if (string.IsNullOrEmpty(_avatarUrl) && _loginType == 2 && _uin.Length is >= 5 and <= 12)
-                _avatarUrl = $"https://q1.qlogo.cn/g?b=qq&nk={_uin}&s=140";
+            if (!Current()) return ProfileCheck.Skipped;
+            draft = new(this);
+            cardId = EncUin;
+        }
 
-            _profileSyncedThisSession = true;
-
-            if (!string.IsNullOrEmpty(_nickname) || !string.IsNullOrEmpty(_avatarUrl) || !string.IsNullOrEmpty(_encryptedUin))
+        var home = await Fetch("music.UnifiedHomepage.UnifiedHomepageSrv", "GetHomepageHeader", new { });
+        if (!Current()) return ProfileCheck.Skipped;
+        if (TryPath(home, out var info, "Info") && info.ValueKind == JsonValueKind.Object)
+        {
+            if (TryPath(info, out var profile, "BaseInfo") && profile.ValueKind == JsonValueKind.Object)
             {
-                SaveCachedProfile();
-                return true;
+                var name = GetString(profile, "Name");
+                var avatar = GetString(profile, "Avatar");
+                if (avatar.Length == 0) avatar = GetString(profile, "BigAvatar");
+                var encUin = GetString(profile, "EncryptedUin");
+                if (name.Length > 0) draft.Nickname = name;
+                if (avatar.Length > 0) draft.Avatar = NormalizeImageUrl(avatar);
+                if (encUin.Length > 0) draft.EncryptedUin = encUin;
+                received = draft.HasHome = name.Length > 0 || avatar.Length > 0 || encUin.Length > 0;
             }
+            bool modern = TryPath(info, out var icons, "NewIconInfo", "iconlist") && icons.ValueKind == JsonValueKind.Array;
+            draft.HasIcons = modern || (TryPath(info, out var legacy, "Icons") && legacy.ValueKind == JsonValueKind.Array);
+            if (draft.HasIcons)
+            {
+                received = true;
+                ParseVipFromHomepageInfo(info, draft, modern);
+            }
+        }
+        if (draft.NeedsDetails && !rejected)
+        {
+            var details = await Fetch("music.UserInfo.userInfoServer", "GetLoginUserInfo", new { });
+            if (!Current()) return ProfileCheck.Skipped;
+            if (TryPath(details, out var user, "info"))
+            {
+                var nick = GetString(user, "nick");
+                var logo = GetString(user, "logo");
+                if (draft.Nickname.Length == 0 && nick.Length > 0) draft.Nickname = nick;
+                if (draft.Avatar.Length == 0 && logo.Length > 0) draft.Avatar = NormalizeImageUrl(logo);
+                received |= nick.Length > 0 || logo.Length > 0;
+            }
+        }
+        if (draft.NeedsDetails && !rejected)
+        {
+            var card = await Fetch("music.homepage.HomepageShareSvr", "GetMusicBusinessCard",
+                new { EncUin = draft.EncryptedUin.Length == 0 ? cardId : draft.EncryptedUin });
+            if (!Current()) return ProfileCheck.Skipped;
+            var before = (draft.Nickname, draft.Avatar);
+            FindProfileFields(card, draft);
+            received |= before != (draft.Nickname, draft.Avatar);
+        }
+        if (allowRenew && rejected && await Renew(true) && Current())
+            return await LoadProfileCoreAsync(ct, false, generation, request);
 
-            return false;
+        lock (_renewLock)
+        {
+            if (!Current()) return ProfileCheck.Skipped;
+            if (rejected || !received)
+            {
+                // 离线保留上次显示的资料，不能作为本次已核实的账号权益。
+                HasHomeProfile = MembershipKnown = false;
+                return transient && !rejected ? ProfileCheck.TransientFailure : ProfileCheck.Skipped;
+            }
+            if (draft.Avatar.Length == 0 && _loginType == 2 && _uin.Length is >= 5 and <= 12)
+                draft.Avatar = $"https://q1.qlogo.cn/g?b=qq&nk={_uin}&s=140";
+            _nickname = draft.Nickname;
+            _avatarUrl = draft.Avatar;
+            _encryptedUin = draft.EncryptedUin;
+            _isVip = draft.IsVip;
+            _vipLabel = draft.VipLabel;
+            HasHomeProfile = draft.HasHome;
+            MembershipKnown = draft.HasHome && draft.HasIcons;
+            _profileSyncedThisSession = true;
+            SaveCachedProfile();
+            return transient && !draft.HasHome ? ProfileCheck.TransientFailure : ProfileCheck.Updated;
         }
     }
 
-    private void ParseVipFromHomepageInfo(JsonElement info)
+    private static void ParseVipFromHomepageInfo(JsonElement info, ProfileDraft draft, bool modern)
     {
         bool foundVip = false;
         string foundLabel = string.Empty;
@@ -415,8 +431,8 @@ public sealed partial class QQMusicApiClient : IDisposable
             }
         }
 
-        // 再兜底旧版 Icons 数组
-        if (!foundVip)
+        // 新版明确返回空列表或灰色图标表示已失效，只有缺失时才读旧版 Icons。
+        if (!modern)
         {
             foreach (var icon in Children(info, "Icons"))
             {
@@ -445,12 +461,12 @@ public sealed partial class QQMusicApiClient : IDisposable
         }
 
         // 完整的空列表也有含义，会员过期后应撤销旧徽标。
-        _isVip = foundVip;
-        _vipLabel = foundLabel;
+        draft.IsVip = foundVip;
+        draft.VipLabel = foundLabel;
     }
 
     /// <summary>在 JSON 里找出 Nick / Headurl 字段（业务卡结构偶尔会变，别写死路径）。</summary>
-    private void FindProfileFields(JsonElement element)
+    private static void FindProfileFields(JsonElement element, ProfileDraft draft)
     {
         switch (element.ValueKind)
         {
@@ -459,7 +475,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                 {
                     var name = prop.Name;
                     // 业务卡只补足缺项，不能覆盖主页已确认的会员状态。
-                    if (MembershipKnown && (name.Contains("vip", StringComparison.OrdinalIgnoreCase) ||
+                    if (draft.HasIcons && (name.Contains("vip", StringComparison.OrdinalIgnoreCase) ||
                         name.Equals("GreenDiamond", StringComparison.OrdinalIgnoreCase))) continue;
                     if (prop.Value.ValueKind == JsonValueKind.String)
                     {
@@ -467,32 +483,32 @@ public sealed partial class QQMusicApiClient : IDisposable
                         if (string.IsNullOrEmpty(value))
                             continue;
 
-                        if (string.IsNullOrEmpty(_nickname) &&
+                        if (string.IsNullOrEmpty(draft.Nickname) &&
                             (name.Equals("Nick", StringComparison.OrdinalIgnoreCase) ||
                              name.Equals("Nickname", StringComparison.OrdinalIgnoreCase)))
                         {
-                            _nickname = value;
+                            draft.Nickname = value;
                         }
-                        else if (string.IsNullOrEmpty(_avatarUrl) &&
+                        else if (string.IsNullOrEmpty(draft.Avatar) &&
                                  (name.Equals("Headurl", StringComparison.OrdinalIgnoreCase) ||
                                   name.Equals("Avatar", StringComparison.OrdinalIgnoreCase) ||
                                   name.Equals("HeadUrl", StringComparison.OrdinalIgnoreCase)))
                         {
-                            _avatarUrl = NormalizeImageUrl(value);
+                            draft.Avatar = NormalizeImageUrl(value);
                         }
                         else if (name.Contains("vip", StringComparison.OrdinalIgnoreCase) &&
                                  (value.Contains("svip", StringComparison.OrdinalIgnoreCase) ||
                                   value.Contains("super", StringComparison.OrdinalIgnoreCase)))
                         {
-                            _isVip = true;
-                            _vipLabel = "超级会员";
+                            draft.IsVip = true;
+                            draft.VipLabel = "超级会员";
                         }
                         else if (name.Contains("vip", StringComparison.OrdinalIgnoreCase) &&
                                  (value.Contains("green", StringComparison.OrdinalIgnoreCase) ||
                                   value.Contains("icon", StringComparison.OrdinalIgnoreCase)))
                         {
-                            _isVip = true;
-                            if (string.IsNullOrEmpty(_vipLabel)) _vipLabel = "绿钻 VIP";
+                            draft.IsVip = true;
+                            if (string.IsNullOrEmpty(draft.VipLabel)) draft.VipLabel = "绿钻 VIP";
                         }
                     }
                     else if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt32(out var num) && num > 0)
@@ -501,8 +517,8 @@ public sealed partial class QQMusicApiClient : IDisposable
                             name.Equals("SVip", StringComparison.OrdinalIgnoreCase) ||
                             name.Equals("IsSuperVip", StringComparison.OrdinalIgnoreCase))
                         {
-                            _isVip = true;
-                            _vipLabel = "超级会员";
+                            draft.IsVip = true;
+                            draft.VipLabel = "超级会员";
                         }
                         else if (name.Equals("Vip", StringComparison.OrdinalIgnoreCase) ||
                                  name.Equals("IsVip", StringComparison.OrdinalIgnoreCase) ||
@@ -511,26 +527,26 @@ public sealed partial class QQMusicApiClient : IDisposable
                                  name.Equals("VipLevel", StringComparison.OrdinalIgnoreCase) ||
                                  name.Equals("GreenDiamond", StringComparison.OrdinalIgnoreCase))
                         {
-                            _isVip = true;
-                            if (string.IsNullOrEmpty(_vipLabel)) _vipLabel = "绿钻 VIP";
+                            draft.IsVip = true;
+                            if (string.IsNullOrEmpty(draft.VipLabel)) draft.VipLabel = "绿钻 VIP";
                         }
                     }
                     else if (prop.Value.ValueKind == JsonValueKind.True &&
                              name.Contains("vip", StringComparison.OrdinalIgnoreCase))
                     {
-                        _isVip = true;
-                        if (string.IsNullOrEmpty(_vipLabel)) _vipLabel = "绿钻 VIP";
+                        draft.IsVip = true;
+                        if (string.IsNullOrEmpty(draft.VipLabel)) draft.VipLabel = "绿钻 VIP";
                     }
                     else
                     {
-                        FindProfileFields(prop.Value);
+                        FindProfileFields(prop.Value, draft);
                     }
                 }
                 break;
 
             case JsonValueKind.Array:
                 foreach (var item in element.EnumerateArray())
-                    FindProfileFields(item);
+                    FindProfileFields(item, draft);
                 break;
         }
     }
@@ -623,18 +639,12 @@ public sealed partial class QQMusicApiClient : IDisposable
                 // 非法 cookie 字符（换行、逗号等）直接跳过，别让整串失效
                 continue;
             }
-
-            if (name == "wxuin")
-            {
-                _uin = value;
-                _loginType = 1;
-            }
-            else if (name == "uin")
-            {
-                _uin = value;
-            }
         }
 
+        // 微信登录也可能携带 uin，身份归属不能依赖 Cookie 的排列顺序。
+        var wx = ReadCookie("wxuin", MusicuUrl);
+        _loginType = string.IsNullOrEmpty(wx) ? 2 : 1;
+        _uin = _loginType == 1 ? wx! : ReadCookie("uin", MusicuUrl) ?? "0";
         if (!HasAccountIdentity()) return false;
         SessionChanged();
         _renewal = ReadRenewal(default);
@@ -674,6 +684,7 @@ public sealed partial class QQMusicApiClient : IDisposable
     {
         var previous = _qrCandidate;
         _qrCandidate = null;
+        _qrPolling = _qrReady = false;
         previous?.Dispose();
     }
 
@@ -686,6 +697,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             DiscardQrCandidate();
+            _qrIsWeChat = weChat;
             candidate = _qrCandidate = new QQMusicApiClient(_injectedHandler, false, null, disposeHandler: false);
         }
         try
@@ -694,41 +706,53 @@ public sealed partial class QQMusicApiClient : IDisposable
             lock (_renewLock)
             {
                 if (!ReferenceEquals(candidate, _qrCandidate)) return null;
-                if (png != null && !ct.IsCancellationRequested) return png;
-                DiscardQrCandidate();
-                return null;
+                _qrReady = png != null && !ct.IsCancellationRequested;
+                return _qrReady ? png : null;
             }
         }
         catch (Exception e) when (e is ObjectDisposedException or OperationCanceledException &&
             !ct.IsCancellationRequested && !ReferenceEquals(candidate, _qrCandidate)) { return null; }
+        finally
+        {
+            lock (_renewLock)
+                if (!_qrReady && ReferenceEquals(candidate, _qrCandidate)) DiscardQrCandidate();
+        }
     }
 
     private async Task<QqQrState> PollLoginAsync(bool weChat, CancellationToken ct)
     {
         var expired = new QqQrState(QqQrStatus.Expired, "二维码已失效，请刷新");
-        QQMusicApiClient? candidate;
-        lock (_renewLock) candidate = _qrCandidate;
-        if (candidate == null) return expired;
-        QqQrState state;
-        try
-        {
-            state = weChat ? await candidate.PollWeChatQrCoreAsync(ct) : await candidate.PollQqQrCoreAsync(ct);
-        }
-        catch (Exception e) when (e is ObjectDisposedException or OperationCanceledException &&
-            !ct.IsCancellationRequested && !ReferenceEquals(candidate, _qrCandidate)) { return expired; }
+        QQMusicApiClient candidate;
         lock (_renewLock)
         {
             ct.ThrowIfCancellationRequested();
-            if (!ReferenceEquals(candidate, _qrCandidate)) return expired;
-            if (state.Status == QqQrStatus.Success)
+            if (_qrCandidate == null || weChat != _qrIsWeChat) return expired;
+            if (!_qrReady || _qrPolling) return new QqQrState(QqQrStatus.Waiting, "正在确认登录");
+            candidate = _qrCandidate;
+            _qrPolling = true;
+        }
+        try
+        {
+            var state = weChat ? await candidate.PollWeChatQrCoreAsync(ct) : await candidate.PollQqQrCoreAsync(ct);
+            lock (_renewLock)
             {
-                AdoptLogin(candidate);
+                ct.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(candidate, _qrCandidate)) return expired;
+                if (state.Status == QqQrStatus.Success) AdoptLogin(candidate);
+                else if (state.Status is QqQrStatus.Failed or QqQrStatus.Expired) DiscardQrCandidate();
+                return state;
             }
-            else if (state.Status is QqQrStatus.Failed or QqQrStatus.Expired)
-            {
-                DiscardQrCandidate();
-            }
-            return state;
+        }
+        catch (Exception e) when (e is ObjectDisposedException or OperationCanceledException &&
+            !ct.IsCancellationRequested && !ReferenceEquals(candidate, _qrCandidate)) { return expired; }
+        finally
+        {
+            lock (_renewLock)
+                if (ReferenceEquals(candidate, _qrCandidate))
+                {
+                    _qrPolling = false;
+                    if (ct.IsCancellationRequested) DiscardQrCandidate();
+                }
         }
     }
 
