@@ -712,7 +712,7 @@ public sealed class PureTuneBridge
                 "local.addFolder" => AddLocalFolder(),
                 "local.removeTrack" => RemoveLocalTrack(GetStr(p, "path")),
                 "local.openLocation" => OpenLocalFileLocation(GetStr(p, "path")),
-                "search.run" => await RunSearchAsync(GetStr(p, "keyword")),
+                "search.run" => await RunSearchAsync(GetStr(p, "keyword"), GetStr(p, "source")),
                 "search.suggest" => await GetSearchSuggestAsync(GetStr(p, "keyword")),
                 "stats.load" => await LoadStatsAsync(),
                 "roam.start" => await StartRoamAsync(),
@@ -1545,12 +1545,12 @@ public sealed class PureTuneBridge
         return new { ok = true };
     }
 
-    private async Task<object> RunSearchAsync(string keyword)
+    private async Task<object> RunSearchAsync(string keyword, string source)
     {
         if (string.IsNullOrWhiteSpace(keyword))
             return new { keyword = "", tracks = Array.Empty<object>(), artists = Array.Empty<object>(), albums = Array.Empty<object>(), playlists = Array.Empty<object>() };
 
-        if (_activeSource == MusicSource.QQ)
+        if (source == "QQ" || (source != "Netease" && _activeSource == MusicSource.QQ))
         {
             var sTask = _qq.SearchSongsAsync(keyword, 50);
             var alTask = _qq.SearchAlbumsAsync(keyword, 20);

@@ -222,6 +222,6 @@ export type RouteView =
   | { kind: 'artist_albums'; id: number; externalId: string; name: string; source: MusicSource; initialTab?: 'all' | 'albums' | 'singles' }
   | { kind: 'cloud' }
   | { kind: 'local' }
-  | { kind: 'search'; keyword: string }
-  | { kind: 'search_more'; keyword: string; section: 'artists' | 'albums' | 'tracks' | 'playlists' }
+  | { kind: 'search'; keyword: string; source: 'QQ' | 'Netease' }
+  | { kind: 'search_more'; keyword: string; source: 'QQ' | 'Netease'; section: 'artists' | 'albums' | 'tracks' | 'playlists' }
   | { kind: 'stats' };

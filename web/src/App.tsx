@@ -1,3 +1,4 @@
+import { searchKey, switchSearch } from './searchRoutes';
 import { startTitleDrag } from './windowEvents';
 import {flushSync} from 'react-dom';
 import type {TrackArtist} from './types';
@@ -245,8 +246,7 @@ function routeIdentity(view: RouteView) {
   }
   const target = view.kind === 'playlist' ? view.playlist : view.kind === 'album' ? view.album : null;
   if (target) return JSON.stringify([view.kind, target.source, target.id, target.externalId]);
-  if (view.kind === 'search_more') return JSON.stringify([view.kind, view.keyword, view.section]);
-  return view.kind === 'search' ? JSON.stringify([view.kind, view.keyword]) : view.kind;
+  return view.kind === 'search' || view.kind === 'search_more' ? searchKey(view) : view.kind;
 }
 
 function dataIdentity(view: RouteView) {
@@ -254,7 +254,7 @@ function dataIdentity(view: RouteView) {
     if (!view.id && !view.externalId) return JSON.stringify(['artist', view.source, view.name]);
     return JSON.stringify(['artist', view.source, view.id, view.externalId]);
   }
-  if (view.kind === 'search_more') return JSON.stringify(['search', view.keyword]);
+  if (view.kind === 'search_more') return searchKey(view, true);
   return routeIdentity(view);
 }
 
@@ -333,7 +333,7 @@ async function loadPage(route: RouteView, source: MusicSource): Promise<PageData
       removeLabel: '从本地曲库移除',
     }};
   } else if (route.kind === 'search' || route.kind === 'search_more') {
-    return {search: await rpc<SearchPage>('search.run', {keyword: route.keyword})};
+    return {search: await rpc<SearchPage>('search.run', {keyword: route.keyword, source: route.source})};
   } else if (isArtistRoute(route)) {
     return {artist: await rpc<ArtistPage>('artist.load', {
       id: route.id, externalId: route.externalId, name: route.name, source: route.source
@@ -1158,7 +1158,7 @@ export default function App() {
         onGoBack={goBack}
         onNavigate={navigate}
         onStartRoam={handleStartRoam}
-        onSearchSubmit={(kw) => navigate({ kind: 'search', keyword: kw })}
+        onSearchSubmit={(kw) => navigate({ kind: 'search', keyword: kw, source: activeSource === 'QQ' ? 'QQ' : 'Netease' })}
         onPlaySingleTrack={(t) => handlePlayTrack(t, [t], false, 0, '搜索单曲')}
         activeSource={activeSource}
         accounts={accounts}
@@ -1230,6 +1230,20 @@ export default function App() {
           </div>
         </header>
 
+        {route.kind === 'search' && (
+          <nav aria-label="搜索平台" className="flex gap-1 pl-9 pb-2">
+            {(['Netease', 'QQ'] as const).map(source => (
+              <button key={source} aria-pressed={source === route.source}
+                className="px-4 py-1.5 rounded-full text-sm aria-pressed:bg-[var(--accent)] aria-pressed:text-white hover:bg-black/5"
+                onClick={() => {
+                  if (route.source === source && failed?.key === dataKey) setRetry(n => n + 1);
+                  else setHistory(stack => switchSearch(stack, source));
+                }}>
+                {source === 'QQ' ? 'QQ 音乐' : '网易云音乐'}
+              </button>
+            ))}
+          </nav>
+        )}
         {/* Scrollable Page Viewport */}
         <main className="relative isolate flex-1 min-h-0" data-solid={!glassEnabled && settings.themePreset !== "Dynamic"}>
           {[...Array.from(pages).filter(([id, data]) => data.home && id !== key).map(([id]) => id), key].map(id => (
@@ -1765,7 +1779,7 @@ export default function App() {
                     <SearchView
                       key={key}
                       data={visibleSearchData}
-                      activeSource={activeSource}
+                      activeSource={route.source}
                       currentTrack={player.track}
                       isPlaying={player.isPlaying}
                       isLoading={player.isLoading}
@@ -1787,7 +1801,7 @@ export default function App() {
                       onOpenAlbum={(al) => navigate({ kind: 'album', album: al })}
                       onOpenPlaylist={(pl) => navigate({ kind: 'playlist', playlist: pl })}
                       onOpenMore={(section) =>
-                        navigate({ kind: 'search_more', keyword: visibleSearchData.keyword, section })
+                        navigate({ kind: 'search_more', keyword: visibleSearchData.keyword, source: route.source, section })
                       }
                     />
                   )}
@@ -1798,7 +1812,7 @@ export default function App() {
                       key={key}
                       data={visibleSearchData}
                       section={route.section}
-                      activeSource={activeSource}
+                      activeSource={route.source}
                       currentTrack={player.track}
                       isPlaying={player.isPlaying}
                       isLoading={player.isLoading}
@@ -1824,10 +1838,10 @@ export default function App() {
                       onOpenPlaylist={(pl) => navigate({ kind: 'playlist', playlist: pl })}
                       onBackToSearch={() => {
                         const prev = history[history.length - 2];
-                        if (prev && prev.kind === 'search' && prev.keyword === route.keyword) {
+                        if (prev && prev.kind === 'search' && prev.keyword === route.keyword && prev.source === route.source) {
                           goBack();
                         } else {
-                          navigate({ kind: 'search', keyword: route.keyword });
+                          navigate({ kind: 'search', keyword: route.keyword, source: route.source });
                         }
                       }}
                     />
