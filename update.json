@@ -1,11 +1,11 @@
 {
-  "version": "12.7.3",
+  "version": "12.7.4",
   "channel": "stable",
-  "publishedAt": "2026-12-29T06:17:29.0176093+00:00",
-  "notes": "修复主歌词页开启 HDR 后快速换行或回拖进度时的文字重影，以及同屏拖动、调整窗口宽度时高亮消失的问题。关闭音质菜单或结束歌词浏览后，高光会回到当前播放的歌词。保留已有 HDR 设置与亮度档位。",
-  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.3/PureTune-12.7.3-Setup-x64.exe",
-  "sha256": "5dcd6b940ab03611a0038b9ad6f6d3f4fbc24b256e80b348b74f159524e406ab",
-  "size": 64343400,
+  "publishedAt": "2026-12-30T05:17:29.5858663+00:00",
+  "notes": "改善 4K 和高缩放下的全屏播放流畅度，修复 HDR 歌词逐行、逐字和回拖时的错位与残留。系统媒体控件封面最长边提高至 400 像素，改进 QQ 音乐账号切换、会员状态和双平台弱网恢复。升级时可保留数据和配置。",
+  "installerUrl": "https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.4/PureTune-12.7.4-Setup-x64.exe",
+  "sha256": "ca180106575b336ded5ce7ed72ed245a31a20e4249cba36e9eea97806bc386ad",
+  "size": 64337853,
   "minVersion": "1.2.13",
   "force": false
 }
