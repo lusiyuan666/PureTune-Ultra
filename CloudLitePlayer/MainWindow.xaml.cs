@@ -279,6 +279,8 @@ public partial class MainWindow : Window
         LyricsItemsControl.Resources["LyricsRowHover"] = lyricHover;
         _wordClock = (LyricWordClock)Resources["WordClock"];
         _lyricWakeTimer.Tick += CheckLyricCue;
+        _inkTimer.Tick += AdvanceRestingInk;
+        LyricsItemsControl.IsVisibleChanged += (_, _) => RefreshRestingInk(false);
         _lyricReturnTimer.Tick += (_, _) => EndLyricBrowse(recenter: true);
         _player.RestoreOutputPreference(_settings.ExclusiveOutput, _settings.OutputDeviceId);
         SyncExclusiveButtons();
@@ -6868,11 +6870,8 @@ public partial class MainWindow : Window
 
         int previous = _activeLyricIndex;
         _activeLyricIndex = newIndex;
-        if (_hdrRenderer != null && _hdrAttached && !seeking && !_browsingLyrics &&
-            newIndex == previous + 1 && previous >= 0 &&
-            LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(newIndex) is FrameworkElement incoming)
-            _hdrRenderer.StageIncoming(FindDescendant<KaraokeText>(incoming));
-        RefreshLyricDepth(fromBrowse ? null : previous);
+        if (_hdrAttached && newIndex != previous) _hdrRenderer?.ReleaseOutgoing();
+        RefreshLyricDepth(fromBrowse || seeking ? null : previous);
 
         PrepareNextLyric(newIndex);
         if (_isLyricsViewOpen && !_browsingLyrics)
@@ -8955,6 +8954,7 @@ public partial class MainWindow : Window
 
     private void SuspendPlaybackVisuals()
     {
+        _inkTimer.Stop();
         StopHdrRendering();
         ReleasePreferenceCache();
         _usageTimer?.Stop();
@@ -8988,6 +8988,7 @@ public partial class MainWindow : Window
 
     private void ResumePlaybackVisuals()
     {
+        RefreshRestingInk(false);
         RefreshHdrHighlights();
         _backgroundTrim?.Stop();
         StopIdleProbe();
@@ -10440,6 +10441,7 @@ public partial class MainWindow : Window
             await Task.Run(() => backgrounds.PrepareClassic(cover, _updateLifetime.Token));
             if (_isReallyExiting || backgrounds != _albumBackdrops || Look.LyricsBackdrop != "Classic") return;
             ApplyLyricsMeshWithCrossfade(SelectedBackdrop, false);
+            RefreshRestingInk(true);
             RenderSkinPreview();
         }
         catch (OperationCanceledException) { }
@@ -10676,6 +10678,7 @@ public partial class MainWindow : Window
         _queueWarmup?.Stop();
         EndQueueFill();
         _fullscreenWatchTimer.Stop();
+        _inkTimer.Stop();
         ReadFallback.ProxyFailure -= OnProxyFailure;
         _deskProbe?.Stop();
         _desktopSettingsSave?.Stop();

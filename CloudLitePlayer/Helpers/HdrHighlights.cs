@@ -16,7 +16,7 @@ internal sealed partial class HdrHighlights : IDisposable
     private readonly double _dpi;
     private float _lyricLight, _coverLight, _broadLight;
     private KaraokeText? _litText;
-    private System.Windows.Controls.Border? _fallback, _incoming;
+    private System.Windows.Controls.Border? _fallback;
     private float _white;
     private Color _neutral;
     private float _lyricFrom, _coverFrom;
@@ -148,7 +148,7 @@ internal sealed partial class HdrHighlights : IDisposable
         {
             if (_artPixels is not { IsCompleted: true } pending) return;
             _artPixels = null;
-            _art = new(_scene, size, size);
+            _art = new(_scene, size, size, artwork: true);
             var mapped = pending.GetAwaiter().GetResult();
             _brightArea = mapped.Area;
             _art.Paint(mapped.Pixels, artwork: true);
@@ -240,6 +240,9 @@ internal sealed partial class HdrHighlights : IDisposable
         }
 
         var transform = ToWindow(text);
+        // WPF Gaussian radius is approximately three standard deviations.
+        // Match the physical scale of this row, including its focus transform.
+        _scene.SetFocus((float)(text.FocusRadius * _dpi * Math.Abs(transform.M11) / 3));
         // The transform already tracks the active line's 0.92 -> 1 focus
         // animation. Scaling its light again would delay the first syllable.
         if (accent.Color.ScA < .95f || accent.Opacity < 1)
@@ -264,12 +267,16 @@ internal sealed partial class HdrHighlights : IDisposable
             return null;
         }
         object key = (object?)parts ?? layout;
-        if (_line != key || _accent != accent.Color || _neutral != neutral.Color)
+        if (_neutral != neutral.Color)
+        {
+            _neutral = neutral.Color;
+            foreach (var ink in _ink) ink.InvalidateNeutral();
+        }
+        if (_line != key || _accent != accent.Color)
         {
             ClearLine();
             _line = key;
             _accent = accent.Color;
-            _neutral = neutral.Color;
             if (parts is { Parts.Count: > 0 })
             {
                 // Punctuation and other untimed runs remain visible without added light.
@@ -313,6 +320,11 @@ internal sealed partial class HdrHighlights : IDisposable
         private Half[] _rgba = [];
         private float _edge = float.NaN, _gain;
         internal void InvalidateGain() => _edge = float.NaN;
+        internal void InvalidateNeutral()
+        {
+            if (untimed != null || slice != null && !_fullyLit) InvalidateGain();
+        }
+        private bool _fullyLit;
 
         internal void Clear()
         {
@@ -381,6 +393,7 @@ internal sealed partial class HdrHighlights : IDisposable
                 Math.Clamp((float)(slice.Ink.EndPoint.X * scale - _x + _phaseX), 0, _w + feather);
             if (edge == _edge && _gain == gain) return true;
             _edge = edge;
+            _fullyLit = edge >= _w + feather;
             _gain = gain;
             var c = owner._accent;
             var accent = new Vector3(c.ScR, c.ScG, c.ScB) * c.ScA;
@@ -391,9 +404,7 @@ internal sealed partial class HdrHighlights : IDisposable
             for (int x = 0; x < _w; x++)
             {
                 float sung = untimed == null ? Math.Clamp((edge - x - .5f) / feather, 0, 1) : 0;
-                float dim = untimed == null ? 119f / 255f : 1;
-                float alpha = dim + (1 - dim) * sung;
-                var ink = Vector3.Lerp(neutral * dim, accent, sung) * owner._white;
+                var ink = Vector3.Lerp(neutral, accent, sung) * owner._white;
                 float level = gain * Smooth(sung);
                 for (int i = x * 4; i < _mask.Length; i += _w * 4)
                 {
@@ -402,7 +413,7 @@ internal sealed partial class HdrHighlights : IDisposable
                     _basePixels[i] = (Half)(a * ink.X);
                     _basePixels[i+1] = (Half)(a * ink.Y);
                     _basePixels[i+2] = (Half)(a * ink.Z);
-                    _basePixels[i+3] = (Half)(a * alpha);
+                    _basePixels[i+3] = (Half)a;
                     if (_tile == null || _mask[i] == 0) continue;
                     var color = accent * (level * owner._coverage[_mask[i]]);
                     _rgba[i] = (Half)color.X;
@@ -419,34 +430,18 @@ internal sealed partial class HdrHighlights : IDisposable
     internal static Matrix3x2 GlyphTransform(Matrix3x2 row, float x, float y, float lift) =>
         Matrix3x2.CreateTranslation(x, y + lift) * row;
 
-    // Change owner only after committing every run. If preparation fails,
-    // the entire WPF row, including unsung text, stays available.
-    // UpdateActiveLyric may run after our Rendering callback. Transfer the
-    // WPF host at the binding change, not a tick after it has drawn a second
-    // sharp, moving copy. Never stage an unmeasured or off-screen row.
-    internal void StageIncoming(KaraokeText? next)
+    // Release the outgoing host with its binding change. Keep the incoming
+    // WPF drawing at normal coverage until the native base and light are
+    // committed together. A 25% standby here would dim the shared tone for
+    // one frame if the cue arrives after the composition callback.
+    internal void ReleaseOutgoing()
     {
-        // Restore the old host in the very same WPF transaction as the
-        // IsActive change, before the next composition callback can run.
         if (_fallback != null) _fallback.Opacity = 1;
-        if (_incoming != null) _incoming.Opacity = 1;
-        _incoming = null;
-        if (_litText == null || !_scene.IsVisible || next == null || next == _litText ||
-            !next.IsVisible || !next.IsArrangeValid || next.ActualHeight <= 0) return;
-        if (next.FallbackHost is { } host)
-        {
-            // Until the transaction succeeds keep the same low-contrast
-            // standby as an unfocused row, even during a stalled presentation.
-            _incoming = host;
-            host.Opacity = .25;
-        }
     }
 
     private void SetOwner(KaraokeText? ready, bool returning = false)
     {
         var host = ready?.FallbackHost;
-        if (_incoming != null && _incoming != host) _incoming.Opacity = 1;
-        _incoming = null;
         if (_fallback != null && _fallback != host) _fallback.Opacity = 1;
         _fallback = host;
         if (host != null)

@@ -2060,7 +2060,6 @@ public partial class MainWindow
         BigTitleText.Text="晴空";
         BigProgressFill.SetRatio(.42);
         _lyrics[1].IsActive=true;
-        _lyrics[1].LineOpacity=1;
         _lyrics[1].ShowRomanization=true;
 
         Pump(350);
@@ -2090,6 +2089,45 @@ public partial class MainWindow
             return Color.FromArgb((byte)a,Channel(2),Channel(1),Channel(0));
         }
         static int Delta(Color a, Color b) => Math.Max(Math.Abs(a.R-b.R),Math.Max(Math.Abs(a.G-b.G),Math.Abs(a.B-b.B)));
+        foreach (bool light in new[] { false, true })
+        {
+            var amber=RestingInk(Color.FromRgb(105,52,15),light);
+            var ocean=RestingInk(Color.FromRgb(15,52,105),light);
+            var flat=RestingInk(Color.FromRgb(40,40,40),light);
+            AssertLook(amber.R>amber.B && ocean.B>ocean.R && flat.R==flat.G && flat.G==flat.B,
+                "wrong neutral hue");
+            AssertLook(Math.Abs(InkLuminance(amber)-InkLuminance(ocean))<.045 &&
+                (light ? flat.R<110 : flat.R>140),"neutral contrast drift");
+        }
+        Helpers.KaraokeText RowInk(int i) => FindDescendant<Helpers.KaraokeText>(
+            (FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(i))!;
+        if(SystemParameters.ClientAreaAnimation && _settings.EnableLyricBlur)
+        {
+            _activeLyricIndex=1;
+            _wordClock.Sync(2900,false);
+            RefreshLyricDepth();
+            Pump(90);
+            double oldRadius=RowInk(2).FocusRadius;
+            _activeLyricIndex=2;
+            _wordClock.Sync(4000,false);
+            RefreshLyricDepth(1);
+            Pump(150);
+            double incoming=RowInk(2).FocusRadius, outgoing=RowInk(1).FocusRadius;
+            Pump(115);
+            double later=RowInk(2).FocusRadius;
+            AssertLook(oldRadius>incoming && incoming>later && later>0 && outgoing>0 &&
+                RowInk(1).FocusRadius>outgoing,"missing continuous focus");
+            Pump(290);
+            AssertLook(RowInk(2).FocusRadius==0 && RowInk(1).FocusRadius==_lyrics[1].BlurRadius,"focus not settled");
+            Console.WriteLine($"PASS smooth focus {oldRadius:F2} -> {incoming:F2} -> {later:F2} -> 0, outgoing={outgoing:F2}");
+            _activeLyricIndex=3;
+            RefreshLyricDepth(2);
+            Pump(140);
+            _activeLyricIndex=1;
+            RefreshLyricDepth();
+            Pump(20);
+            AssertLook(RowInk(1).FocusRadius==0 && RowInk(3).FocusRadius==_lyrics[3].BlurRadius,"focus held after seek");
+        }
         void CheckRelease(int i, string color, string mode)
         {
             ChangeLook(normal with { LyricsMode=mode, LyricsHighlight=color, LyricsBackdrop="CinematicCover" });
@@ -2099,7 +2137,6 @@ public partial class MainWindow
             Pump(110);
             var row=(FrameworkElement)LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(i);
             var text=FindDescendant<CloudLitePlayer.Helpers.KaraokeText>(row)!;
-            var ink=((SolidColorBrush)FindResource("LyricInk")).Color;
             var accent=((SolidColorBrush)FindResource("LyricHighlight")).Color;
             if(i==1 && color=="#28D5FE") CheckWordLift(text);
             var before=SampleGlyph(text);
@@ -2112,6 +2149,7 @@ public partial class MainWindow
             var fading=SampleGlyph(text);
             Pump(380);
             var after=SampleGlyph(text);
+            var ink=_wordClock.RestingBrush.Color;
             Console.WriteLine($"Cue {i} {mode} expected {accent}, sung {before}, first {boundary}, fading {fading}, settled {after}");
             AssertLook(Delta(before,accent)<8 && Delta(after,ink)<8, "active and neutral colours");
             AssertLook(Delta(boundary,accent)<12 && Delta(fading,accent)<25, "lyric colour flash at deactivation");
@@ -2130,12 +2168,17 @@ public partial class MainWindow
         var partialText=FindDescendant<CloudLitePlayer.Helpers.KaraokeText>(partialRow)!;
         var prefix=SampleGlyph(partialText);
         var unsung=SampleGlyph(partialText,true);
+        var pastTone=SampleGlyph(RowInk(0));
+        var futureTone=SampleGlyph(RowInk(2));
+        Console.WriteLine($"TONE unsung={unsung} past={pastTone} future={futureTone} shared={_wordClock.RestingBrush.Color}");
+        AssertLook(Delta(unsung,pastTone)<8 && Delta(unsung,futureTone)<8 && Delta(prefix,unsung)>35,
+            "three resting colours differ or active text not distinct");
         _activeLyricIndex=2;
         RefreshLyricDepth(1);
         Pump(18);
         AssertLook(Delta(prefix,SampleGlyph(partialText))<10,"overlapping cue");
         var tail=SampleGlyph(partialText,true);
-        AssertLook(tail.A<155 && Math.Abs(unsung.A-tail.A)<15 && Delta(tail,unsung)<10,"unsung tail flashed");
+        AssertLook(tail.A>230 && Delta(tail,_wordClock.RestingBrush.Color)<8 && Math.Abs(unsung.A-tail.A)<15 && Delta(tail,unsung)<10,"unsung tail flashed");
         _activeLyricIndex=1;
         _wordClock.Sync(3900,false);
         RefreshLyricDepth(2);
@@ -2155,7 +2198,7 @@ public partial class MainWindow
         _activeLyricIndex=6;
         RefreshLyricDepth(5);
         Pump(22);
-        AssertLook(stillDim.A<155 && Math.Abs(SampleGlyph(grouped,true).A-stillDim.A)<15,
+        AssertLook(stillDim.A>230 && Delta(stillDim,_wordClock.RestingBrush.Color)<8 && Math.Abs(SampleGlyph(grouped,true).A-stillDim.A)<15,
             "grouped unsung characters flashed on a neutral highlight");
         Console.WriteLine("PASS grouped words and neutral transition");
         ChangeLook(normal with { Mode="Light", LyricsMode="Light", LyricsBackdrop="Solid", LyricsHighlight="#0057AD" });
@@ -2629,7 +2672,7 @@ public partial class MainWindow
         LyricsScrollViewer.ScrollToVerticalOffset(LyricsScrollViewer.VerticalOffset + 290);
         Pump(60);
         CheckRestoredCue(31);
-        AssertLook(_lyrics[30].LineOpacity < Helpers.LyricDepthPresenter.BrowseOpacity, "stale browse mode after restore");
+        AssertLook(!_browsingLyrics && _lyrics[30].BlurRadius>0, "stale browse mode after restore");
         _pendingResumeTrack = null;
         _pendingResumeSeconds = 0;
         Console.WriteLine("PASS initial placement on resume, reversed close, late lyrics and subsequent motion");

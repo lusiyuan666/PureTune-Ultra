@@ -501,19 +501,10 @@ public class LyricLine : INotifyPropertyChanged
         }
     }
 
-    private double _lineOpacity = 0.45;
-    public double LineOpacity
-    {
-        get => _lineOpacity;
-        set
-        {
-            if (Math.Abs(_lineOpacity - value) > 0.01)
-            {
-                _lineOpacity = value;
-                OnPropertyChanged();
-            }
-        }
-    }
+    // Set before BlurRadius. Only adjacent playback cues animate, never a newly bound or sought row.
+    internal int FocusDurationMs { get; set; }
+    internal int FocusDelayMs { get; set; }
+    internal bool ReleaseHighlight { get; set; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     protected void OnPropertyChanged([CallerMemberName] string? name = null)

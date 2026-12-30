@@ -30,6 +30,12 @@ public sealed class FlowBackdrop : FrameworkElement
         internal void Apply(FlowLightingEffect shader, int index) =>
             shader.SetSpot(index, x + Offset.X, y + Offset.Y, sigma * Scale);
 
+        internal float WeightAt(double u, double v)
+        {
+            double dx = u - x - Offset.X, dy = v - y - Offset.Y, spread = sigma * Scale;
+            return (float)Math.Exp(-.5 * (dx * dx + dy * dy) / (spread * spread));
+        }
+
         internal void Prepare()
         {
             double spread = sigma * Scale;
@@ -158,6 +164,25 @@ public sealed class FlowBackdrop : FrameworkElement
         (Rgb(spot.Tint.Color) - baseColor) * (spot.Tint.Color.A / 255f * .51f * (1 - lightMix * .64f));
 
     private static float LightMix(Vector3 tone) => Math.Clamp((tone.X + tone.Y + tone.Z - 384) / 381, 0, 1);
+
+    // Nine probes in the lyric column, using the renderer's own animated inputs.
+    // No render target, texture readback or FFT work on the foreground thread.
+    internal Color ReadingTone()
+    {
+        Vector3 basis = Rgb(BaseTone.Color), sum = basis;
+        float mix = LightMix(basis);
+        foreach (var lamp in Lights)
+        {
+            float weight = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    weight += lamp.WeightAt(640 + 142 * i, 200 + 156 * j);
+            sum += Delta(lamp, basis, mix) * (weight / 9);
+        }
+        var tone = Vector3.Clamp(Vector3.Lerp(sum, new(7, 9, 15), (1 - mix) * .17f) * _baseGain,
+            Vector3.Zero, new Vector3(255));
+        return Color.FromRgb((byte)tone.X, (byte)tone.Y, (byte)tone.Z);
+    }
 
     internal ReadOnlySpan<int> PaintField()
     {

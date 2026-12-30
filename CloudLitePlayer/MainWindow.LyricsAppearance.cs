@@ -145,35 +145,38 @@ public partial class MainWindow
             last = Math.Min(last, Math.Max(old, focus) + LastDepthBand);
         }
 
-        ApplyLyricDepth(first, last);
+        ApplyLyricDepth(first, last, previous >= 0 && previous + 1 == focus && _isLyricsViewOpen);
     }
 
-    private void ApplyLyricDepth(int first, int last)
+    private void ApplyLyricDepth(int first, int last, bool animate = false)
     {
         int focus = Math.Max(0, _activeLyricIndex);
+        double cueMs = focus + 1 < _lyrics.Count
+            ? (_lyrics[focus + 1].Time - _lyrics[focus].Time).TotalMilliseconds : double.PositiveInfinity;
         double blurScale = _settings.EnableLyricBlur && !_settings.UltraLowMemoryMode
             ? _lyricsTypeScale * (_settings.LyricBlurStrengthPercent / 100d) : 0;
         for (int i = Math.Max(0, first); i <= Math.Min(last, _lyrics.Count - 1); i++)
         {
             var line = _lyrics[i];
             int distance = Math.Abs(i - focus);
-            (double radius, double opacity) = distance switch
+            double radius = distance switch
             {
-                0 => (0, 1),
-                1 => (5.0, 0.48),
-                2 => (6.4, 0.41),
-                3 => (7.2, 0.34),
-                4 => (8.0, 0.30),
-                5 => (8.6, 0.26),
-                6 => (9.0, 0.23),
-                _ => (9.5, 0.20)
+                0 => 0, 1 => 5, 2 => 6.4, 3 => 7.2, 4 => 8, 5 => 8.6, 6 => 9, _ => 9.5
             };
-            // Before the first cue keep the lead-in in focus but unsung.
-            if (_activeLyricIndex < 0 && i == 0 && line.Words.Count > 0) opacity = 0.47;
+            line.ReleaseHighlight = animate && i == focus - 1 && !_browsingLyrics;
+            line.FocusDurationMs = 0;
+            line.FocusDelayMs = 0;
+            if (animate && distance <= 6 && blurScale > 0 && !_browsingLyrics)
+            {
+                // Share the follower's cue compression and stagger. Do not wait for the
+                // focus animation to finish before starting the word clock or its light.
+                var (travel, delay) = LyricFollowMotion.LineTiming(i - focus, cueMs);
+                line.FocusDurationMs = (int)Math.Round(travel * (distance == 0 ? .62 : distance == 1 ? .68 : .54));
+                line.FocusDelayMs = delay;
+            }
             line.IsActive = i == _activeLyricIndex;
             line.IsPast = i < _activeLyricIndex;
             line.BlurRadius = _browsingLyrics ? 0 : radius * blurScale;
-            line.LineOpacity = _browsingLyrics && !line.IsActive ? LyricDepthPresenter.BrowseOpacity : opacity;
         }
     }
 }

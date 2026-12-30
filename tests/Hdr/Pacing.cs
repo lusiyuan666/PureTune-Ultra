@@ -38,7 +38,9 @@ public partial class MainWindow
             var transitions = new List<double>(800);
             var clock = Stopwatch.StartNew();
             double first = -1, last = 0;
-            int lit = 0;
+            int lit = 0, focused = 0, colored = 0, sampled = 0;
+            float maximum = 0;
+            var levels = new HashSet<int>();
             var prior = TimeSpan.MinValue;
             void Tick(object? sender, EventArgs e)
             {
@@ -53,7 +55,19 @@ public partial class MainWindow
                     if ((t + 300) % period < 850) transitions.Add(t - last);
                 }
                 last = t;
-                if (_hdrRenderer?.HasLyric == true) lit++;
+                if (_hdrRenderer is { HasLyric: true } renderer)
+                {
+                    lit++;
+                    if (lit % 25 == 1 && renderer.CheckRestingPixels()) sampled++;
+                    var sigma = renderer.FocusSigma;
+                    if (sigma > 0)
+                    {
+                        focused++;
+                        levels.Add((int)Math.Round(sigma * 100));
+                        maximum = Math.Max(maximum, sigma);
+                    }
+                    if (renderer.RestingTone == _wordClock.RestingBrush.Color) colored++;
+                }
                 Step(300 + t);
             }
             CompositionTarget.Rendering += Tick;
@@ -63,6 +77,14 @@ public partial class MainWindow
                 AmbientBlobsLayer.IsVisible, "Incomplete fullscreen pacing sample");
             if (mode == "sdr") Check(lit == 0, "Stale HDR ink in SDR");
             else if (requireHdr) Check(lit > 0, "No HDR lyric signal during pacing test");
+            Console.WriteLine($"FOCUS capable={_hdrRenderer?.SupportsFocus} count={focused} levels={levels.Count} max={maximum:F2} matched={colored}/{lit} pixels={sampled} tone={_wordClock.RestingBrush.Color}");
+            if (mode != "sdr" && requireHdr)
+            {
+                Check(sampled >= 5 && colored >= lit * .98, "No shared HDR resting tone");
+                if (System.Windows.SystemParameters.ClientAreaAnimation)
+                    Check(levels.Count >= 8 && focused < lit * .60 && _hdrRenderer?.SupportsFocus == true,
+                        "Gradual HDR focus missing or never cleared");
+            }
             gaps.Sort();
             transitions.Sort();
             static double P(List<double> a, double q) => a[(int)(q * (a.Count - 1))];

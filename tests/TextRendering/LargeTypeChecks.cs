@@ -115,7 +115,7 @@ internal static class LargeTypeChecks
         VisualTreeHelper.SetRootDpi(board, new DpiScale(scale, scale));
         Layout(board,660,224);
         depth.Radius = 2;
-        Must((depth.CacheMode == null) == low, $"shallow blur cache {scale}, actual {VisualTreeHelper.GetDpi(depth).DpiScaleY}, radius {depth.Radius}, opacity {depth.TargetOpacity}, mode {depth.CacheMode}");
+        Must((depth.CacheMode == null) == low, $"shallow blur cache {scale}, actual {VisualTreeHelper.GetDpi(depth).DpiScaleY}, radius {depth.Radius}, mode {depth.CacheMode}");
         depth.Radius = 0;
         Must(depth.CacheMode == null, "active lyric cache");
 
@@ -198,7 +198,7 @@ internal static class LargeTypeChecks
         w.ImmersiveLyricsLayer.Visibility = Visibility.Visible;
         w.ImmersiveLyricsLayer.Opacity = 1;
         w.BigTitleText.Text = "秘密";
-        var line = new LyricLine { Text = "光落在窗边", IsActive = true, LineOpacity = 1, Translation="测试译文",
+        var line = new LyricLine { Text = "光落在窗边", IsActive = true, Translation="测试译文",
             ShowTranslation = true, Romanization="guang luo zai chuang bian", ShowRomanization = true,
             Words = Enumerable.Range(0,5).Select(i=>new LyricWord(i,1,300*i,300)).ToArray() };
         w.LyricsItemsControl.ItemsSource=new[]{line};

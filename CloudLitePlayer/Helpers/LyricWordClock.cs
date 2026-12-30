@@ -7,6 +7,15 @@ namespace CloudLitePlayer.Helpers;
 // takes the mixer lock, and only the current, visible QRC line gets frame callbacks.
 public sealed class LyricWordClock
 {
+    // One mutable colour source for every resting row and every unsung gradient stop.
+    public SolidColorBrush RestingBrush { get; } = new(Color.FromRgb(155,155,155));
+    internal GradientStop RestingStop { get; } = new(Color.FromRgb(155,155,155), 1);
+    internal void SetRestingInk(Color color)
+    {
+        if (RestingBrush.Color == color) return;
+        RestingStop.Color = RestingBrush.Color = color;
+    }
+
     internal KaraokeText.Prepared? Next { get; set; }
     private KaraokeText? _target;
     private bool _running, _subscribed;

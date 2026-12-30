@@ -51,65 +51,59 @@ public sealed class KaraokeText : Control
     internal Border? FallbackHost => Parent as Border is { Name: "LyricFallback" } host ? host : null;
     internal bool HasSingingLayout => Singing && _paintedLayout != null;
 
-    // Keep the final sung colour until the row has dimmed. Both LRC and
-    // time-aligned lines use the same handoff. Only outgoing rows animate.
+    // The parent stack carries exactly the BlurEffect sampled by DirectComposition.
+    internal double FocusRadius => FallbackHost?.Parent is UIElement { Effect: System.Windows.Media.Effects.BlurEffect blur }
+        ? blur.Radius : 0;
+
     private Color? _paintedHighlight;
     private double _lastPosition;
     private Brush? _exitTarget;
-    private SolidColorBrush? _exitInk, _exitUnsung;
+    private SolidColorBrush? _exitInk;
+    private AnimationClock? _releaseClock;
 
-    private static SolidColorBrush FadeToNeutral(Color from, Color to)
+    private static ColorAnimation Release(Color target) => new(target, TimeSpan.FromMilliseconds(390))
     {
-        var ink = new SolidColorBrush(from);
-        var fade = new ColorAnimation(to, TimeSpan.FromMilliseconds(145))
-        {
-            BeginTime = TimeSpan.FromMilliseconds(LyricDepthPresenter.FadeMilliseconds),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
-        };
-        fade.Completed += (_, _) =>
-        {
-            ink.Color = to;
-            ink.BeginAnimation(SolidColorBrush.ColorProperty, null);
-        };
-        ink.BeginAnimation(SolidColorBrush.ColorProperty, fade);
-        return ink;
-    }
+        EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseInOut }
+    };
 
     private void ResetExitInk()
     {
         _paintedHighlight = null;
-        _exitInk = _exitUnsung = null;
+        _exitInk = null;
+        _releaseClock = null;
         _exitTarget = null;
     }
 
     private void SetRestingInk(FormattedText layout)
     {
         if (_paintedHighlight is Color from && Foreground is SolidColorBrush neutral &&
-            from != neutral.Color && IsVisible && IsLoaded)
+            DataContext is LyricLine { ReleaseHighlight: true } &&
+            from != neutral.Color && IsVisible && IsLoaded && SystemParameters.ClientAreaAnimation)
         {
             _exitTarget = Foreground;
-            _exitInk = FadeToNeutral(from, neutral.Color);
+            var ink = _exitInk = new SolidColorBrush(from);
+            var fade = _releaseClock = Release(neutral.Color).CreateClock();
+            fade.Completed += (_, _) =>
+            {
+                if (_exitInk != ink || Singing) return;
+                ResetExitInk();
+                // Rejoin the shared, slowly changing colour after the handoff.
+                InvalidateVisual();
+            };
+            ink.ApplyAnimationClock(SolidColorBrush.ColorProperty, fade);
         }
         _paintedHighlight = null;
-        if (_exitInk?.HasAnimatedProperties != true || _exitTarget != Foreground)
+        if (_exitInk == null || _exitTarget != Foreground)
         {
             ResetExitInk();
             layout.SetForegroundBrush(Foreground);
             return;
         }
-
         layout.SetForegroundBrush(_exitInk);
-        // Overlapping cues can switch lines before all the words were sung.
-        // Keep the unsung tail dim throughout the handoff.
-        if (DataContext is not LyricLine { Words.Count: > 0 } line ||
-            Foreground is not SolidColorBrush normal) return;
+        if (DataContext is not LyricLine { Words.Count: > 0 } line) return;
         foreach (var word in line.Words)
-        {
-            if (word.StartMs < _lastPosition) continue;
-            var c = normal.Color;
-            _exitUnsung ??= FadeToNeutral(Color.FromArgb(119, c.R, c.G, c.B), normal.Color);
-            layout.SetForegroundBrush(_exitUnsung, word.Offset, word.Length);
-        }
+            if (word.StartMs >= _lastPosition)
+                layout.SetForegroundBrush(Foreground, word.Offset, word.Length);
     }
 
     public KaraokeText()
@@ -187,15 +181,14 @@ public sealed class KaraokeText : Control
                         {
                             slice.Settle();
                             dc.PushTransform(slice.Motion);
-                            Brush brush = _exitInk ?? Foreground;
-                            if (slice.IsUnsung(_lastPosition) && Foreground is SolidColorBrush neutral)
+                            // Freeze the last wipe edge, including a half-sung word. Fade
+                            // only the lit stop, never paint the remaining letters white.
+                            if (_releaseClock != null && !slice.IsUnsung(_lastPosition))
                             {
-                                // Even identical accent and base colours need an
-                                // opacity transition on the unsung syllables.
-                                var c = neutral.Color;
-                                brush = _exitUnsung ??= FadeToNeutral(Color.FromArgb(119, c.R, c.G, c.B), c);
+                                slice.Ink.GradientStops[0].ApplyAnimationClock(GradientStop.ColorProperty, _releaseClock);
+                                dc.DrawGlyphRun(slice.Ink, run);
                             }
-                            dc.DrawGlyphRun(brush, run);
+                            else dc.DrawGlyphRun(Foreground, run);
                             dc.Pop();
                         }
                         return;
@@ -206,9 +199,9 @@ public sealed class KaraokeText : Control
             return;
         }
 
-        var ready = Clock.Next;
+        var ready = outgoing?.Layout == _layout ? outgoing : Clock.Next;
         if (ready?.Layout != _layout) ready = Shape(_layout, line);
-        else Clock.Next = null;
+        else if (ready == Clock.Next) Clock.Next = null;
         _singingRuns = ready;
         foreach (var item in ready.StaticParts) dc.DrawDrawing(item);
         foreach (var (run, slice) in ready.Parts)
@@ -216,7 +209,8 @@ public sealed class KaraokeText : Control
             var lit = (Highlight as SolidColorBrush)?.Color ?? (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             var dim = (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             slice.Ink.GradientStops[0].Color = lit;
-            slice.Ink.GradientStops[1].Color = Color.FromArgb(119, dim.R, dim.G, dim.B);
+            if (Foreground == Clock.RestingBrush) slice.Ink.GradientStops[1] = Clock.RestingStop;
+            else slice.Ink.GradientStops[1].Color = dim;
             dc.PushTransform(slice.Motion);
             dc.DrawGlyphRun(slice.Ink, run);
             dc.Pop();
@@ -317,8 +311,9 @@ public sealed class KaraokeText : Control
             curve.Freeze();
             return curve;
         }
-        internal readonly LinearGradientBrush Ink = new(Colors.White, Color.FromArgb(119, 255, 255, 255), 0)
+        internal readonly LinearGradientBrush Ink = new(Colors.White, Colors.Gray, 0)
         {
+            ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation,
             MappingMode = BrushMappingMode.Absolute
         };
         private readonly double _duration = Math.Max(1, word.DurationMs);

@@ -13,12 +13,20 @@ internal sealed partial class HighlightScene : IDisposable
 {
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
-    private readonly IDCompositionDevice _composition;
+    private readonly IDCompositionDesktopDevice _composition;
     private readonly IDCompositionTarget _target;
-    private readonly IDCompositionVisual _root;
+    private readonly IDCompositionVisual _root, _lyrics;
+    private readonly IDCompositionGaussianBlurEffect? _focusBlur;
+    internal bool SupportsFocus => _focusBlur != null;
+    internal float FocusSigma { get; private set; }
     private bool _dirty;
     private bool _visible = true;
     internal bool IsVisible => _visible;
+
+    // The binding's generic factory constrains T to the legacy device. The
+    // desktop interface derives from Device2 and is requested by IID instead.
+    [System.Runtime.InteropServices.DllImport("dcomp.dll", ExactSpelling = true)]
+    private static extern int DCompositionCreateDevice3(IntPtr device, in Guid iid, out IntPtr result);
 
     internal HighlightScene(IntPtr window)
     {
@@ -28,9 +36,20 @@ internal sealed partial class HighlightScene : IDisposable
                 DeviceCreationFlags.BgraSupport, [FeatureLevel.Level_11_0]);
             _context = _device.ImmediateContext;
             using var dxgi = _device.QueryInterface<IDXGIDevice>();
-            _composition = DComp.DCompositionCreateDevice<IDCompositionDevice>(dxgi);
+            System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(
+                DCompositionCreateDevice3(dxgi.NativePointer, typeof(IDCompositionDesktopDevice).GUID, out var handle));
+            _composition = new IDCompositionDesktopDevice(handle);
             _composition.CreateTargetForHwnd(window, false, out _target).CheckError();
-            _root = _composition.CreateVisual();
+            _composition.CreateVisual(out var root).CheckError();
+            _root = root;
+            _composition.CreateVisual(out var lyrics).CheckError();
+            _lyrics = lyrics;
+            _root.AddVisual(_lyrics, true, null!).CheckError();
+            // One effect on the lyric subtree. Base and additive light are filtered
+            // together, never the cover or the entire 4K target.
+            using var effects = _composition.QueryInterfaceOrNull<IDCompositionDevice3>();
+            if (effects != null && effects.CreateGaussianBlurEffect(out var focus).Success)
+                _focusBlur = focus;
             _target.SetRoot(_root).CheckError();
         }
         catch
@@ -38,6 +57,19 @@ internal sealed partial class HighlightScene : IDisposable
             Dispose();
             throw;
         }
+    }
+
+    internal void SetFocus(float sigma)
+    {
+        if (_focusBlur == null || FocusSigma == sigma) return;
+        if (sigma > 0)
+        {
+            _focusBlur.SetStandardDeviation(sigma).CheckError();
+            if (FocusSigma == 0) _lyrics.SetEffect(_focusBlur).CheckError();
+        }
+        else _lyrics.SetEffect(null!).CheckError();
+        FocusSigma = sigma;
+        _dirty = true;
     }
 
     internal void SetVisible(bool visible)
@@ -59,6 +91,8 @@ internal sealed partial class HighlightScene : IDisposable
     {
         _target?.SetRoot(null!);
         _composition?.Commit();
+        _focusBlur?.Dispose();
+        _lyrics?.Dispose();
         _root?.Dispose();
         _target?.Dispose();
         _composition?.Dispose();
@@ -73,7 +107,7 @@ internal sealed partial class HighlightScene : IDisposable
     internal sealed class Tile : IDisposable
     {
         private readonly HighlightScene _scene;
-        private readonly IDCompositionVisual _visual;
+        private readonly IDCompositionVisual _visual, _parent;
         private readonly IDCompositionSurface _surface;
         private readonly int _width, _height;
         private Matrix3x2 _matrix;
@@ -87,7 +121,7 @@ internal sealed partial class HighlightScene : IDisposable
             if (opacity == _opacity) return;
             if (_fade == null)
             {
-                _fade = _scene._composition.CreateEffectGroup();
+                _scene._composition.CreateEffectGroup(out _fade).CheckError();
                 _visual.SetEffect(_fade).CheckError();
             }
             _fade.SetOpacity(opacity).CheckError();
@@ -98,21 +132,23 @@ internal sealed partial class HighlightScene : IDisposable
         internal bool IsGlyphBase { get; }
         internal Matrix3x2 Transform => _matrix;
 
-        internal Tile(HighlightScene scene, int width, int height, bool glyphBase = false)
+        internal Tile(HighlightScene scene, int width, int height, bool glyphBase = false, bool artwork = false)
         {
+            _parent = artwork ? scene._root : scene._lyrics;
             IsGlyphBase = glyphBase;
             _scene = scene;
             _width = width;
             _height = height;
             try
             {
-                _visual = scene._composition.CreateVisual();
+                scene._composition.CreateVisual(out var visual).CheckError();
+                _visual = visual;
                 scene._composition.CreateSurface((uint)width, (uint)height, Format.R16G16B16A16_Float,
                     AlphaMode.Premultiplied, out _surface).CheckError();
                 _visual.SetContent(_surface).CheckError();
                 // Put all coverage below additive surfaces, including light
                 // allocated later as a syllable begins.
-                scene._root.AddVisual(_visual, glyphBase, null!).CheckError();
+                _parent.AddVisual(_visual, glyphBase, null!).CheckError();
             }
             catch
             {
@@ -148,7 +184,7 @@ internal sealed partial class HighlightScene : IDisposable
 
         public void Dispose()
         {
-            _scene._root.RemoveVisual(_visual);
+            _parent.RemoveVisual(_visual);
             _scene.VerifyRemoval(this);
             _scene._dirty = true;
             _fade?.Dispose();

@@ -174,6 +174,7 @@ public partial class MainWindow
         int veil = !solid && light && SelectedBackdrop == null ? 165 : 0;
         _lyricVeilAlpha = (byte)veil;
         LyricVeil.Background = BaseToneBrush(_lyricVeilAlpha);
+        RefreshRestingInk(trackChange);
     }
 
     // Preserve the same background when changing glass quality. No live visual

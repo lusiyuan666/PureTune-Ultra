@@ -11,6 +11,25 @@ internal sealed partial class HdrHighlights
     {
         internal HighlightScene.Tile? TileForCheck => _tile;
         internal HighlightScene.Tile? BaseForCheck => _base;
+        // Sample an opaque pixel from an untouched, not-yet-sung glyph.
+        // Confirm coverage, paper white scaling and all three channels.
+        internal bool CheckResting(HdrHighlights owner)
+        {
+            if (_edge != 0 || _base == null || _tile != null) return false;
+            for (int i = 0; i < _basePixels.Length; i += 4)
+            {
+                if (_mask[i+3] < 192) continue;
+                float alpha = _mask[i+3]/255f;
+                float white = alpha * owner._white;
+                if (Math.Abs((float)_basePixels[i+3]-alpha) > .001 ||
+                    Math.Abs((float)_basePixels[i]-white*owner._neutral.ScR) > .002 ||
+                    Math.Abs((float)_basePixels[i+1]-white*owner._neutral.ScG) > .002 ||
+                    Math.Abs((float)_basePixels[i+2]-white*owner._neutral.ScB) > .002)
+                    throw new InvalidOperationException("Untouched lyric pixels have different colour or coverage");
+                return true;
+            }
+            return false;
+        }
         internal bool Aligned => _base != null && (_tile == null || _tile.Transform == _base.Transform);
     }
     internal (int Stale, float Peak) InspectLight()
@@ -28,10 +47,21 @@ internal sealed partial class HdrHighlights
         return (stale, peak);
     }
 
+    internal bool CheckRestingPixels() => _ink.Any(ink => ink.CheckResting(this));
+    internal bool SupportsFocus => _scene.SupportsFocus;
+    internal float FocusSigma => _scene.FocusSigma;
+    internal System.Windows.Media.Color RestingTone => _neutral;
+
     partial void ObserveLyricLight(KaraokeText? ready, float opacity)
     {
         if (ready != null && (_fallback != ready.FallbackHost || _ink.Count == 0 || _ink.Any(i => !i.Aligned)))
             throw new InvalidOperationException("Missing base tile, duplicate WPF owner or stale HDR pose");
+        if (ready != null && _scene.SupportsFocus)
+        {
+            var matrix = ToWindow(ready);
+            if (Math.Abs(ready.FocusRadius * _dpi * Math.Abs(matrix.M11) / 3 - FocusSigma) > .001)
+                throw new InvalidOperationException("Unequal highlight and text focus");
+        }
         LyricSample?.Invoke(ready, opacity);
     }
 }

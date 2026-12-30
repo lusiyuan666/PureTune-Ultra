@@ -3,35 +3,12 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using CloudLitePlayer.Models;
 
 namespace CloudLitePlayer.Helpers;
 
 public sealed class LyricDepthPresenter : Decorator
 {
-    internal const int FadeMilliseconds = 200;
-    internal const double BrowseOpacity = 0.76;
-
-    public static readonly DependencyProperty TargetOpacityProperty = DependencyProperty.Register(
-        nameof(TargetOpacity), typeof(double), typeof(LyricDepthPresenter),
-        new FrameworkPropertyMetadata(1d, (d, e) => ((LyricDepthPresenter)d).FadeTo((double)e.NewValue)));
-
-    public double TargetOpacity
-    {
-        get => (double)GetValue(TargetOpacityProperty);
-        set => SetValue(TargetOpacityProperty, value);
-    }
-
-    private void FadeTo(double target)
-    {
-        UpdateGlyphCache();
-        double current = Opacity;
-        Opacity = target;
-        var fade = IsLoaded && IsVisible && target is > 0.20 and < 1 && target != BrowseOpacity && Math.Abs(target - current) > 0.005
-            ? new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(FadeMilliseconds)) { FillBehavior = FillBehavior.Stop }
-            : null;
-        BeginAnimation(OpacityProperty, fade);
-    }
-
     public static readonly DependencyProperty RadiusProperty = DependencyProperty.Register(
         nameof(Radius), typeof(double), typeof(LyricDepthPresenter),
         new FrameworkPropertyMetadata(0d, (d, _) => ((LyricDepthPresenter)d).UpdateDepth()));
@@ -42,9 +19,10 @@ public sealed class LyricDepthPresenter : Decorator
         set => SetValue(RadiusProperty, value);
     }
 
-    private static readonly BitmapCache BlurredRowCache = CreateCache(0.75);
-    private static readonly BitmapCache SoftRowCache = CreateCache(0.50);
-    private static readonly BitmapCache DeepRowCache = CreateCache(0.25);
+    private static readonly BitmapCache BlurredRowCache = CreateCache(.75);
+    private static readonly BitmapCache SoftRowCache = CreateCache(.50);
+    private static readonly BitmapCache FarRowCache = CreateCache(.375);
+    private static readonly BitmapCache DeepRowCache = CreateCache(.25);
 
     private static BitmapCache CreateCache(double scale)
     {
@@ -67,43 +45,73 @@ public sealed class LyricDepthPresenter : Decorator
 
     private void UpdateGlyphCache()
     {
-        // Cache only neighboring blurred lines. An active word changes on
-        // every frame, and browsing must not pin a surface for every line.
-        // A blurred block can span the original, phonetics and translation.
-        // Keep the active line native. Strong blur has no fine strokes to
-        // preserve, so avoid rasterizing a full-size surface on each cue.
-        // A weak blur must not resample already scaled outlines at 75% on a 96/120 dpi monitor.
         bool native = Radius < 8 && VisualTreeHelper.GetDpi(this).DpiScaleY < 1.5;
-        var cache = TargetOpacity <= 0.20 || Radius <= 0 || native ? null
+        var cache = Radius <= 0 || native ? null
             : Radius >= 18 ? DeepRowCache
+            : Radius >= 12 && VisualTreeHelper.GetDpi(this).DpiScaleY >= 1.5 ? FarRowCache
             : Radius >= 9 ? SoftRowCache
             : BlurredRowCache;
         if (CacheMode != cache) CacheMode = cache;
     }
 
+    // Every interruption starts from the effective WPF radius. The HDR compositor
+    // reads this same animated value, including the follower's stagger and seeks.
     private void UpdateDepth()
     {
         if (Child is not UIElement text) return;
-        UpdateGlyphCache();
-        double to = Radius;
-        if (to == 0)
+        _focus = null;
+        var blur = text.Effect as BlurEffect;
+        double from = blur?.Radius ?? 0, to = Radius;
+        var line = DataContext as LyricLine;
+        bool animate = IsLoaded && IsVisible && SystemParameters.ClientAreaAnimation &&
+            line is { FocusDurationMs: > 8 } && Math.Abs(from - to) > .01;
+        if (to <= 0 && !animate)
         {
-            // Rows inside the reading area draw at native resolution, even just after a seek.
             text.Effect = null;
+            UpdateGlyphCache();
             return;
         }
-        var blur = text.Effect as BlurEffect;
-        double from = blur?.Radius ?? 0;
-        blur ??= new BlurEffect { Radius = 0, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality };
+        blur ??= new BlurEffect { KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality };
+        // A one-pixel change on distant, already blurred rows is subpixel in
+        // their cached surface. Save full filtering for the two focus rows.
+        blur.RenderingBias = from > 0 && to > 0 && VisualTreeHelper.GetDpi(this).DpiScaleY >= 1.5
+            ? RenderingBias.Performance : RenderingBias.Quality;
         text.Effect = blur;
         blur.BeginAnimation(BlurEffect.RadiusProperty, null);
-        blur.Radius = to;
-
-        // Ease the first softening as a line leaves the clear reading area.
-        if (IsLoaded && IsVisible && TargetOpacity > 0.20 && TargetOpacity != BrowseOpacity && from == 0)
+        blur.Radius = animate ? from : to;
+        if (!animate)
         {
-            var focus = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(180)) { FillBehavior = FillBehavior.Stop };
-            blur.BeginAnimation(BlurEffect.RadiusProperty, focus);
+            UpdateGlyphCache();
+            return;
         }
+
+        // Native outlines on approach, cached backing on departure. A delayed
+        // clock must hold the starting radius, never expose its final value early.
+        if (to == 0) CacheMode = null;
+        else if (from == 0) UpdateGlyphCache();
+        var duration = TimeSpan.FromMilliseconds(line!.FocusDurationMs + line.FocusDelayMs);
+        var focus = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.HoldEnd };
+        focus.KeyFrames.Add(new DiscreteDoubleKeyFrame(from, TimeSpan.Zero));
+        if (line.FocusDelayMs > 0)
+            focus.KeyFrames.Add(new LinearDoubleKeyFrame(from, TimeSpan.FromMilliseconds(line.FocusDelayMs)));
+        focus.KeyFrames.Add(new SplineDoubleKeyFrame(to, duration, new KeySpline(.32, .02, .53, 1)));
+        // The shallow changes in peripheral blur should not invalidate every
+        // cached bitmap on each 160 Hz motion tick. Position remains full rate.
+        if (from > 0 && to > 0)
+            Timeline.SetDesiredFrameRate(focus, Math.Max(from, to) > 10 && Math.Abs(from-to) < 2 ? 9 : 22);
+        var clock = focus.CreateClock();
+        _focus = clock;
+        clock.Completed += (_, _) =>
+        {
+            if (_focus != clock || text.Effect != blur || Radius != to) return;
+            _focus = null;
+            blur.Radius = to;
+            blur.BeginAnimation(BlurEffect.RadiusProperty, null);
+            if (to == 0) text.Effect = null;
+            UpdateGlyphCache();
+        };
+        blur.ApplyAnimationClock(BlurEffect.RadiusProperty, clock);
     }
+
+    private AnimationClock? _focus;
 }
