@@ -26,6 +26,29 @@ internal sealed class LyricFollowMotion
     private int _anchorIndex = -1;
     private int _corrections;
 
+    // Only a change of focus moves the light between lines. Page entrance
+    // and native window motion keep their own, uninterrupted lighting.
+    private TranslateTransform? _cueTravel;
+    internal double RemainingCueTravel => Math.Abs((_seekMotion ?? _cueTravel)?.Y ?? 0);
+
+    // HDR follows the active row's clock, including its initial
+    // stagger. A pending clock has not started yet, a missing one is at rest.
+    private AnimationClock? _cueClock;
+    internal double CueProgress => _cueClock == null ? 1 : _cueClock.CurrentProgress ?? 0;
+
+    private void AnimateCue(TranslateTransform move, DoubleAnimationBase animation)
+    {
+        var clock = animation.CreateClock();
+        _cueClock = clock;
+        clock.Completed += CueCompleted;
+        move.ApplyAnimationClock(TranslateTransform.YProperty, clock);
+    }
+
+    private void CueCompleted(object? sender, EventArgs args)
+    {
+        if (ReferenceEquals(sender, _cueClock)) _cueClock = null;
+    }
+
     // Only a live row can carry its in-flight translation across a close reversal.
     // A seek or a recycled row needs placement before the page becomes visible again.
     internal bool CanContinueAt(ItemsControl items, int index) =>
@@ -123,6 +146,7 @@ internal sealed class LyricFollowMotion
         // Leave the outgoing clocks in place until BeginAnimation replaces them:
         // clearing them first exposes a single frame with every translation at 0.
         if (_seekMotion != null) ClearMotion();
+        _cueClock = null;
         _moving.Clear();
         _anchor = anchor;
         _anchorIndex = index;
@@ -130,6 +154,7 @@ internal sealed class LyricFollowMotion
 
         AnimateRows(items, viewer, index, delta, maxDurationMs, fps, adjacent, offsets, carry, pendingScroll: delta,
             waveMs: forward ? nextCueMs : 0);
+        _cueTravel = _moving.GetValueOrDefault(anchor);
         foreach (var row in offsets.Keys)
             if (!_moving.ContainsKey(row) && row.RenderTransform is TranslateTransform old)
                 old.BeginAnimation(TranslateTransform.YProperty, null);
@@ -177,7 +202,8 @@ internal sealed class LyricFollowMotion
                 animation.KeyFrames.Add(new LinearDoubleKeyFrame(start, TimeSpan.FromMilliseconds(delay)));
             animation.KeyFrames.Add(new SplineDoubleKeyFrame(0, TimeSpan.FromMilliseconds(travel + delay), waveMs > 0 ? LineTravel : Settle));
             Timeline.SetDesiredFrameRate(animation, fps);
-            move.BeginAnimation(TranslateTransform.YProperty, animation);
+            if (i == index && leadInMs == 0) AnimateCue(move, animation);
+            else move.BeginAnimation(TranslateTransform.YProperty, animation);
             _moving.Add(row, move);
             return true;
         }
@@ -281,7 +307,7 @@ internal sealed class LyricFollowMotion
         {
             if (ReferenceEquals(move, _seekMotion)) ClearMotion();
         };
-        move.BeginAnimation(TranslateTransform.YProperty, scroll);
+        AnimateCue(move, scroll);
         return true;
     }
 
@@ -310,6 +336,8 @@ internal sealed class LyricFollowMotion
 
     private void ClearMotion()
     {
+        _cueClock = null;
+        _cueTravel = null;
         if (_seekMotion != null)
         {
             _seekMotion.BeginAnimation(TranslateTransform.YProperty, null);

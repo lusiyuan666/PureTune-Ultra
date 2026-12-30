@@ -4117,10 +4117,12 @@
                                                 </StackPanel.RenderTransform>
                                                 <helpers:LyricDepthPresenter Radius="{Binding BlurRadius}" TargetOpacity="{Binding LineOpacity}">
                                                     <StackPanel>
-                                                        <helpers:KaraokeText HorizontalAlignment="Left" Highlight="{DynamicResource LyricHighlight}" Singing="{Binding IsActive}" Clock="{StaticResource WordClock}"
+                                                        <Border x:Name="LyricFallback">
+                                                            <helpers:KaraokeText HorizontalAlignment="Left" Highlight="{DynamicResource LyricHighlight}" Singing="{Binding IsActive}" Clock="{StaticResource WordClock}"
                                                                                  AutomationProperties.Name="{Binding Text}" IsHitTestVisible="False"
                                                                                  LineHeight="{DynamicResource LyricsLineHeight}"
                                                                                  FontSize="{DynamicResource LyricsTextSize}" FontWeight="Bold" Foreground="{DynamicResource LyricInk}"/>
+                                                        </Border>
                                                         <TextBlock Text="{Binding Romanization}" TextWrapping="Wrap" Margin="{DynamicResource LyricsTranslationMargin}"
                                                                    FontSize="{DynamicResource LyricsTranslationSize}" LineHeight="{DynamicResource LyricsTranslationHeight}" Foreground="{DynamicResource LyricSecondary}"
                                                                    Visibility="{Binding DisplayRomanization, Converter={StaticResource BoolToVis}}"/>

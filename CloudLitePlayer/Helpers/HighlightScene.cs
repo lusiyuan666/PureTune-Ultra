@@ -7,8 +7,8 @@ using Vortice.Mathematics;
 
 namespace CloudLitePlayer.Helpers;
 
-// DirectComposition belongs to the player HWND. Small premultiplied scRGB
-// surfaces carry full singing glyphs or just the extra light for artwork.
+// Premultiplied scRGB. Lyric base tiles carry coverage, while the matching
+// light tiles and the cover carry only additive energy.
 internal sealed partial class HighlightScene : IDisposable
 {
     private readonly ID3D11Device _device;
@@ -67,7 +67,8 @@ internal sealed partial class HighlightScene : IDisposable
     }
 
     // Implemented only in the isolated integration checks, compiled out of the player.
-    partial void VerifyUpload(ID3D11Texture2D texture, Box box, Half[] pixels, int width, int height);
+    partial void VerifyUpload(Tile tile, ID3D11Texture2D texture, Box box, Half[] pixels, int width, int height, bool artwork);
+    partial void VerifyRemoval(Tile tile);
 
     internal sealed class Tile : IDisposable
     {
@@ -94,8 +95,12 @@ internal sealed partial class HighlightScene : IDisposable
             _scene._dirty = true;
         }
 
-        internal Tile(HighlightScene scene, int width, int height)
+        internal bool IsGlyphBase { get; }
+        internal Matrix3x2 Transform => _matrix;
+
+        internal Tile(HighlightScene scene, int width, int height, bool glyphBase = false)
         {
+            IsGlyphBase = glyphBase;
             _scene = scene;
             _width = width;
             _height = height;
@@ -105,7 +110,9 @@ internal sealed partial class HighlightScene : IDisposable
                 scene._composition.CreateSurface((uint)width, (uint)height, Format.R16G16B16A16_Float,
                     AlphaMode.Premultiplied, out _surface).CheckError();
                 _visual.SetContent(_surface).CheckError();
-                scene._root.AddVisual(_visual, true, null!).CheckError();
+                // Put all coverage below additive surfaces, including light
+                // allocated later as a syllable begins.
+                scene._root.AddVisual(_visual, glyphBase, null!).CheckError();
             }
             catch
             {
@@ -123,7 +130,7 @@ internal sealed partial class HighlightScene : IDisposable
             _scene._dirty = true;
         }
 
-        internal void Paint(Half[] rgba)
+        internal void Paint(Half[] rgba, bool artwork = false)
         {
             if (rgba.Length != 4 * _width * _height) throw new ArgumentException(nameof(rgba));
             using var region = _surface.BeginDraw<IDXGISurface>(null, out var point);
@@ -133,7 +140,7 @@ internal sealed partial class HighlightScene : IDisposable
                 using var texture = region.QueryInterface<ID3D11Texture2D>();
                 var box = new Box(point.X, point.Y, 0, point.X + _width, point.Y + _height, 1);
                 _scene._context.UpdateSubresource<Half>(rgba, texture, 0, (uint)_width * 8, 0, box);
-                _scene.VerifyUpload(texture, box, rgba, _width, _height);
+                _scene.VerifyUpload(this, texture, box, rgba, _width, _height, artwork);
             }
             finally { _surface.EndDraw().CheckError(); }
             _scene._dirty = true;
@@ -142,6 +149,7 @@ internal sealed partial class HighlightScene : IDisposable
         public void Dispose()
         {
             _scene._root.RemoveVisual(_visual);
+            _scene.VerifyRemoval(this);
             _scene._dirty = true;
             _fade?.Dispose();
             _visual.Dispose();

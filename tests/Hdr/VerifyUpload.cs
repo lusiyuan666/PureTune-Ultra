@@ -4,26 +4,73 @@ using Vortice.Mathematics;
 
 namespace CloudLitePlayer.Helpers;
 
+internal sealed partial class HdrHighlights
+{
+    internal Action<KaraokeText?, float>? LyricSample;
+    private sealed partial class Ink
+    {
+        internal HighlightScene.Tile? TileForCheck => _tile;
+        internal HighlightScene.Tile? BaseForCheck => _base;
+        internal bool Aligned => _base != null && (_tile == null || _tile.Transform == _base.Transform);
+    }
+    internal (int Stale, float Peak) InspectLight()
+    {
+        if (!_scene.IsVisible) return default;
+        int stale = 0;
+        float peak = 0;
+        foreach (var (tile, light) in _scene.LyricTiles)
+        {
+            if (!_ink.Any(i => ReferenceEquals(i.TileForCheck, tile))) ++stale;
+            peak = Math.Max(peak, light);
+        }
+        foreach (var tile in _scene.Bases)
+            if (!_ink.Any(i => ReferenceEquals(i.BaseForCheck, tile))) ++stale;
+        return (stale, peak);
+    }
+
+    partial void ObserveLyricLight(KaraokeText? ready, float opacity)
+    {
+        if (ready != null && (_fallback != ready.FallbackHost || _ink.Count == 0 || _ink.Any(i => !i.Aligned)))
+            throw new InvalidOperationException("Missing base tile, duplicate WPF owner or stale HDR pose");
+        LyricSample?.Invoke(ready, opacity);
+    }
+}
+
 internal sealed partial class HighlightScene
 {
-    internal static bool VerifyPixels, ArtVerified, TextVerified, TailVerified;
+    internal static bool VerifyPixels, BaseVerified, ArtVerified, TextVerified, TailVerified;
+    internal readonly Dictionary<Tile, float> LyricTiles = [];
+    internal readonly HashSet<Tile> Bases = [];
+    partial void VerifyRemoval(Tile tile)
+    {
+        Bases.Remove(tile);
+        LyricTiles.Remove(tile);
+    }
 
     // Read only our own just-written box, before EndDraw. Never capture the screen.
-    partial void VerifyUpload(ID3D11Texture2D texture, Box box, Half[] pixels, int width, int height)
+    partial void VerifyUpload(Tile tile, ID3D11Texture2D texture, Box box, Half[] pixels, int width, int height, bool artwork)
     {
         if (!VerifyPixels) return;
-        if (ArtVerified && TextVerified && TailVerified) return;
-        float alpha = 0;
-        for (int i = 3; i < pixels.Length; i += 4)
+        if (tile.IsGlyphBase) Bases.Add(tile);
+        if (artwork && ArtVerified || tile.IsGlyphBase && BaseVerified) return;
+        float peak = 0;
+        for (int i = 0; i < pixels.Length; i += 4)
         {
-            float a = (float)pixels[i];
-            if (!(a >= 0 && a <= 1)) throw new InvalidOperationException("Invalid FP16 alpha");
-            alpha = Math.Max(a, alpha);
+            if (tile.IsGlyphBase)
+            {
+                if ((float)pixels[i+3] is < 0 or > 1)
+                    throw new InvalidOperationException("Invalid base ink coverage");
+                peak = Math.Max(peak, (float)pixels[i+3]);
+                continue;
+            }
+            if (pixels[i+3] != (Half)0)
+                throw new InvalidOperationException("The light plane must not replace any base pixels");
+            peak = Math.Max(peak, Math.Max((float)pixels[i], Math.Max((float)pixels[i+1], (float)pixels[i+2])));
         }
-        bool art = alpha == 0;
-        bool tail = alpha > 0 && Math.Abs(alpha - 119 / 255f) < .001f;
-        if ((art ? ArtVerified : tail ? TailVerified : TextVerified) ||
-            (!art && !tail && alpha < .99f) || pixels.Max() <= (Half)0) return;
+        if (!artwork && !tile.IsGlyphBase) LyricTiles[tile] = peak;
+        bool tail = !artwork && peak == 0;
+        if ((artwork || tile.IsGlyphBase) && peak == 0) return;
+        if (!tile.IsGlyphBase && !artwork && (tail ? TailVerified : TextVerified)) return;
         var desc = new Texture2DDescription
         {
             Width = (uint)width, Height = (uint)height, Format = Vortice.DXGI.Format.R16G16B16A16_Float,
@@ -44,8 +91,14 @@ internal sealed partial class HighlightScene
             }
         }
         finally { _context.Unmap(copy, 0); }
-        Console.WriteLine($"FP16 {(art ? "cover" : tail ? "tail" : "lyric")} {width}x{height} peak={pixels.Max()} scRGB alpha={alpha:F3}");
-        if (art) ArtVerified = true;
+        if (tile.IsGlyphBase)
+        {
+            BaseVerified = true;
+            Console.WriteLine($"FP16 lyric base {width}x{height} maxAlpha={peak}");
+            return;
+        }
+        Console.WriteLine($"FP16 {(artwork ? "cover" : tail ? "tail" : "lyric")} {width}x{height} peak={peak} scRGB alpha=0");
+        if (artwork) ArtVerified = true;
         else if (tail) TailVerified = true;
         else TextVerified = true;
     }

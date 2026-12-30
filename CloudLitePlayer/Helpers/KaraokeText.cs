@@ -45,29 +45,11 @@ public sealed class KaraokeText : Control
     private FormattedText? _paintedLayout;
     private Prepared? _singingRuns;
 
-    // A single owner for the singing glyphs. Keep the SDR drawing available
-    // for comparison, occlusion and device loss, but detach its commands while
-    // the HWND's scRGB surface contains the complete ink. Untimed punctuation,
-    // annotations and the outgoing row remain ordinary WPF content.
-    private DrawingGroup? _inkSlot, _sdrInk;
-    internal bool CanEmbedInk => Singing && _paintedLayout != null && _sdrInk != null;
-    internal bool HasEmbeddedInk => _inkSlot is { Children.Count: 0 };
-
-    internal void SetEmbeddedInk(bool embedded)
-    {
-        if (_inkSlot == null || _sdrInk == null || embedded == HasEmbeddedInk) return;
-        if (embedded) _inkSlot.Children.Clear();
-        else _inkSlot.Children.Add(_sdrInk);
-    }
-
-    private DrawingContext OpenSingingInk(DrawingContext target, bool embedded)
-    {
-        _inkSlot = new DrawingGroup();
-        _sdrInk = new DrawingGroup();
-        if (!embedded) _inkSlot.Children.Add(_sdrInk);
-        target.DrawDrawing(_inkSlot);
-        return _sdrInk.Open();
-    }
+    // WPF always owns the complete glyph, including its antialiased edges.
+    // Keep shaping and ticking the WPF drawing even when native tiles own
+    // this row. Affect only the dedicated host, never translation or layout.
+    internal Border? FallbackHost => Parent as Border is { Name: "LyricFallback" } host ? host : null;
+    internal bool HasSingingLayout => Singing && _paintedLayout != null;
 
     // Keep the final sung colour until the row has dimmed. Both LRC and
     // time-aligned lines use the same handoff. Only outgoing rows animate.
@@ -135,7 +117,6 @@ public sealed class KaraokeText : Control
         Focusable = false;
         DataContextChanged += (_, _) =>
         {
-            SetEmbeddedInk(false);
             _paintedLayout = null;
             ResetExitInk();
             _singingRuns = null;
@@ -177,8 +158,6 @@ public sealed class KaraokeText : Control
 
     protected override void OnRender(DrawingContext dc)
     {
-        bool embedded = HasEmbeddedInk;
-        _inkSlot = _sdrInk = null;
         var previousLayout = _paintedLayout;
         _paintedLayout = Singing ? _layout : null;
         if (Singing)
@@ -222,12 +201,7 @@ public sealed class KaraokeText : Control
                         return;
                     }
                 }
-                if (Singing)
-                {
-                    using var ink = OpenSingingInk(dc, embedded);
-                    ink.DrawText(_layout, new Point());
-                }
-                else dc.DrawText(_layout, new Point());
+                dc.DrawText(_layout, new Point());
             }
             return;
         }
@@ -237,16 +211,15 @@ public sealed class KaraokeText : Control
         else Clock.Next = null;
         _singingRuns = ready;
         foreach (var item in ready.StaticParts) dc.DrawDrawing(item);
-        using var paint = OpenSingingInk(dc, embedded);
         foreach (var (run, slice) in ready.Parts)
         {
             var lit = (Highlight as SolidColorBrush)?.Color ?? (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             var dim = (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             slice.Ink.GradientStops[0].Color = lit;
             slice.Ink.GradientStops[1].Color = Color.FromArgb(119, dim.R, dim.G, dim.B);
-            paint.PushTransform(slice.Motion);
-            paint.DrawGlyphRun(slice.Ink, run);
-            paint.Pop();
+            dc.PushTransform(slice.Motion);
+            dc.DrawGlyphRun(slice.Ink, run);
+            dc.Pop();
         }
         if (IsVisible) Clock.Attach(this);
     }
@@ -304,7 +277,7 @@ public sealed class KaraokeText : Control
         Collect(paragraph);
         foreach (var (run, word, width, offset) in runs)
         {
-            var slice = new Slice(run, word, width, offset, widths[word], FontSize);
+            var slice = new Slice(run, word, width, offset, widths[word], FontSize, word == line.Words[0]);
             ready.Parts.Add((run, slice));
         }
         return ready;
@@ -333,7 +306,8 @@ public sealed class KaraokeText : Control
         foreach (var (_, slice) in _singingRuns.Parts) slice.Update(milliseconds);
     }
 
-    internal sealed class Slice(GlyphRun run, LyricWord word, double width, double offset, double total, double em)
+    internal sealed class Slice(GlyphRun run, LyricWord word, double width, double offset, double total, double em,
+        bool opening)
     {
         internal readonly TranslateTransform Motion = new();
         private static readonly KeySpline Rise = MakeRise();
@@ -348,6 +322,18 @@ public sealed class KaraokeText : Control
             MappingMode = BrushMappingMode.Absolute
         };
         private readonly double _duration = Math.Max(1, word.DurationMs);
+        // At the first timestamp a sweep starting at the layout origin can
+        // spend hundreds of milliseconds traversing a narrow letter's bearing.
+        // Move the soft edge onto the opening stroke over the first 28 ms.
+        // Keep the rest of a split word and every later timestamp intact.
+        private readonly double _entry = opening && offset == 0 && width > 0
+            ? OpeningStroke(run, width, Math.Min(em * .32, total * .45)) : 0;
+
+        private static double OpeningStroke(GlyphRun glyph, double advance, double feather)
+        {
+            var ink = glyph.ComputeInkBoundingBox();
+            return ink.IsEmpty ? 0 : Math.Clamp(ink.Left + feather * .85, 0, advance);
+        }
         // Lift follows the local passage of the highlight, independently of its
         // speed. Long vowels and fast syllables share the same settling time.
         private const double RiseMs = 1500;
@@ -368,7 +354,10 @@ public sealed class KaraokeText : Control
             {
                 _lastInk = inkTime;
                 double feather = Math.Min(em * 0.32, total * 0.45);
-                double edge = run.BaselineOrigin.X - offset + inkTime / _duration * (total + feather);
+                double sweep = inkTime / _duration * (total + feather);
+                if (_entry > 0 && sweep < width)
+                    sweep += _entry * Math.Min(1, inkTime / 28) * (1 - sweep / width);
+                double edge = run.BaselineOrigin.X - offset + sweep;
                 Ink.StartPoint = new Point(edge - feather, 0);
                 Ink.EndPoint = new Point(edge, 0);
             }

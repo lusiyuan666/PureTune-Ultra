@@ -1,7 +1,8 @@
 # Requires the Windows .NET 10 desktop SDK and one shared-mode audio output.
 # All settings, generated silence, lyrics and compiler outputs stay in a fresh test directory.
 [CmdletBinding()]
-param([string] $OutputDirectory = [IO.Path]::GetTempPath(), [switch] $Smoke, [switch] $Media)
+param([string] $OutputDirectory = [IO.Path]::GetTempPath(), [switch] $Smoke, [switch] $Media,
+      [switch] $ArtworkOnly)
 $ErrorActionPreference = 'Stop'
 if ($env:PURETUNE_LAUNCHER -or $env:PURETUNE_DATA) {
     throw 'Run the background checks outside the player launcher.'
@@ -15,11 +16,18 @@ $run = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) ('PureTune-Backgroun
 dotnet build $project -c Release --artifacts-path "$run\build" -p:NuGetAudit=false -v:q `
     "-p:CustomBeforeMicrosoftCommonTargets=$targets" -p:OutputType=Exe -p:DisableWinExeOutputInference=true
 if ($LASTEXITCODE -ne 0) { throw 'Background checks failed to build.' }
+if ($ArtworkOnly) {
+    foreach ($attempt in 1..3) {
+        & "$run\build\bin\CloudLitePlayer\release\PureTune.exe" --data-dir "$run\cover-$attempt" /NOLAUNCH --artwork
+        if ($LASTEXITCODE -ne 0) { throw "Artwork check $attempt failed in $run" }
+    }
+    return
+}
 & "$run\build\bin\CloudLitePlayer\release\PureTune.exe" --data-dir "$run\player" /NOLAUNCH
 if ($LASTEXITCODE -ne 0) { throw "Background checks failed ($LASTEXITCODE) in $run" }
 $cases = @()
 if ($Smoke) { $cases += 'smoke' }
-if ($Media) { $cases += 'media','media','media' }
+if ($Media) { $cases += 'media','media','media','artwork' }
 foreach ($case in $cases) {
     $data = Join-Path $run ([guid]::NewGuid().ToString('N'))
     & "$run\build\bin\CloudLitePlayer\release\PureTune.exe" --data-dir $data /NOLAUNCH "--$case"

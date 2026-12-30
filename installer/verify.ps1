@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # Run from a Windows development machine after build.ps1.
 [CmdletBinding()]
-param()
+param([switch] $RequireHdr)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $settings=Join-Path $PSScriptRoot 'tools.local.json'
@@ -15,6 +15,13 @@ if(Test-Path -LiteralPath $settings){
 $previous=$env:PURETUNE_TEST_BUNDLE
 Push-Location $root
 try{
+    if((Test-Path -LiteralPath '.git') -and (Get-Command git -ErrorAction SilentlyContinue)){
+        $revision= & git rev-parse --verify HEAD
+        if($LASTEXITCODE -ne 0){throw 'Cannot identify verification source'}
+        $changes= & git status --porcelain --untracked-files=normal
+        if($LASTEXITCODE -ne 0){throw 'Cannot check verification source'}
+        Write-Output "Verification source $revision dirty=$([bool]$changes)"
+    }
     $line=(Get-Content -LiteralPath '.\dist\SHA256SUMS.txt' -Raw).Trim()
     $hex,$filename=$line -split '  ',2
     if($filename -notmatch '^PureTune-\d+\.\d+\.\d+-Setup-x64\.exe$'){throw 'Unexpected installer name'}
@@ -35,6 +42,10 @@ try{
     $env:PURETUNE_TEST_BUNDLE='1'
     & go test -count=1 -timeout 240s -v ./...
     if($LASTEXITCODE -ne 0){throw 'Package tests failed'}
+    Set-Location -LiteralPath $root
+    # Synthetic fixtures and fresh profiles. RequireHdr additionally rejects SDR-only validation.
+    & .\tests\Background\Test-Background.ps1 -ArtworkOnly
+    & .\tests\Hdr\Test-Hdr.ps1 -BothPresentations -RequireHdr:$RequireHdr
 } finally {
     $env:PURETUNE_TEST_BUNDLE=$previous
     Pop-Location

@@ -6135,22 +6135,30 @@ public partial class MainWindow : Window
         if (ct.IsCancellationRequested) return;
         try
         {
-            var bytes = await Task.Run(() =>
+            static byte[] Encode(System.Windows.Media.Imaging.BitmapSource source, int limit, int quality)
             {
-                const int target = 200;
-                double scale = Math.Min((double)target / Math.Max(1, bmp.PixelWidth), (double)target / Math.Max(1, bmp.PixelHeight));
-                var scaled = scale < 0.99
-                    ? (System.Windows.Media.Imaging.BitmapSource)new System.Windows.Media.Imaging.TransformedBitmap(bmp, new ScaleTransform(scale, scale))
-                    : bmp;
-                var encoder = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 84 };
-                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(scaled));
+                double scale = (double)limit / Math.Max(source.PixelWidth, source.PixelHeight);
+                if (scale < 1)
+                    source = new System.Windows.Media.Imaging.TransformedBitmap(source, new ScaleTransform(scale, scale));
+                var encoder = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = quality };
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
                 using var ms = new MemoryStream();
                 encoder.Save(ms);
                 return ms.ToArray();
+            }
+            var media = _smtc;
+            var (bar, card) = await Task.Run(() =>
+            {
+                var preview = Encode(bmp, 200, 84);
+                ct.ThrowIfCancellationRequested();
+                // Both encoders start with the decoded cover. Never enlarge a cached preview.
+                var thumbnail = media == null ? null : Encode(bmp, 400, 92);
+                return (preview, thumbnail);
             }, ct);
             if (ct.IsCancellationRequested || generation != _artworkGeneration) return;
-            _taskbarPreview.SetArtwork(bytes);
-            if (_smtc != null) await _smtc.UpdateThumbnailAsync(bytes, ct);
+            _taskbarPreview.SetArtwork(bar);
+            if (card != null && media != null && ReferenceEquals(media, _smtc))
+                await media.UpdateThumbnailAsync(card, ct);
         }
         catch { }
     }
@@ -6855,6 +6863,10 @@ public partial class MainWindow : Window
 
         int previous = _activeLyricIndex;
         _activeLyricIndex = newIndex;
+        if (_hdrRenderer != null && _hdrAttached && !seeking && !_browsingLyrics &&
+            newIndex == previous + 1 && previous >= 0 &&
+            LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(newIndex) is FrameworkElement incoming)
+            _hdrRenderer.StageIncoming(FindDescendant<KaraokeText>(incoming));
         RefreshLyricDepth(fromBrowse ? null : previous);
 
         PrepareNextLyric(newIndex);

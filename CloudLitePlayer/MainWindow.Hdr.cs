@@ -246,6 +246,8 @@ public partial class MainWindow
                 Math.Abs(BigCoverNextScale.ScaleX - 1) < .001 && Math.Abs(BigCoverNextTranslate.Y) < .1 &&
                 !HdrOccluded(BigCoverContainer);
             KaraokeText? active = null;
+            bool returning = false;
+            float baseOpacity = 1;
             float rowLight = 1;
             if (!_isCoverFocusMode && !_browsingLyrics && LyricsItemsControl.IsVisible &&
                 ImmersiveRightLyricsColumn.Opacity > 0 &&
@@ -268,6 +270,21 @@ public partial class MainWindow
                             rowLight = (float)Math.Min(Feather(bounds.Top / h, .055, .125, .18),
                                 Feather(1 - bounds.Bottom / h, .06, .15, .22));
                         _wordClock.EnsureRendered(((RenderingEventArgs)args).RenderingTime);
+                        int next = _activeLyricIndex + 1;
+                        double msLeft = next < _lyrics.Count
+                            ? (LyricCueTime(next) - _lyricOffset).TotalMilliseconds - _wordClock.Position
+                            : double.PositiveInfinity;
+                        // Track the moving text in both modes. Only plain rows
+                        // need a fade-in, timed rows already have a glyph mask.
+                        double progress = _lyricFollow.CueProgress;
+                        // Let WPF warm the departing row behind the opaque base
+                        // while it is still stationary. Removing the native surface
+                        // at the cue must not uncover an empty previous WPF frame.
+                        returning = msLeft <= 250 && progress >= 1 && fade >= .999f;
+                        baseOpacity = fade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity;
+                        rowLight *= _lyrics[_activeLyricIndex].Words.Count == 0
+                            ? HdrHighlights.LineLight(msLeft, progress)
+                            : HdrHighlights.TimedLight(msLeft);
                         active = text;
                     }
                 }
@@ -275,7 +292,7 @@ public partial class MainWindow
             // The glyphs and their light share one HWND-local transform and
             // opacity. Native movement of that HWND needs no screen offset.
             _hdrRenderer.Render(BigCoverContainer, artReady ? BigCoverImage.Source : null,
-                BigCoverClip.RadiusX, active, fade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity, fade);
+                BigCoverClip.RadiusX, active, fade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity, fade, baseOpacity, returning);
         }
         catch (Exception error) { FailHdr(error); }
     }

@@ -37,9 +37,9 @@ internal static class BackgroundChecks
             app.InitializeComponent();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
             var window = new MainWindow();
-            if (args.Contains("--smoke") || args.Contains("--media"))
+            if (args.Contains("--smoke") || args.Contains("--media") || args.Contains("--artwork"))
             {
-                var test = window.SmokeAsync(args.Contains("--media"));
+                var test = args.Contains("--artwork") ? window.CheckArtworkAsync() : window.SmokeAsync(args.Contains("--media"));
                 var frame = new DispatcherFrame();
                 _ = test.ContinueWith(_ => app.Dispatcher.InvokeAsync(() => frame.Continue = false));
                 Dispatcher.PushFrame(frame);

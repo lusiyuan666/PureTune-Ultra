@@ -7,5 +7,6 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
     <Compile Include="$(MSBuildThisFileDirectory)HdrChecks.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)VerifyUpload.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)CueMatrix.cs" />
   </ItemGroup>
 </Project>

@@ -210,6 +210,22 @@ public partial class MainWindow
         for (int p = 1; p <= 150; ++p)
             Check(HdrHighlights.Extra(reference, p) > HdrHighlights.Extra(reference, p - 1),
                 $"Cover slider stopped responding at {p}%");
+        Check(HdrHighlights.TimedLight(0) == 0 && HdrHighlights.TimedLight(50) == .5f &&
+            HdrHighlights.TimedLight(100) == 1 && HdrHighlights.TimedLight(double.PositiveInfinity) == 1,
+            "Timed lyrics only fade at handoff, independently of scroll distance");
+        Check(HdrHighlights.LineLight(900, 0) == 0 && HdrHighlights.LineLight(900, .1) is > 0 and < .2f &&
+            HdrHighlights.LineLight(900, .25) == .5f && HdrHighlights.LineLight(900, .5) == 1 &&
+            HdrHighlights.LineLight(double.PositiveInfinity, 1) == 1 &&
+            HdrHighlights.LineLight(80, 1) == .5f && HdrHighlights.LineLight(0, 1) == 0,
+            "Plain lyrics must light during travel and fade before handoff");
+        foreach (float y in new[] {90f, 84f, 84f, 78f, 40f, 100f, -20f})
+        {
+            var row = System.Numerics.Matrix3x2.CreateScale(.92f) *
+                System.Numerics.Matrix3x2.CreateTranslation(14, y);
+            var pose = HdrHighlights.GlyphTransform(row, 2, 3, -5);
+            Check(Math.Abs(pose.M32 - (y - 2 * .92f)) < .001f &&
+                Math.Abs(pose.M31 - (14 + 2 * .92f)) < .001f, "Glyph or lift lagged its row");
+        }
         Half[] light = new Half[16];
         HdrHighlights.MapCover([0,0,0,255, 150,150,150,255, 255,255,255,255, 255,255,255,0], light, 3);
         Check(light[8] == (Half)3 && light.Count(v => v != (Half)0) == 3, "Unexpected dark or transparent boost");
@@ -225,10 +241,15 @@ public partial class MainWindow
         string[] phrases = ["屋顶落了一层蓝", "海边亮起第一盏灯", "我把窗口开一点", "晚风带来盐的味道",
                             "月亮停在水面上", "远处的小船慢慢靠岸", "夜色沿着石阶生长"];
         const int period = 3600;
+        // A sustained, narrow Latin glyph has very little ink near x = 0.
+        // Neither a centred row nor a multi-character CJK cue exposes this delay.
+        if (!demo) phrases[3] = "I test timing";
         _lyrics = phrases.Select((text, i) => new LyricLine
         {
             Time = TimeSpan.FromMilliseconds(i * period), Text = text,
-            Words = i == 1 && !demo ? [] :
+            Words = i == 1 && !demo ? [] : i == 3 && !demo ?
+                [new(0, 1, i * period, 650), new(2, 4, i * period + 650, 530),
+                    new(7, 6, i * period + 1180, 2000)] :
                 text.Select((_, j) => new LyricWord(j, 1, i * period + j * 360, 360)).ToList()
         }).ToList();
         _lyricsBound = false;
@@ -246,8 +267,8 @@ public partial class MainWindow
         await Task.Delay(500);
         Check(_activeLyricIndex == 2 && ImmersiveLyricsLayer.IsVisible && ImmersiveLyricsLayer.Opacity == 1 &&
               _hdrRenderer == null, "Initial SDR layout or current lyric missing");
-        // A WPF-only capture excludes DirectComposition. For a fully timed row
-        // this should contain ink in SDR and no second copy while HDR owns it.
+        // Render the standby drawing in isolation. Check the host separately:
+        // native ink owns the focused row and WPF resumes under overlays.
         KaraokeText CueText(int index) =>
             LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement row &&
             FindDescendant<KaraokeText>(row) is { } text ? text : throw new InvalidOperationException("Missing lyric row");
@@ -344,7 +365,8 @@ public partial class MainWindow
         var warm = _hdrRenderer;
         if (hdr)
         {
-            int duplicatePixels = WpfInk(CueText(2));
+            Check(CueText(2).FallbackHost?.Opacity == 0, "WPF doubled active native ink");
+            int basePixels = WpfInk(CueText(2));
             double originalLeft = Left;
             var hwnd = new WindowInteropHelper(this).Handle;
             void MoveMessage(int message)
@@ -370,9 +392,9 @@ public partial class MainWindow
                 MoveMessage(0x0232); // WM_EXITSIZEMOVE
                 Left = originalLeft;
             }
-            Console.WriteLine($"SDR pixels={sdrPixels}, second WPF copy={duplicatePixels}, moved={moves}, HDR missing={lost}/12");
+            Console.WriteLine($"SDR pixels={sdrPixels}, base with HDR={basePixels}, moved={moves}, HDR missing={lost}/12");
             Check(moves > 0 && lost == 0, "Lost HDR on same-monitor move");
-            Check(duplicatePixels == 0, "Duplicate SDR karaoke under HDR");
+            Check(basePixels == sdrPixels, "HDR changed the underlying glyph coverage");
             await Task.Delay(200);
             Check(_hdrRenderer == warm && warm?.HasLyric == true, "Moving recreated the HDR scene");
             double originalWidth = Width;
@@ -386,10 +408,10 @@ public partial class MainWindow
                     await Task.Delay(64);
                     var row = CueText(2);
                     int pixels = WpfInk(row);
-                    Check(_hdrRenderer == warm && warm?.HasLyric == true && pixels == 0,
+                    Check(_hdrRenderer == warm && warm?.HasLyric == true && pixels > 0,
                         $"Resize {i}: scene={_hdrRenderer == warm} HDR={warm?.HasLyric} WPF={pixels} " +
                         $"active={row.Singing} layout={row.HighlightRuns?.Layout == row.HighlightLayout} " +
-                        $"valid={row.IsMeasureValid}/{row.IsArrangeValid} embedded={row.HasEmbeddedInk}");
+                        $"valid={row.IsMeasureValid}/{row.IsArrangeValid} ready={row.HasSingingLayout}");
                 }
             }
             finally
@@ -399,36 +421,123 @@ public partial class MainWindow
             }
             Console.WriteLine("PASS live resize and move without recreating the HDR scene");
 
-            // Exercise the ownership handoff while both row transforms are
-            // moving. WPF is still responsible for the outgoing, fading line.
+            // Seek within one line. A previously lit syllable must upload a
+            // completely dark tile again, not leave a trail behind the sweep.
+            HighlightScene.TailVerified = false;
+            Frame(2 * period - 30);
+            await Task.Delay(120);
+            Check(HighlightScene.TailVerified && WpfInk(CueText(2)) > 0, "Rewind lost the base or left old light");
+            Frame(2 * period + 1900);
+
+            // Inspect the actual base drawings as well as native targeting.
+            // An owner pointer alone cannot catch a hole between two presents.
             await Task.Delay(200);
-            int sampled = 0, dual = 0, unowned = 0;
-            void SampleOwner(object? sender, EventArgs args)
+            // A plain line between two timed lines must emit light well
+            // before it arrives. Checking just Lights(row) missed this bug.
+            Frame(400);
+            await Task.Delay(750);
+            var plain = CueText(1);
+            var samples = new List<(double Progress, double Travel, float Light)>();
+            warm!.LyricSample = (row, opacity) =>
+            {
+                if (ReferenceEquals(row, plain))
+                    samples.Add((_lyricFollow.CueProgress, _lyricFollow.RemainingCueTravel, opacity));
+            };
+            try
+            {
+                Frame(period - 100);
+                await Task.Delay(780);
+            }
+            finally { warm.LyricSample = null; }
+            Check(_lyrics[1].Words.Count == 0 && _activeLyricIndex == 1 && samples.Count > 0 &&
+                samples.Any(s => s.Progress is > .05 and < .45 && s.Travel > 9 && s.Light is > .02f and < 1) &&
+                samples[^1].Light > .99f && samples[^1].Progress == 1 &&
+                samples.Zip(samples.Skip(1)).All(pair => pair.First.Light <= pair.Second.Light + .001f),
+                "Plain lyric stayed dark while moving, pulsed on arrival or failed to settle");
+            Console.WriteLine($"PASS early whole-line HDR on moving lyrics ({samples.Count} samples)");
+            Frame(2 * period + 1900);
+            await Task.Delay(720);
+            // Focus moves before the word begins. Freeze the word clock
+            // before and just after the timestamp while WPF is still moving.
+            var english = CueText(3);
+            var savedUpload = HighlightScene.TextVerified;
+            samples.Clear();
+            try
+            {
+                warm.LyricSample = (row, opacity) =>
+                {
+                    if (ReferenceEquals(row, english))
+                        samples.Add((_lyricFollow.CueProgress, _lyricFollow.RemainingCueTravel, opacity));
+                };
+                HighlightScene.TextVerified = false;
+                Frame(3 * period - 96);
+                await Task.Delay(85);
+                Check(_activeLyricIndex == 3 && warm.Lights(english) && !HighlightScene.TextVerified,
+                    "First word lit before its timestamp");
+                samples.Clear();
+                Frame(3 * period + 48);
+                await Task.Delay(100);
+                Check(HighlightScene.TextVerified &&
+                    samples.Any(s => s.Progress < .5 && s.Travel > 9 && s.Light > .98f),
+                    "No illuminated pixels on the opening English stroke during travel");
+                Console.WriteLine("PASS English onset before centring, no pre-light");
+            }
+            finally
+            {
+                warm.LyricSample = null;
+                HighlightScene.TextVerified |= savedUpload;
+            }
+            Frame(2 * period + 1900);
+            await Task.Delay(720);
+            // A 141 ms dispatcher stall can jump over a 105 ms handoff.
+            // Check the host, since rendering its child alone ignores parent opacity.
+            Frame(3 * period - 255);
+            await Task.Delay(180);
+            Check(_activeLyricIndex == 2 && warm.Lights(CueText(2)) &&
+                  CueText(2).FallbackHost?.Opacity == 1,
+                  "Departing row has no WPF standby ahead of a stalled cue");
+            Console.WriteLine("PASS prepared WPF standby 135 ms before cue");
+            int sampled = 0, stale = 0, unowned = 0, blank = 0;
+            void SampleTarget(object? sender, EventArgs args)
             {
                 ++sampled;
                 for (int i = 1; i <= 3; ++i)
                 {
                     var row = CueText(i);
-                    if (i != _activeLyricIndex && row.HasEmbeddedInk) ++dual;
-                    if (i == _activeLyricIndex && (!row.HasEmbeddedInk || _hdrRenderer?.HasLyric != true)) ++unowned;
+                    bool targeted = _hdrRenderer?.Lights(row) == true;
+                    if (i != _activeLyricIndex && targeted) ++stale;
+                    if (i == _activeLyricIndex && !targeted) ++unowned;
                 }
             }
-            CompositionTarget.Rendering += SampleOwner;
+            CompositionTarget.Rendering += SampleTarget;
             try
             {
                 foreach (int index in new[] { 3, 2, 1, 2, 3, 2, 1, 2 })
                 {
+                    var outgoing = CueText(_activeLyricIndex);
                     Frame(index * period + 360);
+                    // Check the first update too, before the transition settles.
+                    var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    void Presented(object? sender, EventArgs args)
+                    {
+                        CompositionTarget.Rendering -= Presented;
+                        first.TrySetResult();
+                    }
+                    CompositionTarget.Rendering += Presented;
+                    try { await first.Task.WaitAsync(TimeSpan.FromSeconds(2)); }
+                    finally { CompositionTarget.Rendering -= Presented; }
+                    var incoming = CueText(index);
+                    if (WpfInk(outgoing) == 0 || WpfInk(incoming) == 0) ++blank;
                     await Task.Delay(100);
-                    Check(_activeLyricIndex == index && CueText(index).HasEmbeddedInk &&
-                        WpfInk(CueText(index)) == 0, $"Dual or missing glyphs on cue {index}");
+                    Check(_activeLyricIndex == index && warm?.Lights(incoming) == true &&
+                        WpfInk(incoming) > 0, $"Missing lyric or lost light target on cue {index}");
                     Frame(index * period + 20);
                     await Task.Delay(40);
                 }
             }
-            finally { CompositionTarget.Rendering -= SampleOwner; }
-            Console.WriteLine($"Handoffs frames={sampled}, stale={dual}, unowned={unowned}");
-            Check(sampled > 0 && dual == 0 && unowned == 0, "Stale or unowned cue during transition");
+            finally { CompositionTarget.Rendering -= SampleTarget; }
+            Console.WriteLine($"Handoffs frames={sampled}, stale={stale}, unowned={unowned}, blank={blank}");
+            Check(sampled > 0 && stale == 0 && unowned == 0 && blank == 0, "Stale, untargeted or blank cue during transition");
             Frame(2 * period + 1900);
             await Task.Delay(400);
 
@@ -437,14 +546,14 @@ public partial class MainWindow
             ToggleQualityMenu(BigQualityBadge, MusicSource.Netease);
             await Task.Delay(330);
             Check(QualityCard.IsVisible && warm is { HasLyric: false, HasCover: false } &&
-                WpfInk(CueText(2)) > 0, "Missing WPF fallback under quality flyout");
+                WpfInk(CueText(2)) > 0 && CueText(2).FallbackHost?.Opacity == 1, "Missing WPF fallback under quality flyout");
             Frame(3 * period + 600);
             await Task.Delay(200);
-            Check(WpfInk(CueText(3)) > 0 && !CueText(2).HasEmbeddedInk, "Stale cue under flyout");
+            Check(WpfInk(CueText(3)) > 0 && warm?.Lights(CueText(2)) == false, "Stale cue under flyout");
             CloseQualityMenu();
             await Task.Delay(350);
-            Check(!QualityCard.IsVisible && warm?.HasLyric == true && CueText(3).HasEmbeddedInk &&
-                WpfInk(CueText(3)) == 0, "Wrong cue after flyout");
+            Check(!QualityCard.IsVisible && warm?.HasLyric == true && warm.Lights(CueText(3)) &&
+                WpfInk(CueText(3)) > 0, "Wrong cue after flyout");
             BeginLyricBrowse();
             await Task.Delay(120);
             Check(warm is { HasLyric: false, HasCover: true } && WpfInk(CueText(3)) > 0,
@@ -452,8 +561,8 @@ public partial class MainWindow
             EndLyricBrowse(recenter: true);
             Frame(2 * period + 1900);
             await Task.Delay(480);
-            Check(_hdrRenderer == warm && CueText(2).HasEmbeddedInk && !CueText(3).HasEmbeddedInk &&
-                WpfInk(CueText(2)) == 0, "Wrong lyric after browsing and rewinding");
+            Check(_hdrRenderer == warm && warm?.Lights(CueText(2)) == true && !warm.Lights(CueText(3)) &&
+                WpfInk(CueText(2)) > 0, "Wrong lyric after browsing and rewinding");
             Console.WriteLine("PASS flyout cue change, browsing, rewind and HDR handoff");
         }
         HdrBaseSlider.Value = 85;
@@ -466,7 +575,7 @@ public partial class MainWindow
             Check(_hdrBase == 100 && ShellBaseTone.Visibility == Visibility.Collapsed, "Comparison left a tint");
             await Task.Delay(80);
             Check(warm is { HasLyric: false, HasCover: false }, "Comparison left scene visible");
-            Check(WpfInk(CueText(2)) > 0, "Comparison lost the SDR lyric");
+            Check(WpfInk(CueText(2)) > 0 && CueText(2).FallbackHost?.Opacity == 1, "Comparison lost the SDR lyric");
             pressed.SetValue(HdrCompareButton, false);
             Check(_hdrRenderer == warm && _hdrBase == 85, "Comparison did not restore the scene");
             // Exercise a display update through the production handler, without
@@ -623,12 +732,14 @@ public partial class MainWindow
         }
         ((System.Windows.Controls.RadioButton)HdrLyricPeaks.Children[0]).IsChecked = true;
         await Verify(100, 0);
-        if (hdr) Check(HighlightScene.ArtVerified && HighlightScene.TextVerified && HighlightScene.TailVerified,
+        if (hdr) Check(HighlightScene.BaseVerified && HighlightScene.ArtVerified && HighlightScene.TextVerified && HighlightScene.TailVerified,
             "Missing GPU verification for cover or lyric");
+        await CheckCueMatrixAsync(hdr, CueText, WpfInk);
         ChkHdrHighlights.IsChecked = false;
         await Verify(100, 0);
+        if (hdr) await CheckCueMatrixAsync(false, CueText, WpfInk);
         Check(_hdrRenderer == null && BigCoverImage.Source == cover && _lyrics[2].IsActive, "SDR restore failed");
-        Check(WpfInk(CueText(2)) > 0, "Renderer disposal did not restore SDR ink");
+        Check(WpfInk(CueText(2)) > 0 && CueText(2).FallbackHost?.Opacity == 1, "Renderer disposal lost the base ink");
         ChkHdrHighlights.IsChecked = true;
         HdrLyricBoostSlider.Value = 38;
         HdrCoverBoostSlider.Value = 49;

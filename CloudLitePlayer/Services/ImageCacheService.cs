@@ -427,9 +427,10 @@ public sealed class ImageCacheService : IDisposable
         bmp.BeginInit();
         bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
         bmp.CacheOption = BitmapCacheOption.OnLoad;
-        if (decodeSize > MaxDecodeSize)
+        if (decodeSize >= MaxDecodeSize)
         {
-            // Keep smaller originals at native resolution, including NetEase albums below the requested size.
+            // The 400px media cover also needs a longest-edge cap. Scaling just the width
+            // would enlarge small originals and over-decode portrait artwork.
             var frame = BitmapDecoder.Create(ms, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand).Frames[0];
             if (Math.Max(frame.PixelWidth, frame.PixelHeight) > decodeSize)
             {
