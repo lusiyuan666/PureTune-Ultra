@@ -32,7 +32,7 @@ internal sealed class DisplayRenderGuard : IDisposable
 
     private void Activated(object? sender, EventArgs e)
     {
-        if (Environment.TickCount64 - _checkedAt >= 5000)
+        if (UsingFallback || Environment.TickCount64 - _checkedAt >= 5000)
             Schedule();
     }
 
@@ -68,6 +68,7 @@ internal sealed class DisplayRenderGuard : IDisposable
             {
                 RenderOptions.ProcessRenderMode = fallback ? RenderMode.SoftwareOnly : RenderMode.Default;
                 UsingFallback = fallback;
+                DiagnosticLogger.Info("Display", $"Temporary software fallback={fallback}");
             }
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or EntryPointNotFoundException)

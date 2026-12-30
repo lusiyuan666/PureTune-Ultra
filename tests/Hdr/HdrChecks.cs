@@ -63,7 +63,15 @@ internal static class HdrChecks
             return 1;
         }
         Directory.CreateDirectory(AppPaths.DataDirectory);
-        File.WriteAllText(Path.Combine(AppPaths.DataDirectory, "settings.json"), """
+        bool pacing = args.Contains("--measure-pacing");
+        File.WriteAllText(Path.Combine(AppPaths.DataDirectory, "settings.json"), pacing ? """
+            {
+              "AutoCheckUpdates": false, "AutoMatchLocalLyrics": false, "KeepSignedIn": false,
+              "PerformanceMode": "Extreme", "WindowPresentation": "Layered", "GlassIntensity": "High",
+              "EnableCoverRhythm": false, "EnableLyricsVisualizer": true, "AutoHideImmersiveControls": false,
+              "Appearance": { "LyricsBackdrop": "CinematicCover" }
+            }
+            """ : """
             {
               "AutoCheckUpdates": false, "AutoMatchLocalLyrics": false, "KeepSignedIn": false,
               "EnableCoverRhythm": false, "EnableLyricsVisualizer": false, "AutoHideImmersiveControls": false,
@@ -82,7 +90,7 @@ internal static class HdrChecks
                     player.WindowStyle = WindowStyle.None;
                     player.AllowsTransparency = true;
                 }
-                await player.CheckHdrAsync(args.Contains("--demo"), args.Contains("--require-hdr"));
+                await player.CheckHdrAsync(args.Contains("--demo"), args.Contains("--require-hdr"), pacing);
                 app.Shutdown(0);
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
@@ -114,7 +122,7 @@ public partial class MainWindow
         return image;
     }
 
-    internal async Task CheckHdrAsync(bool demo, bool requireHdr)
+    internal async Task CheckHdrAsync(bool demo, bool requireHdr, bool pacing = false)
     {
         static void Check(bool pass, string what)
         {
@@ -240,7 +248,7 @@ public partial class MainWindow
         await UseCoverPaletteAsync(cover, _artworkGeneration, false, CancellationToken.None);
         string[] phrases = ["屋顶落了一层蓝", "海边亮起第一盏灯", "我把窗口开一点", "晚风带来盐的味道",
                             "月亮停在水面上", "远处的小船慢慢靠岸", "夜色沿着石阶生长"];
-        const int period = 3600;
+        int period = pacing ? 1800 : 3600;
         // A sustained, narrow Latin glyph has very little ink near x = 0.
         // Neither a centred row nor a multi-character CJK cue exposes this delay.
         if (!demo) phrases[3] = "I test timing";
@@ -263,6 +271,11 @@ public partial class MainWindow
             if (ImmersiveAlbumRun.Text != label) ImmersiveAlbumRun.Text = label;
         }
         await Task.Delay(550);
+        if (pacing)
+        {
+            await MeasurePacingAsync(period, phrases.Length, requireHdr);
+            return;
+        }
         Frame(2 * period + 1900);
         await Task.Delay(500);
         Check(_activeLyricIndex == 2 && ImmersiveLyricsLayer.IsVisible && ImmersiveLyricsLayer.Opacity == 1 &&

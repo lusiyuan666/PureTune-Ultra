@@ -31,6 +31,9 @@ public partial class MainWindow
     private void ToggleLyricsFullscreen()
     {
         if (!_isLyricsViewOpen) return;
+        // Recheck after monitor wake even when the resolution did not change.
+        if (Application.Current is App { DisplayGuard: { UsingFallback: true } guard })
+            guard.Schedule();
         if (IsLyricsFullscreen)
         {
             ExitLyricsFullscreen();

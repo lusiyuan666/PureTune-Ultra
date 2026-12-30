@@ -225,10 +225,26 @@ internal static class QueueChecks
         }
         Require(!UsesLayered("Standard") && !UsesLayered("Auto", hz: 60) && !UsesLayered("Auto", saver: true) &&
             UsesLayered("Layered", saver: true) && UsesLayered("Layered", hz: 60), "Preference vs auto routing");
-        Require(UsesLayered("Auto", 1.5, forcedDisplay: true) && UsesLayered("Layered", 2, forcedDisplay: true) &&
+        Require(UsesLayered("Auto", 1.25, forcedDisplay: true) && UsesLayered("Layered", 1, forcedDisplay: true) &&
             !UsesLayered("Standard", forcedDisplay: true) && !UsesLayered("Auto", forcedStandard: true, forcedDisplay: true) &&
             !UsesLayered("Auto", software: true, forcedDisplay: true) && !UsesLayered("Auto", remote: true, forcedDisplay: true),
             "Forced display should not supersede renderer overrides");
+        foreach (var choice in new[] { "Auto", "Layered" })
+        {
+            foreach (bool forced in new[] { true, false })
+            {
+                foreach (double scale in new[] { 1d, 1.25, 1.5, 2 })
+                {
+                    var uhd = CloudLitePlayer.MainWindow.ResolvePresentation(choice, 160, 2, false, false, false,
+                        dpiScale: scale, forcedDisplay: forced, screenPixels: 3840L * 2160);
+                    Require(!uhd.Layered && uhd.Reason != null, $"4K {choice} at {scale} forced={forced}");
+                }
+                Require(!UsesLayered(choice, 1.5, forcedDisplay: forced) && !UsesLayered(choice, 2, forcedDisplay: forced),
+                    "High DPI must survive an output being forced at launch");
+                Require(CloudLitePlayer.MainWindow.ResolvePresentation(choice, 160, 2, false, false, false,
+                    dpiScale: 1.25, forcedDisplay: forced, screenPixels: 2560L * 1440).Layered, "Preserve smaller displays");
+            }
+        }
         var saved = CloudLitePlayer.MainWindow.ResolvePresentation("Layered", 160, 2, false, false, false, dpiScale: 1.5);
         Require(!saved.Layered && saved.Reason?.Contains("150%") == true, "Explain high-DPI fallback");
         Console.WriteLine("PASS presentation selection, saved preferences, high DPI and standard override");

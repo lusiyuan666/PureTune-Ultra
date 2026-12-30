@@ -11,32 +11,42 @@ public partial class MainWindow
     // The choice is a preference. Check the presentation cost before WPF creates
     // the HWND, including for saved "Layered" choices from earlier releases.
     internal static (bool Layered, string? Reason) ResolvePresentation(string? choice, int hz, int tier,
-        bool remote, bool software, bool standardOverride, bool memorySaver = false, double dpiScale = 1, bool forcedDisplay = false)
+        bool remote, bool software, bool standardOverride, bool memorySaver = false, double dpiScale = 1,
+        bool forcedDisplay = false, long screenPixels = 0)
     {
         if (standardOverride) return (false, "本次启动指定了标准窗口。");
         if (choice == "Standard") return (false, null);
         if (remote) return (false, "远程桌面使用标准窗口。");
         if (software || tier < 2) return (false, "当前图形加速能力有限，使用标准窗口更流畅。");
-        // At 150% our default window covers ~1.93M pixels. Transferring the
-        // layered surface during transitions costs more than normal presentation.
+        // AllowsTransparency is fixed for the lifetime of the HWND. An output
+        // forced by Windows at startup can turn back into a real 4K output after
+        // wake. Let DisplayRenderGuard handle the temporary loss of hardware.
+        if (dpiScale >= 1.5) return (false, "缩放达到 150% 时，使用标准窗口减少掉帧。");
+        if (screenPixels >= 3840L * 2160) return (false, "屏幕达到 4K 像素量，使用标准窗口改善全屏流畅度。");
         if (forcedDisplay)
             return (true, "当前显示输出处于系统兼容状态，本次启动使用分层窗口以避免画面停顿。");
-        if (dpiScale >= 1.5) return (false, "缩放达到 150% 时，使用标准窗口减少掉帧。");
         return (choice == "Layered" || (hz >= 120 && !memorySaver), null);
     }
 
     private readonly bool _standardWindowOverride =
         Environment.GetCommandLineArgs().Contains("--standard-window", StringComparer.OrdinalIgnoreCase);
 
-    private (bool Layered, string? Reason) PreferredPresentation() =>
-        ResolvePresentation(_settings.WindowPresentation, _monitorRefreshHz, RenderCapability.Tier >> 16,
+    private (bool Layered, string? Reason) PreferredPresentation(bool logStartup = false)
+    {
+        var forced = Services.DisplayRenderGuard.ReadTargets();
+        var pixels = Services.AppSettingsService.GetPrimaryDisplayPixels();
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var choice = ResolvePresentation(_settings.WindowPresentation, _monitorRefreshHz, RenderCapability.Tier >> 16,
             SystemParameters.IsRemoteSession, RenderOptions.ProcessRenderMode == RenderMode.SoftwareOnly, _standardWindowOverride,
-            _settings.AutoBackgroundSaver && _settings.DeepSaver, VisualTreeHelper.GetDpi(this).DpiScaleX,
-            Services.DisplayRenderGuard.ReadTargets() == true);
+            _settings.AutoBackgroundSaver && _settings.DeepSaver, scale, forced == true, pixels);
+        if (logStartup)
+            Services.DiagnosticLogger.Info("Presentation", $"Startup scale={scale} pixels={pixels} forced={forced?.ToString() ?? "unknown"} layered={choice.Layered}");
+        return choice;
+    }
 
     private void ConfigurePresentation()
     {
-        if (!PreferredPresentation().Layered)
+        if (!PreferredPresentation(logStartup: true).Layered)
         {
             (Application.Current as App)?.WatchStandardWindow();
             return;

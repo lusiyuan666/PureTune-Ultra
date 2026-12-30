@@ -468,6 +468,14 @@ public static class AppSettingsService
         }
     }
 
+    // Before WPF creates the HWND, its effective DPI may still be 96.
+    // Use physical pixels, independent of the desktop scaling factor.
+    internal static long GetPrimaryDisplayPixels()
+    {
+        var dm = new DEVMODE { dmSize = (ushort)Marshal.SizeOf<DEVMODE>() };
+        return EnumDisplaySettingsW(null, -1, ref dm) ? (long)dm.dmPelsWidth * dm.dmPelsHeight : 0;
+    }
+
     /// <summary>通过 Win32 EnumDisplaySettings 读取主显示器真实物理刷新率（Hz），用于真正意义上的垂直同步。</summary>
     public static int GetMonitorRefreshRate()
     {

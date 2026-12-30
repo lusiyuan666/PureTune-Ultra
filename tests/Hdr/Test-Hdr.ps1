@@ -2,8 +2,9 @@
 # .\Test-Hdr.ps1 [-RequireHdr] | .\Test-Hdr.ps1 -Demo
 [CmdletBinding()]
 param([switch] $Demo, [switch] $RequireHdr, [string] $OutputDirectory = [IO.Path]::GetTempPath(),
-    [switch] $BothPresentations)
+    [switch] $BothPresentations, [switch] $MeasurePacing)
 $ErrorActionPreference = 'Stop'
+if ($Demo -and $MeasurePacing) { throw 'Select either the demo or the pacing test.' }
 if ($env:PURETUNE_LAUNCHER -or $env:PURETUNE_DATA) { throw 'Run outside the PureTune launcher.' }
 $project = Join-Path $PSScriptRoot '..\..\CloudLitePlayer\CloudLitePlayer.csproj'
 $targets = Join-Path $PSScriptRoot 'HdrChecks.targets'
@@ -16,6 +17,7 @@ if ($LASTEXITCODE -ne 0) { throw 'HDR checks failed to build. Verify the local N
 $options = @('--data-dir', "$run\player", '/NOLAUNCH')
 if ($Demo) { $options += '--demo' }
 if ($RequireHdr) { $options += '--require-hdr' }
+if ($MeasurePacing) { $options += '--measure-pacing' }
 $exe = "$run\build\bin\CloudLitePlayer\release\PureTune.exe"
 if ($BothPresentations -and !$Demo) {
     foreach ($mode in @('--standard-window', '--test-layered')) {
