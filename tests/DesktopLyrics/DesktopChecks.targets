@@ -7,5 +7,7 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'CloudLitePlayer'">
     <Compile Include="$(MSBuildThisFileDirectory)DesktopChecks.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MainDesktopChecks.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)GameWindowChecks.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)GameSurface.cs" />
   </ItemGroup>
 </Project>

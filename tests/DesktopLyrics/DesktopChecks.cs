@@ -40,6 +40,7 @@ internal static class DesktopChecks
     public static int Main(string[] args)
     {
         using var offline = new Offline();
+        if (args is ["--desktop-test-host", var mode]) return MainWindow.RunGameHost(mode);
         if (args.Length < 2 || args[0] != "--data-dir" || !Path.IsPathFullyQualified(args[1]) ||
             !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PURETUNE_LAUNCHER")) ||
             !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PURETUNE_DATA")) ||

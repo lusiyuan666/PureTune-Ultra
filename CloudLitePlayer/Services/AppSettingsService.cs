@@ -343,6 +343,7 @@ public static class AppSettingsService
                 settings.HdrCoverBoost = Math.Clamp(settings.HdrCoverBoost, 0, 150);
                 settings.DesktopLyrics ??= new();
                 settings.DesktopLyrics.Normalize();
+                settings.DesktopLyrics.HideOnGame = settings.HideLyricsInGames;
                 // Older installs stored this preference only on the main settings page.
                 if (doc.RootElement.TryGetProperty(nameof(AppSettings.DesktopLyrics), out var desktop) &&
                     desktop.ValueKind == JsonValueKind.Object &&

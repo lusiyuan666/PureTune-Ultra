@@ -83,6 +83,11 @@ public partial class MainWindow
         if (!_applyingDesktopEditor && DesktopEditorHost.Content is DesktopLyricsEditor editor)
             LoadDesktopEditor(editor.Section);
         var options = _settings.DesktopLyrics;
+        if (_settings.HideLyricsInGames != options.HideOnGame)
+        {
+            _settings.HideLyricsInGames = options.HideOnGame;
+            HideGameLyricsBox.IsChecked = options.HideOnGame;
+        }
         if (_settings.HideLyricsInFullscreen != options.HideOnFullscreen)
         {
             _settings.HideLyricsInFullscreen = options.HideOnFullscreen;

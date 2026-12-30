@@ -43,7 +43,12 @@ public partial class MainWindow
         try
         {
             var options = _settings.DesktopLyrics = new DesktopLyricsOptions { Layout = "Single", Sweep = "Real" };
-            _settings.HideLyricsInGames = _settings.HideLyricsInFullscreen = false;
+            // Use the real settings callback so the editor, main controls and
+            // persisted choices start in agreement, even with defaults enabled.
+            HideGameLyricsBox.IsChecked = HideFullLyricsBox.IsChecked = false;
+            Click(HideGameLyricsBox);
+            Expect(!options.HideOnGame && !options.HideOnFullscreen && !_settings.HideLyricsInGames &&
+                !_settings.HideLyricsInFullscreen, "main preferences did not sync to desktop lyrics");
             _settings.DesktopLyricsClickThrough = true; // Mouse hover must not count as editing.
             _settings.LineLyrics = true;
             var first = _pendingResumeTrack = Song(81001);
@@ -72,6 +77,8 @@ public partial class MainWindow
                     Expect(!IsLyricsEntry(point), $"button opens lyrics at {width}");
                 }
             }
+            if (Environment.GetCommandLineArgs().Contains("--game-window"))
+                CheckGameWindow(pump);
             Click(DesktopLyricsToggleBtn);
             Expect(!IsDesktopLyricsEnabled && DesktopScreenOutline.Visibility == Visibility.Visible &&
                 DesktopLyricsSwitch.IsChecked == false, "lyrics page switch failed to sync");
@@ -181,7 +188,28 @@ public partial class MainWindow
                     foreach (var descendant in Children<T>(child)) yield return descendant;
                 }
             }
+            editor.Section = 4;
+            var gameToggle = Children<CheckBox>(editor.VisibilityPage).Single(b => Equals(b.Content, "在已识别的游戏中显示"));
+            var fullToggle = Children<CheckBox>(editor.VisibilityPage).Single(b => Equals(b.Content, "在其他全屏窗口中显示"));
+            Expect(gameToggle.IsChecked == true && fullToggle.IsChecked == true, "initial visibility controls");
+            foreach (bool display in new[] { true, false, true })
+            {
+                gameToggle.IsChecked = display;
+                Click(gameToggle);
+                fullToggle.IsChecked = !display;
+                Click(fullToggle);
+                Expect(_settings.HideLyricsInGames == !display && HideGameLyricsBox.IsChecked == !display &&
+                    _settings.HideLyricsInFullscreen == display && HideFullLyricsBox.IsChecked == display,
+                    $"editor and fullscreen preferences diverged: requested game={display}, " +
+                    $"game hide={options.HideOnGame}/{_settings.HideLyricsInGames}/{HideGameLyricsBox.IsChecked}, " +
+                    $"other hide={options.HideOnFullscreen}/{_settings.HideLyricsInFullscreen}/{HideFullLyricsBox.IsChecked}");
+            }
+            editor.Section = 0;
             Children<RadioButton>(editor.LayoutPage).Single(b => AutomationProperties.GetName(b) == "游戏静态").IsChecked = true;
+            editor.Section = 4;
+            Expect(!Children<CheckBox>(editor.VisibilityPage).Any(b => Equals(b.Content, gameToggle.Content)),
+                "game layout exposed inactive hide switches");
+            editor.Section = 0;
             Expect(options.Layout == "Game" && !IsDesktopLyricsEnabled, "offline layout edit");
             Click(DesktopEnabled);
             var active = _desktopLyricsWindow!;
@@ -266,6 +294,8 @@ public partial class MainWindow
             _settings.DesktopLyricsClickThrough = through;
             _settings.HideLyricsInFullscreen = hidden;
             _settings.HideLyricsInGames = games;
+            HideGameLyricsBox.IsChecked = games;
+            HideFullLyricsBox.IsChecked = hidden;
             _settings.LineLyrics = line;
             _settings.EstimateLyricSweep = estimate;
             ResetEmptyQueue();

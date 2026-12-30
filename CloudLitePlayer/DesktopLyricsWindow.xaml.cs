@@ -295,12 +295,15 @@ public partial class DesktopLyricsWindow : Window
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
 
-    private bool IsAboveLyrics(IntPtr foreground)
+    private bool NeedsOverlayRaise(IntPtr foreground)
     {
         const int topmost = 0x00000008; // WS_EX_TOPMOST
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return false;
+        // WPF's Topmost property may still be true after a native Z-order change.
+        if ((GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & topmost) == 0) return true;
         if ((GetWindowLongPtr(foreground, GWL_EXSTYLE).ToInt64() & topmost) == 0) return false;
         const uint previous = 3; // GW_HWNDPREV in the topmost band.
-        var hwnd = new WindowInteropHelper(this).Handle;
         for (int i = 0; i < 64 && hwnd != IntPtr.Zero; i++)
         {
             hwnd = GetWindow(hwnd, previous);
@@ -318,7 +321,7 @@ public partial class DesktopLyricsWindow : Window
             // if it has actually covered us, never on every playback tick.
             if (foreground == IntPtr.Zero) return;
             if (!Topmost) ApplyPin(true);
-            else if (IsAboveLyrics(foreground)) EnsureTopmostNoActivate();
+            else if (NeedsOverlayRaise(foreground)) EnsureTopmostNoActivate();
             return;
         }
         _gameTarget = foreground;

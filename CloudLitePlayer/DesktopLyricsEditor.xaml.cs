@@ -184,12 +184,14 @@ public partial class DesktopLyricsEditor : UserControl
         void LayoutDetails()
         {
             detail.Children.Clear();
+            VisibilityPage.Children.Clear(); // Rebuild effective game policies after layout changes.
             if (o.Layout == "Game")
             {
                 var game = Card(detail, "游戏静态");
                 Hint(game, "单行原位换句，长句自动缩小。暂停逐字、滚动和桌面 HDR，切换布局后恢复。");
                 Hint(game, "外部应用全屏或指定游戏在前台时，临时置顶并穿透鼠标，忽略游戏和全屏隐藏选项。独占全屏可能挡住歌词，建议使用无边框全屏。");
             }
+            else Hint(detail, "游戏中看不到歌词？在「显隐」中设置游戏和其他全屏窗口的显示方式。");
             var align = Card(detail, "文字对齐");
             (string, string)[] positions = [("Left", "左对齐"), ("Center", "居中"), ("Right", "右对齐")];
             if (o.Layout == "Alternate") positions = [.. positions, ("Alternate", "左右交替")];
@@ -343,10 +345,18 @@ public partial class DesktopLyricsEditor : UserControl
             Switch(position, "锁定桌面歌词", o.Locked, v => o.Locked = v);
             Hint(position, "锁定后鼠标穿透，工具栏和菜单不再弹出。可从播放器的偏好设置解锁，或通过托盘找回。");
         }
+        var full = Card(VisibilityPage, "游戏与全屏");
+        if (o.Layout == "Game")
+            Hint(full, "游戏静态布局会临时置顶并穿透鼠标。切回普通布局后恢复之前的显隐设置。");
+        else
+        {
+            Switch(full, "在已识别的游戏中显示", !o.HideOnGame, v => o.HideOnGame = !v);
+            Switch(full, "在其他全屏窗口中显示", !o.HideOnFullscreen, v => o.HideOnFullscreen = !v);
+            Hint(full, "未识别的无边框游戏按其他全屏窗口处理。显示时自动置顶并穿透鼠标，切出后恢复。");
+        }
+        Hint(full, "独占全屏可能遮挡歌词，建议在游戏里选择无边框全屏。");
         var hide = Card(VisibilityPage, "自动隐藏");
         Switch(hide, "打开播放页时隐藏", o.HideOnLyricsPage, v => o.HideOnLyricsPage = v);
-        Switch(hide, "其他应用全屏时隐藏", o.HideOnFullscreen, v => o.HideOnFullscreen = v);
-        Hint(hide, "游戏静态布局下，游戏和全屏隐藏设置暂不生效。");
         Switch(hide, "没有歌词时隐藏", o.HideWithoutLyrics, v => o.HideWithoutLyrics = v);
         var pause = Card(VisibilityPage, "暂停播放");
         Switch(pause, "暂停时调暗", o.DimOnPause, v => o.DimOnPause = v);

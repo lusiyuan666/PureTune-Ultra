@@ -453,7 +453,12 @@ public partial class MainWindow : Window
             ApplyAntiBandingDither(args.NewDpi);
             RefreshCurrentMonitorHz(force: true);
         };
-        Deactivated += (_, _) => SetImmersiveCursorHidden(false);
+        Deactivated += (_, _) =>
+        {
+            SetImmersiveCursorHidden(false);
+            if (IsDesktopLyricsEnabled)
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, CheckDesktopVisibility);
+        };
 
         _idleHideTimer = new DispatcherTimer
         {
@@ -8780,6 +8785,7 @@ public partial class MainWindow : Window
     {
         FreeListenResumed();
         ObserveForegroundCover(IntPtr.Zero);
+        if (IsDesktopLyricsEnabled) CheckDesktopVisibility();
     }
 
     private void CheckFullscreenOcclusion()

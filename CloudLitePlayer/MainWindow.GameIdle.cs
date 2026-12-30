@@ -114,6 +114,7 @@ public partial class MainWindow
         _settings.PinDesktopLyrics = PinLyricsBox.IsChecked == true;
         _settings.HideLyricsInGames = HideGameLyricsBox.IsChecked == true;
         _settings.HideLyricsInFullscreen = HideFullLyricsBox.IsChecked == true;
+        _settings.DesktopLyrics.HideOnGame = _settings.HideLyricsInGames;
         _settings.DesktopLyrics.HideOnFullscreen = _settings.HideLyricsInFullscreen;
         _desktopLyricsWindow?.ApplyPin(_settings.PinDesktopLyrics);
         CheckDesktopVisibility();
@@ -132,17 +133,17 @@ public partial class MainWindow
             _desktopPausedAt ??= now;
         bool pauseTimeout = _desktopPausedAt is long since && now - since >= 1000L * options.PauseHideSeconds;
         bool gameLayout = enabled && options.Layout == "Game";
-        bool watchExternal = enabled && (gameLayout || _settings.HideLyricsInGames || _settings.HideLyricsInFullscreen);
         bool editing = enabled && _desktopLyricsWindow is { IsVisible: true, IsEditing: true };
         bool reveal = enabled && now < _desktopRevealUntil;
-        // Game temporarily overrides both fullscreen hide preferences. Never
-        // persist the forced pin or pass-through in the user's ordinary layout.
-        var foreground = watchExternal && !reveal
-            ? GameForeground(forDesktop: true, gameOverlay: gameLayout) : IntPtr.Zero;
-        bool overlay = gameLayout && foreground != IntPtr.Zero;
+        // Detect first, then decide whether to hide or overlay. An allowed game
+        // can promote its existing HWND long after the foreground changed.
+        bool game = false;
+        var foreground = enabled ? FindFullscreenTarget(forDesktop: true, out game) : IntPtr.Zero;
+        bool hideExternal = !gameLayout && (game ? _settings.HideLyricsInGames : _settings.HideLyricsInFullscreen);
+        bool overlay = foreground != IntPtr.Zero && (reveal || !hideExternal);
         bool hide = enabled && !editing && !reveal &&
-            (pauseTimeout || !overlay && (options.HideOnLyricsPage && _isLyricsViewOpen && !PlaybackVisualsSuspended ||
-             foreground != IntPtr.Zero));
+            (pauseTimeout || !overlay && (foreground != IntPtr.Zero ||
+             options.HideOnLyricsPage && _isLyricsViewOpen && !PlaybackVisualsSuspended));
 
         // Missing text is different from an inactive window. Allow the lookup
         // to finish even in the tray, otherwise this setting hides every next song.
@@ -156,13 +157,17 @@ public partial class MainWindow
         }
         if (_desktopWaitingForLyrics && _lyricsReleased) ReloadLyricsIfReleased();
 
-        if (watchExternal || reveal || editing || _desktopPausedAt.HasValue && !pauseTimeout)
+        if (enabled)
         {
             if (_deskProbe == null)
             {
                 _deskProbe = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
                 _deskProbe.Tick += (_, _) => CheckDesktopVisibility();
             }
+            // Keep the short interval across Alt+Tab, including a foreground
+            // app that isn't fullscreen. Never poll when lyrics are disabled.
+            var interval = TimeSpan.FromMilliseconds(IsActive ? 1000 : 250);
+            if (_deskProbe.Interval != interval) _deskProbe.Interval = interval;
             _deskProbe.Start();
         }
         else _deskProbe?.Stop();
@@ -178,25 +183,33 @@ public partial class MainWindow
         _player.SetBackgroundMode(true, keepLyricTicks: DesktopLyricsActive);
     }
 
-    private IntPtr GameForeground(bool forDesktop = false, bool gameOverlay = false)
+    private IntPtr GameForeground() => FindFullscreenTarget(forDesktop: false, out _);
+
+    private IntPtr FindFullscreenTarget(bool forDesktop, out bool game)
     {
-        if ((!forDesktop && !DetectingGames) || IsActive) return IntPtr.Zero;
+        game = false;
+        if (!forDesktop && (!DetectingGames || IsActive)) return IntPtr.Zero;
         var hwnd = GetForegroundWindow();
         if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out uint pid) == 0 ||
             pid == (uint)Environment.ProcessId || (!forDesktop && !_isInLowPowerBackground && hwnd != _lastCoveringWindow))
             return IntPtr.Zero;
         var length = GetClassName(hwnd, _fgClassBuf, _fgClassBuf.Length);
         var name = _fgClassBuf.AsSpan(0, length);
+        // Layered games can be opaque and interactive. Ignore click-through
+        // windows and keep the stricter filter for the power-saving policy.
+        const int transparent = 0x20, layered = 0x80000;
+        int excluded = forDesktop ? transparent : transparent | layered;
         if (name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
-            (GetExtendedStyle(hwnd, -20) & (0x20 | 0x80000)) != 0) return IntPtr.Zero;
+            (GetExtendedStyle(hwnd, -20) & excluded) != 0) return IntPtr.Zero;
         if (!forDesktop) _matchedProgram = false;
-        if ((!forDesktop || gameOverlay || _settings.HideLyricsInGames) && _settings.GamePrograms.Length != 0)
+        if (_settings.GamePrograms.Length != 0)
         {
             try
             {
                 using var process = System.Diagnostics.Process.GetProcessById((int)pid);
                 if (_settings.GamePrograms.Contains(process.ProcessName + ".exe", StringComparer.OrdinalIgnoreCase))
                 {
+                    game = true;
                     if (!forDesktop) _matchedProgram = true;
                     return hwnd;
                 }
@@ -208,8 +221,10 @@ public partial class MainWindow
         // Covers both exclusive D3D and borderless fullscreen. A maximized
         // application with a visible taskbar does not span the monitor.
         if (SHQueryUserNotificationState(out int state) == 0 && state == 3)
-            return !forDesktop || gameOverlay || _settings.HideLyricsInGames ? hwnd : IntPtr.Zero;
-        if (forDesktop && !gameOverlay && !_settings.HideLyricsInFullscreen) return IntPtr.Zero;
+        {
+            game = true;
+            return hwnd;
+        }
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         return GetMonitorInfo(MonitorFromWindow(hwnd, 0), ref info) &&
             TryGetVisibleBounds(hwnd, out var rect) && FullyCovers(info.rcMonitor, rect)
