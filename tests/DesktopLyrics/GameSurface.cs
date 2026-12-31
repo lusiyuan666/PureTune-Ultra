@@ -9,7 +9,7 @@ using Vortice.Mathematics;
 namespace CloudLitePlayer;
 
 // Real hardware flip-model presentation in a child HWND of the test game.
-// No input simulation, game attachment or exclusive display-mode changes.
+// Opt-in fullscreen requests use only our test surface at the native resolution.
 internal sealed class GameSurface : HwndHost
 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -26,6 +26,24 @@ internal sealed class GameSurface : HwndHost
     private ID3D11RenderTargetView _view = null!;
     internal int Frames { get; private set; }
 
+    internal void SetExclusive(bool enter)
+    {
+        if (_chain == null) return;
+        _timer.Stop();
+        _view.Dispose();
+        _context.ClearState();
+        _context.Flush();
+        var hr = _chain.SetFullscreenState(enter, null);
+        var state = _chain.GetFullscreenState(out var active);
+        Console.WriteLine($"D3D exclusive request={enter} hr=0x{hr.Code:X8} query=0x{state.Code:X8} fullscreen={(bool)active}");
+        if (hr.Success) _chain.ResizeBuffers(0, 0, 0, Format.Unknown, SwapChainFlags.None).CheckError();
+        using var back = _chain.GetBuffer<ID3D11Texture2D>(0);
+        _view = _device.CreateRenderTargetView(back);
+        _timer.Start();
+    }
+
+    internal bool Fullscreen => _chain != null && _chain.IsFullscreen;
+
     protected override HandleRef BuildWindowCore(HandleRef parent)
     {
         var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
@@ -33,6 +51,12 @@ internal sealed class GameSurface : HwndHost
         int height = (int)Math.Round(System.Windows.SystemParameters.PrimaryScreenHeight * dpi.DpiScaleY);
         var hwnd = CreateWindowEx(0, "STATIC", "", 0x50000000, 0, 0, width, height, parent.Handle, 0, 0, 0);
         if (hwnd == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        CreateSurface(hwnd, width, height, () => IsVisible);
+        return new HandleRef(this, hwnd);
+    }
+
+    internal void CreateSurface(nint hwnd, int width, int height, Func<bool> visible)
+    {
         _device = D3D11.D3D11CreateDevice(DriverType.Hardware,
             DeviceCreationFlags.BgraSupport, [FeatureLevel.Level_11_0]);
         _context = _device.ImmediateContext;
@@ -49,7 +73,7 @@ internal sealed class GameSurface : HwndHost
         _view = _device.CreateRenderTargetView(back);
         _timer.Tick += (_, _) =>
         {
-            if (!IsVisible) return;
+            if (!visible()) return;
             float wave = 0.045f * MathF.Sin(Frames * 0.03f);
             _context.ClearRenderTargetView(_view, new Color4(0.08f, 0.11f + wave, 0.16f - wave, 1f));
             var result = _chain.Present(1, PresentFlags.None);
@@ -58,16 +82,21 @@ internal sealed class GameSurface : HwndHost
         };
         Console.WriteLine($"D3D11 FlipDiscard buffers=2 size={width}x{height}");
         _timer.Start();
-        return new HandleRef(this, hwnd);
     }
 
     protected override void DestroyWindowCore(HandleRef window)
     {
+        ReleaseSurface();
+        DestroyWindow(window.Handle);
+    }
+
+    internal void ReleaseSurface()
+    {
         _timer.Stop();
         _view?.Dispose();
+        if (Fullscreen) _chain.SetFullscreenState(false, null);
         _chain?.Dispose();
         _context?.Dispose();
         _device?.Dispose();
-        DestroyWindow(window.Handle);
     }
 }

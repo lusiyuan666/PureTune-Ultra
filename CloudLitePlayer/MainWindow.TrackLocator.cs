@@ -33,23 +33,7 @@ public partial class MainWindow
     {
         var button = _trackLocators[list].Button;
         var current = _player.CurrentTrack;
-        int index = -1;
-        if (list.IsVisible && current != null)
-        {
-            index = list.Items.IndexOf(current);
-            // Reopened playlists, filtered results and restored queues may use distinct instances.
-            if (index < 0)
-            {
-                for (int i = 0; i < list.Items.Count; i++)
-                {
-                    if (list.Items[i] is TrackItem item && IsSameSong(item, current))
-                    {
-                        index = i;
-                        break;
-                    }
-                }
-            }
-        }
+        int index = list.IsVisible && current != null ? PlayingIndex(list, current) : -1;
         _trackLocators[list] = (button, index);
         if (list == TracksListBox)
             button.ToolTip = index >= 0 ? "定位当前播放歌曲" :
@@ -58,10 +42,64 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => UpdateTrackLocator(list));
     }
 
-    private static bool IsSameSong(TrackItem item, TrackItem track) =>
-        item.Source == track.Source && item.CloudSongId == track.CloudSongId &&
-        item.CloudOwnerId == track.CloudOwnerId && (item.Id != 0 && item.Id == track.Id ||
-            !string.IsNullOrEmpty(item.ExternalId) && item.ExternalId == track.ExternalId);
+    private static bool IsSameSong(TrackItem item, TrackItem track)
+    {
+        if (ReferenceEquals(item, track)) return true;
+        if (item.Source != track.Source || item.CloudSongId != track.CloudSongId ||
+            item.CloudOwnerId != track.CloudOwnerId) return false;
+        if (item.Source == MusicSource.QQ && !string.IsNullOrEmpty(item.ExternalId) &&
+            !string.IsNullOrEmpty(track.ExternalId)) return item.ExternalId == track.ExternalId;
+        if (item.IsLocal && item.LocalReference.Length != 0 && track.LocalReference.Length != 0)
+            return string.Equals(item.LocalReference, track.LocalReference, StringComparison.OrdinalIgnoreCase);
+        if (item.CloudSongId > 0) return item.CloudOwnerId > 0;
+        return item.Id != 0 && item.Id == track.Id;
+    }
+
+    // The exact queue row wins. For a reopened list, prefer the same occurrence
+    // when an ID repeats. Never use titles or the displayed row number as keys.
+    private int PlayingIndex(ListBox list, TrackItem current)
+    {
+        int position = _player.CurrentQueueIndex;
+        if (position >= 0 && position < list.Items.Count && ReferenceEquals(list.Items[position], current))
+            return position;
+        int exact = list.Items.IndexOf(current);
+        if (exact >= 0) return exact;
+        if (list != TracksListBox) return -1;
+        var match = PlayingCopy(_allTracksInView, current);
+        int found = match == null ? -1 : list.Items.IndexOf(match);
+        if (found >= 0) return found;
+        for (int i = 0; i < list.Items.Count; i++)
+            if (list.Items[i] is TrackItem item && IsSameSong(item, current)) return i;
+        return -1;
+    }
+
+    private TrackItem? PlayingCopy(IEnumerable<TrackItem> rows, TrackItem current)
+    {
+        TrackItem? first = null, match = null;
+        int remaining = -1;
+        foreach (var item in rows)
+        {
+            if (ReferenceEquals(item, current)) return item;
+            if (match != null || !IsSameSong(item, current)) continue;
+            if (first == null)
+            {
+                first = item;
+                remaining = 0;
+                for (int i = 0; i < _player.CurrentQueueIndex && i < _player.Queue.Count; i++)
+                    if (IsSameSong(_player.Queue[i], current)) remaining++;
+            }
+            if (remaining-- == 0) match = item;
+        }
+        return match ?? first;
+    }
+
+    private double VisibleBottom(ListBox list)
+    {
+        double bottom = list.ActualHeight;
+        if (list == TracksListBox && PlayerPillGlassClipHost.IsVisible)
+            bottom = Math.Min(bottom, PlayerPillGlassClipHost.TranslatePoint(new Point(), list).Y);
+        return Math.Max(0, bottom);
+    }
 
     private void UpdateTrackLocator(ListBox list)
     {
@@ -74,48 +112,75 @@ public partial class MainWindow
         if (show && hasRow && list.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement row && row.IsVisible)
         {
             double top = row.TranslatePoint(new Point(), list).Y;
-            double bottom = list.ActualHeight;
-            if (list == TracksListBox && PlayerPillGlassClipHost.IsVisible)
-                bottom = Math.Min(bottom, PlayerPillGlassClipHost.TranslatePoint(new Point(), list).Y);
-            show = top + row.ActualHeight / 2 <= 0 || top + row.ActualHeight / 2 >= bottom;
+            show = top < -1 || top + row.ActualHeight > VisibleBottom(list) + 1;
         }
         var visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (button.Visibility != visibility) button.Visibility = visibility;
     }
 
-    private void LocatePlaying_Click(object sender, RoutedEventArgs e)
+    private int _locateGeneration;
+
+    private async void LocatePlaying_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: ListBox list } || !_trackLocators.TryGetValue(list, out var locator)) return;
-        int index = locator.Index;
-        if (index < 0 && list == TracksListBox && _player.CurrentTrack is TrackItem current)
+        if (sender is not Button { Tag: ListBox list } || !_trackLocators.ContainsKey(list) ||
+            _player.CurrentTrack is not TrackItem current || _batchBusy) return;
+        int generation = ++_locateGeneration;
+        if (list == TracksListBox && PlayingIndex(list, current) < 0)
         {
             if (_allTracksInView.Any(t => IsSameSong(t, current)))
             {
+                if (BatchActive) CloseBatch();
                 _filterCts?.Cancel();
                 _suppressFilterRebuild = true;
                 try { PlaylistFilterBox.Clear(); }
                 finally { _suppressFilterRebuild = false; }
+                if (_onlyImports)
+                {
+                    _onlyImports = false;
+                    RenderImportFilter();
+                }
                 ApplyPlaylistFilter(null);
             }
             else
             {
-                // Preserve the playlist being browsed when the song belongs to another one.
                 SetQueueOpen(true);
                 list = QueueListBox;
+                ShowToast("当前歌曲不在此列表，已打开待播清单");
             }
-            index = _trackLocators[list].Index;
         }
-        if (index < 0 || index >= list.Items.Count) return;
-        var track = list.Items[index];
-        if (FindDescendant<ScrollViewer>(list) is not { } viewer) return;
-        CancelWheelScroll(viewer);
-        list.ScrollIntoView(track);
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+
+        // Realization, recycled containers and pixel offsets can each settle in
+        // different layout passes. Stop immediately on user scroll, navigation or track change.
+        var source = list.ItemsSource;
+        var page = _activeViewKey;
+        int index = PlayingIndex(list, current);
+        if (index < 0) return;
+        var target = list.Items[index];
+        var viewer = FindDescendant<ScrollViewer>(list);
+        if (viewer != null) CancelWheelScroll(viewer);
+        if (list is Helpers.SongListBox songs) songs.TakeRevealDeadline();
+        FindDescendant<Helpers.TrackScrollPanel>(list)?.FinishReveal();
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+        for (int pass = 0; pass < 7; pass++)
         {
-            if (!list.IsVisible || list.ItemContainerGenerator.ContainerFromItem(track) is not FrameworkElement row) return;
-            double center = row.TranslatePoint(new Point(0, row.ActualHeight / 2), viewer).Y;
-            viewer.ScrollToVerticalOffset(viewer.VerticalOffset + center - viewer.ViewportHeight / 2);
-            UpdateTrackLocator(list);
-        });
+            if (pass > 0) await Task.Delay(20);
+            if (generation != _locateGeneration || !list.IsVisible || page != _activeViewKey ||
+                !ReferenceEquals(current, _player.CurrentTrack) || !ReferenceEquals(source, list.ItemsSource) ||
+                index >= list.Items.Count || !ReferenceEquals(target, list.Items[index])) return;
+            viewer ??= FindDescendant<ScrollViewer>(list);
+            if (viewer == null || viewer.ViewportHeight <= 0) continue;
+            if (list.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement row ||
+                !row.IsArrangeValid || row.ActualHeight <= 0)
+            {
+                list.ScrollIntoView(target);
+                continue;
+            }
+            double center = row.TranslatePoint(new Point(0, row.ActualHeight / 2), list).Y;
+            double height = Math.Min(VisibleBottom(list), viewer.ViewportHeight);
+            double offset = Math.Clamp(viewer.VerticalOffset + center - height / 2, 0, viewer.ScrollableHeight);
+            if (Math.Abs(offset - viewer.VerticalOffset) <= 1 && pass > 0) break;
+            viewer.ScrollToVerticalOffset(offset);
+        }
+        ResolveTrackLocator(list);
     }
 }

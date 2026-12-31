@@ -43,10 +43,13 @@ public partial class MainWindow
         try
         {
             var options = _settings.DesktopLyrics = new DesktopLyricsOptions { Layout = "Single", Sweep = "Real" };
+            Expect(IsDesktopGame("NarakaBladepoint", "Other") && IsDesktopGame(null, "UnityWndClass") &&
+                !IsDesktopGame("LootHoarder", "Chrome_WidgetWin_1") && !IsDesktopGame(null, "MediaPlayer"),
+                "game identification, launcher or video mistaken for game");
             // Use the real settings callback so the editor, main controls and
             // persisted choices start in agreement, even with defaults enabled.
-            HideGameLyricsBox.IsChecked = HideFullLyricsBox.IsChecked = false;
-            Click(HideGameLyricsBox);
+            ShowGameLyricsBox.IsChecked = ShowFullLyricsBox.IsChecked = true;
+            Click(ShowGameLyricsBox);
             Expect(!options.HideOnGame && !options.HideOnFullscreen && !_settings.HideLyricsInGames &&
                 !_settings.HideLyricsInFullscreen, "main preferences did not sync to desktop lyrics");
             _settings.DesktopLyricsClickThrough = true; // Mouse hover must not count as editing.
@@ -198,11 +201,11 @@ public partial class MainWindow
                 Click(gameToggle);
                 fullToggle.IsChecked = !display;
                 Click(fullToggle);
-                Expect(_settings.HideLyricsInGames == !display && HideGameLyricsBox.IsChecked == !display &&
-                    _settings.HideLyricsInFullscreen == display && HideFullLyricsBox.IsChecked == display,
+                Expect(_settings.HideLyricsInGames == !display && ShowGameLyricsBox.IsChecked == display &&
+                    _settings.HideLyricsInFullscreen == display && ShowFullLyricsBox.IsChecked == !display,
                     $"editor and fullscreen preferences diverged: requested game={display}, " +
-                    $"game hide={options.HideOnGame}/{_settings.HideLyricsInGames}/{HideGameLyricsBox.IsChecked}, " +
-                    $"other hide={options.HideOnFullscreen}/{_settings.HideLyricsInFullscreen}/{HideFullLyricsBox.IsChecked}");
+                    $"game hide={options.HideOnGame}/{_settings.HideLyricsInGames}/{ShowGameLyricsBox.IsChecked}, " +
+                    $"other hide={options.HideOnFullscreen}/{_settings.HideLyricsInFullscreen}/{ShowFullLyricsBox.IsChecked}");
             }
             editor.Section = 0;
             Children<RadioButton>(editor.LayoutPage).Single(b => AutomationProperties.GetName(b) == "游戏静态").IsChecked = true;
@@ -294,8 +297,8 @@ public partial class MainWindow
             _settings.DesktopLyricsClickThrough = through;
             _settings.HideLyricsInFullscreen = hidden;
             _settings.HideLyricsInGames = games;
-            HideGameLyricsBox.IsChecked = games;
-            HideFullLyricsBox.IsChecked = hidden;
+            ShowGameLyricsBox.IsChecked = !games;
+            ShowFullLyricsBox.IsChecked = !hidden;
             _settings.LineLyrics = line;
             _settings.EstimateLyricSweep = estimate;
             ResetEmptyQueue();

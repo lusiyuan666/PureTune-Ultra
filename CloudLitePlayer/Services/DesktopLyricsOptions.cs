@@ -41,7 +41,8 @@ public sealed class DesktopLyricsOptions
     public bool Locked { get; set; }
     public bool HideOnLyricsPage { get; set; }
     // Editor view of the existing root setting. Keep one persisted game preference.
-    internal bool HideOnGame { get; set; } = true;
+    internal bool HideOnGame { get; set; }
+    public bool AlternateScreenOnFullscreen { get; set; }
     public bool HideOnFullscreen { get; set; }
     public bool HideWithoutLyrics { get; set; }
     public int PauseHideSeconds { get; set; }

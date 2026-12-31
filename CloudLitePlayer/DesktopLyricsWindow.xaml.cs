@@ -228,6 +228,7 @@ public partial class DesktopLyricsWindow : Window
 
     private void RememberBounds()
     {
+        if (_beforeFullscreen != null) return;
         var b = Current;
         (b.Left, b.Top, b.Width, b.Height, b.Alignment) = (Left, Top, Width, Height, _options.Alignment);
     }
@@ -238,7 +239,7 @@ public partial class DesktopLyricsWindow : Window
         var c = _options.Bounds["Classic"];
         var i = _options.Bounds["Immersive"];
         ConfigChanged?.Invoke(new(_layout, c.FontSize, i.FontSize, _options.Opacity, c.Width,
-            c.Height, i.Width, i.Height, Left, Top));
+            c.Height, i.Width, i.Height, _beforeFullscreen?.Bounds.Left ?? Left, _beforeFullscreen?.Bounds.Top ?? Top));
     }
 
     internal void SelectLayout(string layout)
@@ -253,6 +254,7 @@ public partial class DesktopLyricsWindow : Window
         RefreshClickThrough();
         if (_layout != _options.Layout)
         {
+            RestoreOverlayPosition();
             RememberBounds();
             ResetPreview();
             _layout = _options.Layout;
@@ -314,6 +316,7 @@ public partial class DesktopLyricsWindow : Window
 
     internal void SetGameOverlay(IntPtr foreground, bool pinned, bool clickThrough)
     {
+        PlaceGameOverlay(foreground);
         if (foreground == _gameTarget)
         {
             if (_clickThroughPreference != clickThrough) SetClickThrough(clickThrough);

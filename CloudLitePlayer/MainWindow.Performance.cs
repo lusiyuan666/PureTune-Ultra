@@ -29,8 +29,8 @@ public partial class MainWindow
         AutoGame.IsChecked = _settings.SwitchForGames;
         RestoreGame.IsChecked = _settings.RestoreAfterGame;
         PinLyricsBox.IsChecked = _settings.PinDesktopLyrics;
-        HideGameLyricsBox.IsChecked = _settings.HideLyricsInGames;
-        HideFullLyricsBox.IsChecked = _settings.HideLyricsInFullscreen;
+        ShowGameLyricsBox.IsChecked = !_settings.HideLyricsInGames;
+        ShowFullLyricsBox.IsChecked = !_settings.HideLyricsInFullscreen;
         ShowUsage.IsChecked = _settings.ShowResourceUsage;
         GameList.ItemsSource = _settings.GamePrograms;
         RefreshProfile();

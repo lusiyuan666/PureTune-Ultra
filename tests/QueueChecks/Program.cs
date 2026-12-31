@@ -252,6 +252,11 @@ internal static class QueueChecks
 
     private static void Main(string[] args)
     {
+        if (args.Contains("--playlist-edit-only"))
+        {
+            PlaylistEditChecks.Run().GetAwaiter().GetResult();
+            return;
+        }
         if (args.Contains("--session-only"))
         {
             SessionChecks.Run().GetAwaiter().GetResult();
@@ -270,6 +275,7 @@ QqListenChecks.Run().GetAwaiter().GetResult();
         FreeSnapshotChecks.Run().GetAwaiter().GetResult();
         UltraChecks.Run().GetAwaiter().GetResult();
         CrossChecks.Run().GetAwaiter().GetResult();
+        PlaylistEditChecks.Run().GetAwaiter().GetResult();
         ListeningChecks.Run().GetAwaiter().GetResult();
         UpdateChecks.Run().GetAwaiter().GetResult();
         CheckWheelMotion();

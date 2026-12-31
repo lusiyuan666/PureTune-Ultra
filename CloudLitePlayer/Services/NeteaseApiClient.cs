@@ -1113,12 +1113,20 @@ public partial class NeteaseApiClient : IDisposable
     internal Task<List<TrackItem>> ReadOwnedOrderAsync(long playlistId, bool liked, CancellationToken ct)
         => ReadPlaylistTracksAsync(playlistId, ct, true, liked ? 5 : 0);
 
-    private async Task<List<TrackItem>> ReadPlaylistTracksAsync(long playlistId, CancellationToken ct, bool requireComplete, int expectedKind)
+    internal async Task<(List<TrackItem> Tracks, int Total)> ReadPlaylistForDisplayAsync(long playlistId)
+    {
+        int total = 0;
+        var rows = await ReadPlaylistTracksAsync(playlistId, default, false, 0, count => total = count);
+        return (rows, Math.Max(total, rows.Count));
+    }
+
+    private async Task<List<TrackItem>> ReadPlaylistTracksAsync(long playlistId, CancellationToken ct,
+        bool requireComplete, int expectedKind, Action<int>? reportTotal = null)
     {
         using var doc = await PostWeApiAsync("/weapi/v6/playlist/detail", new { id = playlistId, n = 1000, s = 8 }, ct);
         if (!doc.RootElement.TryGetProperty("playlist", out var pl))
         {
-            if (requireComplete) throw new InvalidDataException("无法核对歌单内容");
+            if (requireComplete || reportTotal != null) throw new InvalidDataException("无法核对歌单内容");
             return [];
         }
         if (requireComplete)
@@ -1132,13 +1140,15 @@ public partial class NeteaseApiClient : IDisposable
                 throw new InvalidDataException("无法核对歌单曲目");
         }
 
+        if (reportTotal != null && (pl.ValueKind != JsonValueKind.Object || ReadLong(pl, "id") != playlistId))
+            throw new InvalidDataException("未取得目标歌单");
         var trackIds = new List<long>();
         if (pl.TryGetProperty("trackIds", out var idsArr) && idsArr.ValueKind == JsonValueKind.Array)
         {
             foreach (var el in idsArr.EnumerateArray())
             {
-                if (el.TryGetProperty("id", out var idEl))
-                    trackIds.Add(idEl.GetInt64());
+                if (el.ValueKind == JsonValueKind.Object && ReadLong(el, "id") is > 0 and var songId)
+                    trackIds.Add(songId);
             }
         }
 
@@ -1147,6 +1157,17 @@ public partial class NeteaseApiClient : IDisposable
             (trackIds.Count == 0 && pl.TryGetProperty("tracks", out var raw) &&
              raw.ValueKind == JsonValueKind.Array && raw.GetArrayLength() != 0)))
             throw new InvalidDataException("平台返回的曲目清单不完整");
+        if (reportTotal != null)
+        {
+            if (idsArr.ValueKind == JsonValueKind.Array)
+            {
+                if (idsArr.GetArrayLength() != trackIds.Count || trackIds.Distinct().Count() != trackIds.Count)
+                    throw new InvalidDataException("歌单曲目编号异常");
+            }
+            else if (!pl.TryGetProperty("tracks", out var directRows) || directRows.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("缺少曲目清单");
+            reportTotal(Math.Max(trackIds.Count, ReadInt(pl, "trackCount")));
+        }
         if (trackIds.Count == 0 && pl.TryGetProperty("tracks", out var directTracks) && directTracks.ValueKind == JsonValueKind.Array)
         {
             var direct = new List<TrackItem>();
@@ -1171,7 +1192,8 @@ public partial class NeteaseApiClient : IDisposable
             {
                 foreach (var s in songsArr.EnumerateArray())
                 {
-                    list.Add(ParseTrack(s, 0));
+                    if (reportTotal == null) list.Add(ParseTrack(s, 0));
+                    else if (OptionalPlaylistTrack(s) is { } row) list.Add(row);
                 }
             }
             return list;
@@ -1193,6 +1215,14 @@ public partial class NeteaseApiClient : IDisposable
                 song.Index = i + 1;
                 return song;
             }).ToList();
+        }
+        if (reportTotal != null)
+        {
+            // The detail endpoint may omit songs and reorder the ones it does return.
+            var details = batchResults.SelectMany(batch => batch).DistinctBy(t => t.Id).ToDictionary(t => t.Id);
+            var ordered = trackIds.Where(details.ContainsKey).Select(id => details[id]).ToList();
+            for (int i = 0; i < ordered.Count; i++) ordered[i].Index = i + 1;
+            return ordered;
         }
         var result = new List<TrackItem>(trackIds.Count);
         int index = 1;
@@ -1501,28 +1531,6 @@ public partial class NeteaseApiClient : IDisposable
             if (await Matches(after)) return true;
         }
         return false;
-    }
-
-    internal async Task<bool> ChangePlaylistSongAsync(long playlistId, long trackId, bool add, CancellationToken ct = default)
-    {
-        if (!CurrentUser.IsLoggedIn || playlistId <= 0 || trackId <= 0)
-            return false;
-        try
-        {
-            using var doc = await PostWeApiAsync("/weapi/playlist/manipulate/tracks", new
-            {
-                op = add ? "add" : "del",
-                pid = playlistId,
-                trackIds = $"[{trackId}]",
-                imme = "true"
-            }, ct);
-            int code = doc.RootElement.TryGetProperty("code", out var c) ? c.GetInt32() : 0;
-            return code == 200;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     /// <summary>获取当前登录网易云账号的「音乐云盘」曲目列表（自动分页拉取，最多 1000 首）。</summary>

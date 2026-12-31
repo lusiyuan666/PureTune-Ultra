@@ -31,6 +31,11 @@ internal static class DesktopChecks
         protected override void OnEventWritten(EventWrittenEventArgs e)
         {
             if (e.EventName is not ("RequestStart" or "ResolutionStart" or "ConnectStart")) return;
+            // Mock HttpClient emits RequestStart, even with no transport attached.
+            // Keep the hard stop on any name resolution, socket or unrelated URI.
+            if (e.EventName == "RequestStart" && Environment.GetCommandLineArgs().Contains("--locator") &&
+                e.Payload is { Count: >= 4 } values && values[1] as string == "music.163.com" &&
+                values[3] as string is "/weapi/v6/playlist/detail" or "/weapi/v3/song/detail" or "/weapi/playlist/manipulate/tracks") return;
             Console.Error.WriteLine($"Unexpected {e.EventSource.Name} operation in offline desktop lyric check.");
             Environment.Exit(2);
         }
@@ -64,7 +69,8 @@ internal static class DesktopChecks
         {
             try
             {
-                new MainWindow().CheckDesktop();
+                if (args.Contains("--locator")) new MainWindow(new PlaylistEditChecks.Response()).CheckDesktop();
+                else new MainWindow().CheckDesktop();
                 app.Shutdown(0);
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
@@ -90,6 +96,18 @@ public partial class MainWindow
         ShowActivated = false;
         Opacity = 0;
         Show();
+        if (Environment.GetCommandLineArgs().Contains("--naraka-title"))
+        {
+            CheckNarakaTitle(DesktopLyricsWindow.Pump);
+            Close();
+            return;
+        }
+        if (Environment.GetCommandLineArgs().Contains("--locator"))
+        {
+            CheckLocator(DesktopLyricsWindow.Pump);
+            Close();
+            return;
+        }
         CheckDesktopSync(DesktopLyricsWindow.Pump);
         new DesktopLyricsWindow().CheckLayouts();
         Close();
@@ -324,6 +342,16 @@ public partial class DesktopLyricsWindow
                 else
                 {
                     var snap = controls.OfType<CheckBox>().Single(c => Equals(c.Content, "靠近屏幕边缘时自动吸附"));
+                    var mirror = controls.OfType<CheckBox>().Single(c => Equals(c.Content, "全屏时临时将歌词移到另一块屏幕"));
+                    Check(!o.AlternateScreenOnFullscreen, "must opt in before moving lyrics");
+                    mirror.IsChecked = true;
+                    mirror.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    Check(o.AlternateScreenOnFullscreen &&
+                        System.Text.Json.JsonSerializer.Deserialize<DesktopLyricsOptions>(
+                            System.Text.Json.JsonSerializer.Serialize(o))!.AlternateScreenOnFullscreen, "alternate monitor preference");
+                    mirror.IsChecked = false;
+                    mirror.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    Check(!o.AlternateScreenOnFullscreen, "disable alternate monitor");
                     bool original = o.Snap;
                     snap.IsChecked = !original;
                     snap.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
@@ -393,6 +421,21 @@ public partial class DesktopLyricsWindow
         // Use the test host as a stand-in target, never a user's foreground window.
         var game = new WindowInteropHelper(Application.Current.MainWindow!).Handle;
         Check(game != IntPtr.Zero && game != new WindowInteropHelper(this).Handle, "missing test game target");
+        Check(OverlayOrigin((-1920, -80, 1920, 1040), 800, 70) == (-1360, 854), "left-hand monitor");
+        Check(OverlayOrigin((3840, 0, 800, 600), 950, 700) == (3840, 0), "narrow monitor");
+        RememberBounds();
+        var normal = new Rect(Left, Top, Width, Height);
+        var config = (Current.Left, Current.Top, Current.Width, Current.Height);
+        var lyricsHandle = new WindowInteropHelper(this).Handle;
+        MoveOverlayToArea(lyricsHandle, AppSettingsService.GetMonitorHandleForWindow(game), (0, 0, 1024, 600));
+        Check(_beforeFullscreen != null && (Math.Abs(Left - normal.Left) > 1 || Math.Abs(Top - normal.Top) > 1),
+            "temporary placement unchanged");
+        RememberBounds();
+        Check(config == (Current.Left, Current.Top, Current.Width, Current.Height), "temporary placement persisted");
+        SetGameOverlay(IntPtr.Zero, false, false);
+        Check(_beforeFullscreen == null && Math.Abs(Left - normal.Left) < 1 && Math.Abs(Top - normal.Top) < 1,
+            "temporary placement not restored");
+        Console.WriteLine("PASS synthetic alternate placement, temporary position ignored and restored");
         SetLocked(true);
         SetGameOverlay(game, false, false);
         SetLocked(false);

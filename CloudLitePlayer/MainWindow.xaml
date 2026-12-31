@@ -4461,7 +4461,7 @@
                                     <TextBlock Text="加快长歌单切换，修复滚轮快速反向时的列表空白。进入歌词和全屏时减少后台布局，搜索切换平台后记住各自的浏览位置。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="六种桌面歌词布局" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="极简单行原位换句。游戏静态关闭动画和逐字，在无边框全屏时临时置顶并穿透鼠标。各布局独立记忆位置和字号。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="极简单行原位换句。游戏静态关闭动画和逐字，临时置顶并穿透鼠标。独占游戏建议改用无边框全屏，或在桌面歌词的显隐设置中启用临时移屏。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="逐字开关独立可调" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="桌面歌词可以单独选择智能逐字、仅真实逐字、整句，或跟随主歌词页。右键点击「逐字」可切换策略。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
@@ -5942,13 +5942,14 @@
                                 <TextBlock Text="桌面歌词置顶" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                             </DockPanel>
                             <DockPanel Margin="0,0,0,9">
-                                <CheckBox x:Name="HideGameLyricsBox" DockPanel.Dock="Right" AutomationProperties.Name="游戏时隐藏桌面歌词（游戏静态布局除外）" Style="{StaticResource MinimalToggleSwitchStyle}" Click="DesktopPreference_Click"/>
-                                <TextBlock Text="游戏时隐藏桌面歌词（游戏静态布局除外）" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="ShowGameLyricsBox" DockPanel.Dock="Right" AutomationProperties.Name="游戏中显示桌面歌词" Style="{StaticResource MinimalToggleSwitchStyle}" Click="DesktopPreference_Click"/>
+                                <TextBlock Text="游戏中显示桌面歌词" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                             </DockPanel>
                             <DockPanel Margin="0,0,0,9">
-                                <CheckBox x:Name="HideFullLyricsBox" DockPanel.Dock="Right" AutomationProperties.Name="其他全屏时隐藏桌面歌词（游戏静态布局除外）" Style="{StaticResource MinimalToggleSwitchStyle}" Click="DesktopPreference_Click"/>
-                                <TextBlock Text="其他全屏时隐藏桌面歌词（游戏静态布局除外）" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
+                                <CheckBox x:Name="ShowFullLyricsBox" DockPanel.Dock="Right" AutomationProperties.Name="其他全屏窗口中显示桌面歌词" Style="{StaticResource MinimalToggleSwitchStyle}" Click="DesktopPreference_Click"/>
+                                <TextBlock Text="其他全屏窗口中显示桌面歌词" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>
                             </DockPanel>
+                            <TextBlock Text="游戏静态布局始终尝试显示。独占全屏可能遮挡歌词，可在桌面歌词的「显隐」中选择临时移到副屏。" TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,0,0,12"/>
                             <DockPanel Margin="0,0,0,9" ToolTip="只在设置页可见时采样。">
                                 <CheckBox x:Name="ShowUsage" DockPanel.Dock="Right" AutomationProperties.Name="显示实时资源占用" Style="{StaticResource MinimalToggleSwitchStyle}" Click="PerformanceOption_Click"/>
                                 <TextBlock Text="显示实时资源占用" FontSize="12.5" Foreground="{DynamicResource ThemeTextPrimary}" VerticalAlignment="Center"/>

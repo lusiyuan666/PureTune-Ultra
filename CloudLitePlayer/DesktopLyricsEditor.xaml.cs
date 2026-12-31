@@ -354,7 +354,9 @@ public partial class DesktopLyricsEditor : UserControl
             Switch(full, "在其他全屏窗口中显示", !o.HideOnFullscreen, v => o.HideOnFullscreen = !v);
             Hint(full, "未识别的无边框游戏按其他全屏窗口处理。显示时自动置顶并穿透鼠标，切出后恢复。");
         }
-        Hint(full, "独占全屏可能遮挡歌词，建议在游戏里选择无边框全屏。");
+        Switch(full, "全屏时临时将歌词移到另一块屏幕", o.AlternateScreenOnFullscreen,
+            v => o.AlternateScreenOnFullscreen = v);
+        Hint(full, "独占全屏可绕过桌面合成，置顶也可能看不到歌词。单屏请在游戏中选无边框全屏。双屏可开启临时移屏，切回桌面后自动归位。仅在允许显示歌词时生效。");
         var hide = Card(VisibilityPage, "自动隐藏");
         Switch(hide, "打开播放页时隐藏", o.HideOnLyricsPage, v => o.HideOnLyricsPage = v);
         Switch(hide, "没有歌词时隐藏", o.HideWithoutLyrics, v => o.HideWithoutLyrics = v);

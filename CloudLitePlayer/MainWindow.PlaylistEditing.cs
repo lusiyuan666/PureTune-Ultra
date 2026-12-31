@@ -360,7 +360,8 @@ public partial class MainWindow
         finally { _editingPlaylist = false; }
     }
 
-    private PlaylistSongEditor CreateSongEditor(TrackItem song, Action<PlaylistItem, List<TrackItem>> refresh)
+    private PlaylistSongEditor CreateSongEditor(TrackItem song, Action<PlaylistItem, List<TrackItem>> refresh,
+        Action<long[]>? deferPartial = null)
     {
         bool qq = song.Source == MusicSource.QQ;
         var account = Account(song.Source);
@@ -369,33 +370,60 @@ public partial class MainWindow
             _createdPlaylists.Any(p => p.Id == list.Id && p.Source == song.Source &&
                 p.ExternalKind == list.ExternalKind && p.ExternalId == list.ExternalId && p.IsMine);
 
-        Task<List<TrackItem>> Read(PlaylistItem p) => !StillOwned(p) ? throw new InvalidOperationException() : qq
-            ? _qq.GetPlaylistSongsAsync(p.ExternalId, p.ExternalKind, requireComplete: true, verifySongId: song.Id)
-            : _api.GetPlaylistTracksAsync(p.Id, requireComplete: true);
-
-        Task<bool> Write(PlaylistItem list, TrackItem track, bool add)
+        if (!qq) return _api.CreatePlaylistEditor(StillOwned, refresh, (list, ids) =>
         {
-            if (!StillOwned(list)) throw new InvalidOperationException();
-            return qq ? _qq.ChangePlaylistSongAsync(list, track, add)
-                : _api.ChangePlaylistSongAsync(list.Id, track.Id, add);
-        }
-
-        return new PlaylistSongEditor(Read, Write, (list, songs) =>
-        {
-            if (SameAccount()) refresh(list, songs);
+            if (!StillOwned(list)) return;
+            if (deferPartial != null) deferPartial(ids);
+            else ApplyVerifiedMembership(list, ids, [song]);
         });
+
+        return new PlaylistSongEditor(
+            p => StillOwned(p) ? _qq.GetPlaylistSongsAsync(p.ExternalId, p.ExternalKind,
+                requireComplete: true, verifySongId: song.Id) : throw new PlaylistSongEditor.SessionChanged(),
+            (p, track, add) => StillOwned(p) ? _qq.ChangePlaylistSongAsync(p, track, add)
+                : throw new PlaylistSongEditor.SessionChanged(),
+            (list, songs) => { if (SameAccount()) refresh(list, songs); });
+    }
+
+    private readonly HashSet<string> _incompletePlaylists = [];
+
+    private void InvalidatePartialPage(string page, MusicSource source)
+    {
+        if (PlaylistCacheKey(page, source) is not { } key) return;
+        _incompletePlaylists.Add(key);
+        _playlistMemoryCache.Remove(key);
+    }
+
+    private void ApplyVerifiedMembership(PlaylistItem list, long[] ids, IEnumerable<TrackItem> edits)
+    {
+        // Preserve the verified count even when details for unavailable songs are missing.
+        var page = $"pl_{list.Id}";
+        var current = _createdPlaylists.FirstOrDefault(p => p.Id == list.Id && p.Source == list.Source) ?? list;
+        if (_activeViewKey != page)
+        {
+            current.TrackCount = ids.Length;
+            InvalidatePartialPage(page, list.Source);
+            SaveStartupCache();
+            return;
+        }
+        var known = _allTracksInView.Concat(edits).Where(t => !t.IsImported && t.Source == list.Source)
+            .DistinctBy(t => t.Id).ToDictionary(t => t.Id);
+        var rows = ids.Where(known.ContainsKey).Select(id => known[id].CopyQueueRow()).ToList();
+        for (int i = 0; i < rows.Count; i++) rows[i].Index = i + 1;
+        if (rows.Count != ids.Length) InvalidatePartialPage(page, list.Source);
+        ApplyPlaylistEdit(current, rows, null, rows.Count == ids.Length ? null : ids.Length);
     }
 
     private void ApplyPlaylistEdit(PlaylistItem playlist, List<TrackItem> tracks) =>
         ApplyPlaylistEdit(playlist, tracks, null);
 
-    private void ApplyPlaylistEdit(PlaylistItem playlist, List<TrackItem> tracks, List<TrackItem>? alreadyDisplayed)
+    private void ApplyPlaylistEdit(PlaylistItem playlist, List<TrackItem> tracks, List<TrackItem>? alreadyDisplayed, int? partialTotal = null)
     {
         var key = $"pl_{playlist.Id}";
-        SaveNativeTracks(key, playlist.Source, tracks);
+        if (partialTotal == null) SaveNativeTracks(key, playlist.Source, tracks);
         if (playlist.Source != _activeSource) return;
         var current = _createdPlaylists.FirstOrDefault(p => p.Id == playlist.Id) ?? playlist;
-        current.TrackCount = tracks.Count;
+        current.TrackCount = partialTotal ?? tracks.Count;
         SyncQqPlaylistCoverFromTracks(current, tracks, key);
         if (_activeViewKey == key && !ReferenceEquals(alreadyDisplayed, _allTracksInView))
         {
@@ -410,7 +438,8 @@ public partial class MainWindow
             _allTracksInView = tracks;
             ApplyPlaylistFilter(PlaylistFilterBox.Text);
             viewer?.ScrollToVerticalOffset(offset);
-            ViewSubtitleText.Text = $"共 {tracks.Count} 首歌曲";
+            ViewSubtitleText.Text = partialTotal == null ? $"共 {tracks.Count} 首歌曲"
+                : $"共 {current.TotalTrackCount} 首歌曲 · 部分歌曲资料暂缺";
             AppendTotalDurationToSubtitle(tracks);
         }
         SaveStartupCache();

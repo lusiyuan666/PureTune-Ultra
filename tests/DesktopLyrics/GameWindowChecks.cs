@@ -27,7 +27,32 @@ public partial class MainWindow
                 Foreground = Brushes.White, Margin = new Thickness(40) }
         };
         using var surface = mode.StartsWith("dxgi", StringComparison.Ordinal) ? new GameSurface() : null;
-        if (surface != null) host.Content = surface;
+        bool exclusive = mode == "dxgi-exclusive";
+        if (surface != null && !exclusive) host.Content = surface;
+        bool accepted = true;
+        void Enter()
+        {
+            host.Activate();
+            if (!exclusive) return;
+            // Wait until the native foreground transition actually completes.
+            int attempts = 0;
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
+            timer.Tick += (_, _) =>
+            {
+                if (++attempts > 290)
+                {
+                    accepted = false;
+                    timer.Stop();
+                    return;
+                }
+                if (GetForegroundWindow() != new WindowInteropHelper(host).Handle) return;
+                surface!.SetExclusive(true);
+                if (!surface.Fullscreen && attempts < 285) return;
+                accepted &= surface.Fullscreen;
+                timer.Stop();
+            };
+            timer.Start();
+        }
         // Cooperating second window. Switch real foreground HWNDs on this
         // desktop without sending keystrokes to any unrelated application.
         var other = new Window
@@ -40,19 +65,25 @@ public partial class MainWindow
             HwndSource.FromHwnd(new WindowInteropHelper(host).Handle)!.AddHook(
                 (nint hwnd, int message, nint command, nint _, ref bool handled) =>
                 {
-                    if (message != SwitchHost) return 0;
+                    if (message == SwitchHost + 1)
+                {
+                    handled = true;
+                    return surface?.Fullscreen == true ? 1 : 0;
+                }
+                if (message != SwitchHost) return 0;
                     handled = true;
                     if (!host.IsActive && !other.IsActive) return 0;
                     if (command == 0)
                     {
                         host.Topmost = true;
                         host.Show();
-                        host.Activate();
+                        Enter();
                         other.Hide();
                     }
                     else
                     {
-                        host.Topmost = false;
+                        if (exclusive) surface!.SetExclusive(false);
+                    host.Topmost = false;
                         other.Show();
                         other.Activate();
                         if (command == 2) host.Hide();
@@ -62,11 +93,33 @@ public partial class MainWindow
         var limit = new DispatcherTimer { Interval = TimeSpan.FromSeconds(55) };
         limit.Tick += (_, _) => host.Close();
         limit.Start();
-        host.Loaded += (_, _) => host.Activate();
+        host.Loaded += (_, _) =>
+        {
+            if (exclusive)
+            {
+                var dpi = VisualTreeHelper.GetDpi(host);
+                surface!.CreateSurface(new WindowInteropHelper(host).Handle,
+                    (int)Math.Round(host.ActualWidth * dpi.DpiScaleX),
+                    (int)Math.Round(host.ActualHeight * dpi.DpiScaleY), () => host.IsVisible);
+            }
+            Enter();
+        };
+        host.Closing += (_, _) => { if (exclusive && surface!.Fullscreen) surface.SetExclusive(false); };
+        if (exclusive)
+        {
+            var probe = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            probe.Tick += (_, _) =>
+            {
+                if (host.IsActive && surface!.Frames > 0)
+                    Console.WriteLine($"D3D sample frames={surface.Frames} fullscreen={surface.Fullscreen}");
+            };
+            probe.Start();
+        }
         int result = app.Run(host);
         if (surface == null) return result;
         Console.WriteLine($"D3D11 presented={surface.Frames}");
-        return surface.Frames >= 30 ? result : 3;
+        if (exclusive) surface.ReleaseSurface();
+        return surface.Frames >= 30 && accepted ? result : 3;
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindow")]
@@ -77,6 +130,9 @@ public partial class MainWindow
 
     [DllImport("user32.dll")]
     private static extern nint WindowFromPoint(System.Drawing.Point point);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern nint QueryGameHost(nint hwnd, uint message, nint w, nint l, uint flags, uint timeout, out nint active);
 
     private void CheckGameWindow(Action<int> pump)
     {
@@ -102,7 +158,9 @@ public partial class MainWindow
         void WaitFor(Func<bool> check, string message, int ms = 2300)
         {
             var timer = Stopwatch.StartNew();
+            if (Environment.GetCommandLineArgs().Contains("--exclusive")) ms = Math.Max(5000, ms);
             while (!check() && timer.ElapsedMilliseconds < ms) pump(20);
+            if (!check()) Console.WriteLine($"QA timeout state fg={GetForegroundWindow()} visible={window.IsVisible} top={window.Topmost} style={GetExtendedStyle(lyric, -20):X} target={FindFullscreenTarget(true, out _)}");
             Expect(check(), message);
         }
         try
@@ -113,7 +171,10 @@ public partial class MainWindow
             _settings.GamePrograms = [];
             _settings.HideLyricsInFullscreen = options.HideOnFullscreen = _settings.HideLyricsInGames = options.HideOnGame = false;
             CheckDesktopVisibility();
-            foreach (string mode in new[] { "dxgi", "ordinary", "layered", "dxgi-minimized" })
+            int missingGlyphs = 0;
+            string[] modes = Environment.GetCommandLineArgs().Contains("--exclusive")
+                ? ["dxgi-exclusive"] : ["dxgi", "ordinary", "layered", "dxgi-minimized"];
+            foreach (string mode in modes)
             {
                 // Repeat the hardware case with the main player minimized and
                 // the user's normal pinned setting already on.
@@ -145,6 +206,7 @@ public partial class MainWindow
                     Console.WriteLine($"HOST mode={mode} fg={GetForegroundWindow() == game} " +
                         $"style={GetExtendedStyle(game, -20):X} probe={_deskProbe?.IsEnabled == true}");
                     WaitFor(Overlay, $"ordinary lyrics not visible above {mode} fullscreen");
+                    if (mode == "dxgi-exclusive") pump(500);
                     Expect(GetForegroundWindow() == game, "activation on overlay entry");
                     const uint still = 0x13; // no move, resize or activation
                     Expect(SetWindowPos(game, new IntPtr(-1), 0, 0, 0, 0, still) && Above(game, lyric),
@@ -175,7 +237,7 @@ public partial class MainWindow
                             Expect(PostToGameHost(game, SwitchHost, 0, 0), "cannot switch back");
                             WaitFor(() => GetForegroundWindow() == game && Overlay(), $"{layout} lost after return");
                             long back = elapsed.ElapsedMilliseconds;
-                            pump(100);
+                            pump(mode == "dxgi-exclusive" ? 330 : 100);
                             Expect(GetForegroundWindow() == game && Overlay(), "overlay lost after settling");
                             Expect(options.Layout == layout && _settings.PinDesktopLyrics == keepPin &&
                                 !_settings.DesktopLyricsClickThrough, "temporary changes persisted");
@@ -186,16 +248,29 @@ public partial class MainWindow
                             Expect(hit != 0 && GetWindowThreadProcessId(hit, out uint hitPid) != 0 &&
                                 hitPid == child.Id, "underlying game not receiving mouse hit test");
                             if (layout == "Game") Expect(!window.IsRendering, "game animation resumed");
+                            if (mode == "dxgi-exclusive")
+                                Expect(QueryGameHost(game, SwitchHost + 1, 0, 0, 2, 800, out var active) != 0 && active == 1,
+                                    "DXGI fullscreen state was not confirmed at sample time");
+                            int bright = GamePixelChecks.BrightPixels(window.ActiveText!);
+                            Console.WriteLine($"PIXELS host={mode} layout={layout} cycle={iteration} bright={bright}");
+                            if (Environment.GetCommandLineArgs().Contains("--duplicate-output"))
+                    {
+                        int direct = DuplicationCheck.Read(window.ActiveText!, () => GetForegroundWindow() == game);
+                        Console.WriteLine($"DIRECT pixels={direct} layout={layout} host={mode}");
+                        if (direct <= 50 && bright > 50) missingGlyphs++;
+                    }
+                    if (bright <= 50) missingGlyphs++;
                             Console.WriteLine($"SWITCH host={mode} layout={layout} cycle={iteration} away={away} back={back}");
                         }
                     }
-                    SwitchRepeatedly("Single");
+                    if (!Environment.GetCommandLineArgs().Contains("--static-only"))
+                        SwitchRepeatedly("Single");
                     _settings.HideLyricsInFullscreen = options.HideOnFullscreen = _settings.HideLyricsInGames = options.HideOnGame = true;
-                        CheckDesktopVisibility();
-                        Expect(!window.IsVisible, "explicit hide ignored");
-                        window.SelectLayout("Game");
-                        WaitFor(Overlay, "static layout did not override hiding");
-                        Expect(!window.IsRendering, "static layout started animating");
+                    CheckDesktopVisibility();
+                    Expect(!window.IsVisible, "explicit hide ignored");
+                    window.SelectLayout("Game");
+                    WaitFor(Overlay, "static layout did not override hiding");
+                    Expect(!window.IsRendering, "static layout started animating");
                     SwitchRepeatedly("Game");
                     _desktopRevealUntil = Environment.TickCount64 + 20_000;
                     CheckDesktopVisibility();
@@ -227,6 +302,8 @@ public partial class MainWindow
                     "ordinary preferences not restored on exit");
                 Expect(_settings.PinDesktopLyrics == keepPin && !_settings.DesktopLyricsClickThrough,
                     "temporary overlay saved as a preference");
+                Console.WriteLine($"QA {mode} sampled missing={missingGlyphs}");
+                Expect(missingGlyphs == 0, "missing bright glyphs in desktop sample");
                 Console.WriteLine($"PASS {mode} foreground, z-order repair, mouse, hide, game mode, named process, exit");
             }
         }

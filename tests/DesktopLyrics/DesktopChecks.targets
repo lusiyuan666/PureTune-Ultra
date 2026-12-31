@@ -9,5 +9,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)MainDesktopChecks.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)GameWindowChecks.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)GameSurface.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)GamePixelChecks.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TitleCheck.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)DuplicationCheck.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LocatorChecks.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../QueueChecks/PlaylistEditChecks.cs" />
   </ItemGroup>
 </Project>

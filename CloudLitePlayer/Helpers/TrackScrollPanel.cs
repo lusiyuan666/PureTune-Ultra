@@ -146,7 +146,7 @@ public sealed class TrackScrollPanel : VirtualizingStackPanel, IScrollInfo
             InvalidateMeasure();
     }
 
-    private void FinishReveal()
+    internal void FinishReveal()
     {
         if (_revealHeight == 0) return;
         _revealHeight = 0;

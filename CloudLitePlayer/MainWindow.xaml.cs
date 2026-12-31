@@ -1004,6 +1004,7 @@ public partial class MainWindow : Window
         // Capture the account on the UI thread, before queuing any IO.
         if (PlaylistCacheKey(page, source) is not { } key ||
             tracks.Any(t => t.Source != source || t.IsImported)) return;
+        _incompletePlaylists.Remove(key);
         CachePlaylistInMemory(key, tracks);
         _ = Task.Run(() => LocalCacheService.SavePlaylistTracks(key, tracks));
     }
@@ -2301,11 +2302,11 @@ public partial class MainWindow : Window
     private async Task<List<TrackItem>?> GetCachedTracksAsync(string page, MusicSource? platform = null)
     {
         var source = platform ?? _activeSource;
-        if (PlaylistCacheKey(page, source) is not { } key) return null;
+        if (PlaylistCacheKey(page, source) is not { } key || _incompletePlaylists.Contains(key)) return null;
         if (_playlistMemoryCache.TryGetValue(key, out var mem))
             return mem;
         var disk = await Task.Run(() => LocalCacheService.LoadPlaylistTracks(key));
-        if (disk == null || PlaylistCacheKey(page, source) != key ||
+        if (disk == null || _incompletePlaylists.Contains(key) || PlaylistCacheKey(page, source) != key ||
             disk.Any(t => t == null || t.Source != source || t.IsImported)) return null;
         CachePlaylistInMemory(key, disk);
         return disk;
@@ -2441,7 +2442,7 @@ public partial class MainWindow : Window
         if (hasCache)
         {
             ReplaceCurrentTracks(ComposePlaylist(pl, cached!), animateReveal: true);
-            pl.TrackCount = cached!.Count;
+            if (pl.Source == MusicSource.QQ || pl.TrackCount == 0) pl.TrackCount = cached!.Count;
             ShowPlaylistSummary(_allTracksInView);
             SyncQqPlaylistCoverFromTracks(pl, cached!, cacheKey);
 
@@ -2458,22 +2459,28 @@ public partial class MainWindow : Window
 
         try
         {
-            var tracks = pl.Source == MusicSource.QQ
-                ? await _qq.GetPlaylistSongsAsync(pl.ExternalId, pl.ExternalKind)
-                : await _api.GetPlaylistTracksAsync(pl.Id);
+            List<TrackItem> tracks;
+            int total;
+            if (pl.Source == MusicSource.QQ)
+            {
+                tracks = await _qq.GetPlaylistSongsAsync(pl.ExternalId, pl.ExternalKind);
+                total = tracks.Count;
+            }
+            else (tracks, total) = await _api.ReadPlaylistForDisplayAsync(pl.Id);
             if (myGen != _playlistOpenGen || _activeViewKey != cacheKey || Account(pl.Source) != ownerId)
                 return;
 
             bool changed = !hasCache || tracks.Count != cached!.Count ||
                            !tracks.Select(t => t.Id).SequenceEqual(cached.Select(t => t.Id));
 
-            if (pl.TrackCount != tracks.Count)
+            if (pl.TrackCount != total)
             {
-                pl.TrackCount = tracks.Count;
+                pl.TrackCount = total;
                 SaveStartupCache();
             }
 
-            SaveNativeTracks(cacheKey, pl.Source, tracks);
+            if (tracks.Count == total) SaveNativeTracks(cacheKey, pl.Source, tracks);
+            else InvalidatePartialPage(cacheKey, pl.Source);
             SyncQqPlaylistCoverFromTracks(pl, tracks, cacheKey);
 
             if (changed)
@@ -2485,6 +2492,8 @@ public partial class MainWindow : Window
             {
                 EndTrackListSkeleton(animateReveal: false);
             }
+            if (tracks.Count < total)
+                ViewSubtitleText.Text = $"共 {pl.TotalTrackCount} 首歌曲 · 部分歌曲资料暂缺";
         }
         catch (Exception ex)
         {
@@ -6501,23 +6510,8 @@ public partial class MainWindow : Window
     private void SyncPlayingFlags(IEnumerable<TrackItem> tracks)
     {
         var current = _player.CurrentTrack;
-        // Keep the first matching copy in reserve until we know whether this view
-        // contains the exact queue row. Avoid flashing a duplicate on and off.
-        TrackItem? fallback = null;
-        bool foundCurrent = false;
-        foreach (var t in tracks)
-        {
-            if (ReferenceEquals(t, current))
-            {
-                t.IsPlaying = true;
-                foundCurrent = true;
-            }
-            else if (!foundCurrent && fallback == null && AudioPlayerService.SameSong(t, current))
-                fallback = t;
-            else
-                t.IsPlaying = false;
-        }
-        if (fallback != null) fallback.IsPlaying = !foundCurrent;
+        var playing = current == null ? null : PlayingCopy(tracks, current);
+        foreach (var item in tracks) item.IsPlaying = ReferenceEquals(item, playing);
     }
 
     // Windows has its own metadata lifetime. A lyric timing key can stay the
@@ -11499,6 +11493,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        _locateGeneration++;
         CancelSurfacePress();
         if (_recordingHotkeyAction != null && !GlobalHotkeysPanel.IsMouseOver)
             CancelHotkeyRecording();
@@ -11963,6 +11958,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        _locateGeneration++;
         if (RoamPrompt.IsVisible) { e.Handled = true; return; }
         MarkUserActivity();
 

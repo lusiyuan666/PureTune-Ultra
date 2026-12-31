@@ -112,8 +112,8 @@ public partial class MainWindow
     private void DesktopPreference_Click(object sender, RoutedEventArgs e)
     {
         _settings.PinDesktopLyrics = PinLyricsBox.IsChecked == true;
-        _settings.HideLyricsInGames = HideGameLyricsBox.IsChecked == true;
-        _settings.HideLyricsInFullscreen = HideFullLyricsBox.IsChecked == true;
+        _settings.HideLyricsInGames = ShowGameLyricsBox.IsChecked != true;
+        _settings.HideLyricsInFullscreen = ShowFullLyricsBox.IsChecked != true;
         _settings.DesktopLyrics.HideOnGame = _settings.HideLyricsInGames;
         _settings.DesktopLyrics.HideOnFullscreen = _settings.HideLyricsInFullscreen;
         _desktopLyricsWindow?.ApplyPin(_settings.PinDesktopLyrics);
@@ -185,6 +185,15 @@ public partial class MainWindow
 
     private IntPtr GameForeground() => FindFullscreenTarget(forDesktop: false, out _);
 
+    // Exclusive and borderless Unity windows can both report "busy" instead
+    // of D3D fullscreen. Identify the game itself, never its launcher. The
+    // desktop classification is separate from the user's power profile.
+    internal static bool IsDesktopGame(string? processName, ReadOnlySpan<char> windowClass) =>
+        string.Equals(processName, "NarakaBladepoint", StringComparison.OrdinalIgnoreCase) ||
+        windowClass is "UnityWndClass" or "UnrealWindow";
+
+    private (IntPtr Window, uint Pid, string Name) _desktopProcess;
+
     private IntPtr FindFullscreenTarget(bool forDesktop, out bool game)
     {
         game = false;
@@ -202,12 +211,20 @@ public partial class MainWindow
         if (name is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" ||
             (GetExtendedStyle(hwnd, -20) & excluded) != 0) return IntPtr.Zero;
         if (!forDesktop) _matchedProgram = false;
-        if (_settings.GamePrograms.Length != 0)
+        string? processName = null;
+        if (forDesktop || _settings.GamePrograms.Length != 0)
         {
             try
             {
-                using var process = System.Diagnostics.Process.GetProcessById((int)pid);
-                if (_settings.GamePrograms.Contains(process.ProcessName + ".exe", StringComparer.OrdinalIgnoreCase))
+                if (forDesktop && _desktopProcess.Window == hwnd && _desktopProcess.Pid == pid)
+                    processName = _desktopProcess.Name;
+                else
+                {
+                    using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+                    processName = process.ProcessName;
+                    if (forDesktop) _desktopProcess = (hwnd, pid, processName);
+                }
+                if (_settings.GamePrograms.Contains(processName + ".exe", StringComparer.OrdinalIgnoreCase))
                 {
                     game = true;
                     if (!forDesktop) _matchedProgram = true;
@@ -226,9 +243,11 @@ public partial class MainWindow
             return hwnd;
         }
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-        return GetMonitorInfo(MonitorFromWindow(hwnd, 0), ref info) &&
-            TryGetVisibleBounds(hwnd, out var rect) && FullyCovers(info.rcMonitor, rect)
-            ? hwnd : IntPtr.Zero;
+        if (!GetMonitorInfo(MonitorFromWindow(hwnd, 0), ref info) ||
+            !TryGetVisibleBounds(hwnd, out var rect) || !FullyCovers(info.rcMonitor, rect))
+            return IntPtr.Zero;
+        game = forDesktop && IsDesktopGame(processName, name);
+        return hwnd;
     }
 
     private void StartIdleProbe()

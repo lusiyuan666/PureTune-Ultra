@@ -86,12 +86,12 @@ public partial class MainWindow
         if (_settings.HideLyricsInGames != options.HideOnGame)
         {
             _settings.HideLyricsInGames = options.HideOnGame;
-            HideGameLyricsBox.IsChecked = options.HideOnGame;
+            ShowGameLyricsBox.IsChecked = !options.HideOnGame;
         }
         if (_settings.HideLyricsInFullscreen != options.HideOnFullscreen)
         {
             _settings.HideLyricsInFullscreen = options.HideOnFullscreen;
-            HideFullLyricsBox.IsChecked = options.HideOnFullscreen;
+            ShowFullLyricsBox.IsChecked = !options.HideOnFullscreen;
         }
         ScheduleDesktopSettingsSave();
         CheckDesktopVisibility();

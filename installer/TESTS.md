@@ -1,5 +1,11 @@
 # PureTune Ultra 验收清单
 
+### 12.7.5 桌面歌词、定位和加歌回归
+
+- 执行 `./tests/DesktopLyrics/Test-DesktopLyrics.ps1 -Locator` 检查长列表、筛选、重复曲目、队列跳转及搜索结果加歌。使用临时数据及模拟歌单，禁止写入线上歌单。
+- 交互桌面执行 `./tests/DesktopLyrics/Test-DesktopLyrics.ps1 -GameWindow -DuplicateOutput`。普通单行和游戏静态分别切出再切回，检查焦点、鼠标穿透及两种采样的歌词像素。额外的 `-Exclusive` 用于检测绕过桌面合成的场景，无法采集到歌词时记录为不支持，不能只凭置顶状态判定通过。
+- 可选实机对照需事先打开《永劫无间》并停在标题画面。执行 `./tests/DesktopLyrics/Test-DesktopLyrics.ps1 -NarakaTitle` 后切回游戏，等待四轮结束。测试只读取前台窗口信息和歌词矩形的颜色计数，不向游戏发送操作，也不保存画面。全屏窗口覆盖显示器不等于 DXGI 独占。
+
 在 Windows x64 开发机项目根目录运行 **.\build.ps1**，再运行 **.\installer\verify.ps1**。自动测试将快捷方式、测试版的注册表路径及自启记录重定向到专用测试位置。打包测试使用正式播放器、同一份 NSIS 脚本和测试版助手。测试后删除测试键及临时文件。实际用户桌面、正式应用登记和现用歌单不参与测试。
 
 ## 当前源码的安装与显示验收

@@ -413,6 +413,7 @@ public partial class MainWindow
         int changed = 0, skipped = 0;
         string failure = "";
         List<TrackItem>? refreshed = null;
+        long[]? membership = null;
         try
         {
             if (local.Count > 0)
@@ -425,13 +426,18 @@ public partial class MainWindow
                 if (_batchStop || Dispatcher.HasShutdownStarted || _batchView != _activeViewKey) break;
                 if (!IsValidTarget() || !CanBatchSync(song)) { failure = "登录状态已变化"; break; }
                 BatchCount.Text = $"同步中 {changed + skipped + 1} / {unique.Count}";
-                var editor = CreateSongEditor(song, (_, tracks) => refreshed = tracks);
+                var editor = CreateSongEditor(song, (_, tracks) => (refreshed, membership) = (tracks, null),
+                    ids => (refreshed, membership) = (null, ids));
                 var result = await editor.EditAsync(song, from, to);
                 if (editor.Confirmed) changed++;
                 else if (editor.Skipped) skipped++;
                 else { failure = result; break; }
             }
-            if (refreshed != null && IsValidTarget()) ApplyPlaylistEdit(list, refreshed);
+            if (IsValidTarget())
+            {
+                if (membership != null) ApplyVerifiedMembership(list, membership, native);
+                else if (refreshed != null) ApplyPlaylistEdit(list, refreshed);
+            }
         }
         catch (Exception) { failure = "同步中断，请刷新歌单核对"; }
         finally

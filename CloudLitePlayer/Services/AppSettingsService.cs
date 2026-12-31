@@ -99,7 +99,7 @@ public class AppSettings
     public bool LineLyrics { get; set; }
     public Dictionary<string, int> SongSweepModes { get; set; } = [];
     public bool PinDesktopLyrics { get; set; } = true;
-    public bool HideLyricsInGames { get; set; } = true;
+    public bool HideLyricsInGames { get; set; }
     public bool HideLyricsInFullscreen { get; set; } = true;
     public bool EstimateLyricSweep { get; set; } = true;
     public bool EnableLyricBlur { get; set; } = true;
@@ -563,6 +563,31 @@ public static class AppSettingsService
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    private delegate bool MonitorCallback(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorCallback callback, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    internal static (int X, int Y, int Width, int Height)? OtherMonitorWorkArea(IntPtr excluded)
+    {
+        if (excluded == IntPtr.Zero || GetSystemMetrics(80) < 2) return null; // SM_CMONITORS
+        (int, int, int, int)? area = null;
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, _, _) =>
+        {
+            if (monitor == excluded) return true;
+            var mi = new MONITORINFOEXW { cbSize = (uint)Marshal.SizeOf<MONITORINFOEXW>() };
+            if (!GetMonitorInfoW(monitor, ref mi)) return true;
+            var r = mi.rcWork;
+            if (r.Right <= r.Left || r.Bottom <= r.Top) return true;
+            area = (r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+            return false;
+        }, IntPtr.Zero);
+        return area;
+    }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEXW lpmi);
