@@ -73,24 +73,47 @@ public partial class MainWindow
         return -1;
     }
 
-    private TrackItem? PlayingCopy(IEnumerable<TrackItem> rows, TrackItem current)
+    private TrackItem? PlayingCopy(IEnumerable<TrackItem> rows, TrackItem? current, bool syncFlags = false)
     {
-        TrackItem? first = null, match = null;
-        int remaining = -1;
+        TrackItem? first = null, match = null, exact = null;
+        int remaining = 0, index = -1;
         foreach (var item in rows)
         {
-            if (ReferenceEquals(item, current)) return item;
-            if (match != null || !IsSameSong(item, current)) continue;
-            if (first == null)
+            index++;
+            if (ReferenceEquals(item, current))
             {
-                first = item;
-                remaining = 0;
-                for (int i = 0; i < _player.CurrentQueueIndex && i < _player.Queue.Count; i++)
-                    if (IsSameSong(_player.Queue[i], current)) remaining++;
+                if (!syncFlags) return item;
+                exact = item;
             }
-            if (remaining-- == 0) match = item;
+            else if (current != null && exact == null && match == null && IsSameSong(item, current))
+            {
+                if (first == null)
+                {
+                    first = item;
+                    // A different list may also contain this song twice. Only use
+                    // the queue occurrence when the first copies line up.
+                    for (int i = 0; i < _player.CurrentQueueIndex && i < _player.Queue.Count; i++)
+                    {
+                        if (!IsSameSong(_player.Queue[i], current)) continue;
+                        if (remaining == 0 && i != index) break;
+                        remaining++;
+                    }
+                }
+                if (remaining-- == 0) match = item;
+            }
+            // A paged view may only be enumerable once. Defer the candidates
+            // until we know whether a later row is the exact queue instance.
+            if (syncFlags && item.IsPlaying && item != first && item != match && item != exact)
+                item.IsPlaying = false;
         }
-        return match ?? first;
+        var chosen = exact ?? match ?? first;
+        if (syncFlags)
+        {
+            if (first != null && first != chosen) first.IsPlaying = false;
+            if (match != null && match != chosen) match.IsPlaying = false;
+            if (chosen != null) chosen.IsPlaying = true;
+        }
+        return chosen;
     }
 
     private double VisibleBottom(ListBox list)

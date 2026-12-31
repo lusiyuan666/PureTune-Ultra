@@ -245,7 +245,7 @@ public partial class MainWindow
 
     private async void LocalReturn_Click(object sender, RoutedEventArgs e)
     {
-        if (_navHistory.Count > 0 && _navHistory.Peek() == _returnToCards)
+        if (_navHistory.Count > 0 && _navHistory.Peek().Open == _returnToCards)
             BackNavBtn_Click(sender, e);
         else await OpenLocalPageAsync(new(_localPage.Section));
     }

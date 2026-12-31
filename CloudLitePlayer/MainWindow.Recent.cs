@@ -127,6 +127,7 @@ public partial class MainWindow
         if (switching)
         {
             EndBatchForNavigation();
+            _pendingTrackPosition = null;
             _currentNavAction = () => OpenHistoryAsync(source);
         }
         else PushNavAction(() => OpenHistoryAsync(source));
@@ -164,7 +165,7 @@ public partial class MainWindow
             }
 
             var name = PlatformName(source.Value);
-            ReplaceCurrentTracks([]);
+            ClearPendingTrackView();
             ViewSubtitleText.Text = $"正在读取{name}最近播放…";
             bool qq = source == MusicSource.QQ;
             if (!qq && !_api.CurrentUser.IsLoggedIn) await _api.RefreshUserProfileAsync(ct);

@@ -3335,7 +3335,8 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="CurrentTimeText" Grid.Column="0" Text="00:00" FontSize="9.5"
+                                    <TextBlock x:Name="CurrentTimeText" Grid.Column="0" Text="00:00" FontSize="12"
+                                               FontWeight="Medium" Typography.NumeralAlignment="Tabular"
                                                Foreground="{DynamicResource GlassDetailText}" VerticalAlignment="Bottom" Margin="0,0,6,1"/>
                                     <Grid x:Name="MiniCreditsSlot" Grid.Column="1" ClipToBounds="True" SizeChanged="MiniCreditsSlot_SizeChanged">
                                         <helpers:PlayerCreditsPanel x:Name="MiniCredits" Margin="0,6,0,0" HorizontalAlignment="Center"
@@ -3366,7 +3367,8 @@
                                             </DockPanel>
                                         </helpers:PlayerCreditsPanel>
                                     </Grid>
-                                    <TextBlock x:Name="TotalTimeText" Grid.Column="2" Text="00:00" FontSize="9.5"
+                                    <TextBlock x:Name="TotalTimeText" Grid.Column="2" Text="00:00" FontSize="12"
+                                               FontWeight="Medium" Typography.NumeralAlignment="Tabular"
                                                Foreground="{DynamicResource GlassDetailText}" VerticalAlignment="Bottom" Margin="6,0,0,1"/>
                                 </Grid>
 
@@ -3379,10 +3381,10 @@
                                       MouseLeftButtonUp="ProgressTrack_MouseLeftButtonUp"
                                       LostMouseCapture="ProgressTrack_LostMouseCapture"
                                       SizeChanged="ProgressTrack_SizeChanged">
-                                    <Border Height="3" CornerRadius="1.5" Background="{DynamicResource ThemeSurfaceBrush}" VerticalAlignment="Bottom"/>
-                                    <helpers:TransportFill x:Name="MiniProgressFill" Height="3" VerticalAlignment="Bottom" Fill="{DynamicResource ThemeTrackFillBrush}"/>
+                                    <Border Height="5" CornerRadius="2.5" Background="{DynamicResource ThemeSurfaceBrush}" VerticalAlignment="Bottom"/>
+                                    <helpers:TransportFill x:Name="MiniProgressFill" Height="5" VerticalAlignment="Bottom" Fill="{DynamicResource ThemeTrackFillBrush}"/>
                                     <!-- Chorus Start Marker Dot (Subtle at rest, emphasizes on proximity hover) -->
-                                    <Border x:Name="MiniChorusMarker" Width="6" Height="6" CornerRadius="3"
+                                    <Border x:Name="MiniChorusMarker" Width="8" Height="8" CornerRadius="4"
                                             Background="{DynamicResource ThemeAccentBrush}"
                                             Opacity="0.34" RenderTransformOrigin="0.5,0.5"
                                             HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="0,0,0,-1.5"

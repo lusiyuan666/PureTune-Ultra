@@ -31,7 +31,8 @@ public partial class MainWindow
 
     private async Task OpenDeviceLists()
     {
-        if (!OnMix) PushNavAction(OpenDeviceLists);
+        if (!OnMix && PushNavAction(OpenDeviceLists)?.Tracks?.DeviceList is Guid previous)
+            _mixKey = previous;
         _activeViewKey = "device_lists";
         _currentSourcePlaylistId = 0;
         UpdateNavIndicators();

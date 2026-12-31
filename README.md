@@ -2,7 +2,7 @@
 
 **一张歌单，三个来源。** 把 QQ 音乐、网易云音乐和本地文件排在一起听。在现有歌单里补上另一平台的歌，手机上的原歌单保持不变。也可以直接新建本机歌单。
 
-[**下载 12.7.5 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.5/PureTune-12.7.5-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.5)　·　[相比原版](#相比原版)　·　[完整图集](docs/Gallery.md)　·　[更新说明](#更新说明)　·　[升级与数据](#升级与数据)
+[**下载 12.7.6 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.6/PureTune-12.7.6-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.6)　·　[相比原版](#相比原版)　·　[完整图集](docs/Gallery.md)　·　[更新说明](#更新说明)　·　[升级与数据](#升级与数据)
 
 基于 [i-han9 的 PureTune](https://github.com/i-han9/PureTune) 独立开发，由 [@lusiyuan666](https://github.com/lusiyuan666) 维护。适用于 Windows 10 1809 及以上版本和 Windows 11。
 
@@ -26,12 +26,12 @@
 
 ## 更新说明
 
-**12.7.5 · 2026 年 12 月 31 日**　[完整更新日志](CHANGELOG.md) · [所有版本](https://github.com/lusiyuan666/PureTune-Ultra/releases)
+**12.7.6 · 2027 年 1 月 1 日**　[完整更新日志](CHANGELOG.md) · [所有版本](https://github.com/lusiyuan666/PureTune-Ultra/releases)
 
-- **游戏桌面歌词**　改进《永劫无间》等游戏的全屏识别。切回游戏后，重新检查歌词置顶和鼠标穿透。升级会保留之前的隐藏偏好。
-- **当前歌曲定位**　同一首歌出现多次时，结合播放来源和队列位置找当前行。筛选挡住了这首歌就清除筛选，当前歌单没有这首歌就打开待播清单。
-- **网易云搜索加歌**　从搜索结果添加歌曲后，按曲目编号核对目标歌单。其他歌曲缺少详情时仍能核对。网络延迟时只重查结果，避免重复添加。
-- **逐字歌词**　换行时渐进调整清晰度，统一未高亮文字的取色和亮度，改进 HDR 高光与字形的同步。
+- **返回歌手页**　展开全部专辑，进入专辑详情再返回，保留展开状态和浏览位置。窗口宽度变化时优先找回刚才点开的专辑。
+- **连续返回**　每次访问分别记录位置。同一位歌手打开两次，也能逐级回到各自的位置。返回搜索结果或曲目列表时恢复相应的平台、筛选和滚动位置。快速返回再进入时，过期的加载结果不会覆盖当前页面。
+- **底部播放栏**　时间数字从 9.5 调到 12，改用等宽数字。进度条从 3 加粗到 5，副歌标记随之调整，保留原有拖动区域。
+- **当前歌曲标记**　修复列表重复遍历问题。同一首歌出现多次时，优先标出正在播放的那一行，和定位按钮保持一致。
 
 ### 游戏里怎么看歌词
 

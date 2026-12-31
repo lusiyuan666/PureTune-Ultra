@@ -140,7 +140,7 @@ public partial class MainWindow
             var song = new TrackItem { Source = MusicSource.QQ, Id = -90, Name = "测试" };
             _dailyPreviewTracks = [song];
             DailyPreview1.Text = DailyPreview2.Text = DailyPreview3.Text = song.Name;
-            _navHistory.Push(OpenQQDailyRecommendAsync);
+            _navHistory.Push(new NavigationEntry(OpenQQDailyRecommendAsync));
             _playlistMemoryCache["pl_-1"] = [song];
             AssertLook(GetCachedTracksAsync("pl_-1") is { IsCompletedSuccessfully: true, Result: null },
                 "unscoped liked cache must not be used without an owner");
@@ -605,6 +605,14 @@ public partial class MainWindow
             var people = MiniArtistText.Inlines.OfType<System.Windows.Documents.Run>().Where(x => x.Tag is ArtistRef).ToList();
             AssertLook(people.Count == 2 && people[1].Tag == pair.ArtistList[1] &&
                 MiniArtistText.InputHitTest(new Point(5, MiniArtistText.ActualHeight/2)) == people[0], "artist link target");
+            var times = (CurrentTimeText.Text, TotalTimeText.Text);
+            CurrentTimeText.Text = "1:02:34";
+            TotalTimeText.Text = "2:58:59";
+            Show(longSong);
+            AssertLook(CurrentTimeText.ActualWidth + 1 >= CurrentTimeText.DesiredSize.Width - CurrentTimeText.Margin.Right &&
+                TotalTimeText.ActualWidth + 1 >= TotalTimeText.DesiredSize.Width - TotalTimeText.Margin.Left,
+                "hour-long time labels clipped");
+            (CurrentTimeText.Text, TotalTimeText.Text) = times;
         }
         Width = 1160;
         pump(40);
@@ -1184,6 +1192,7 @@ public partial class MainWindow
         CheckPlaylistMotion(pump);
         CheckCloudPaging(pump);
         CheckArtistAlbums(pump);
+        CheckNavigationHistory(pump, click);
         CheckDeviceLayout(pump, click, shot);
         _activeViewKey="daily_recommend";
         UpdateNavIndicators();
@@ -1989,6 +1998,13 @@ public partial class MainWindow
             foreach(var c in new FrameworkElement[]{PlayPauseBtn,MiniProgressTrack,MuteBtn,MiniExclusiveButton,MiniQualityBadge,MiniDesktopLyricsButton,MiniAddBtn,MiniCommentsButton,QueueBtn})
                 AssertLook(!IsLyricsEntry(At(c)),c.Name+" forbidden");
             AssertLook(MiniProgressTrack.ActualWidth>=160 && MiniTransport.ActualWidth+MiniActions.ActualWidth+LyricsEntry.ActualWidth<=NormalPlayerControls.ActualWidth+1,"control overlap");
+            AssertLook(CurrentTimeText.FontSize >= 12 && TotalTimeText.FontSize == CurrentTimeText.FontSize &&
+                MiniProgressFill.Height == 5 && MiniProgressTrack.ActualHeight >= 9 &&
+                MiniProgressTrack.Children[0] is Border rail && rail.ActualHeight == MiniProgressFill.ActualHeight,
+                "mini time and progress geometry");
+            foreach (double fraction in new[] { 0, .25, .5, .9, 1 })
+                AssertLook(Math.Abs(Helpers.TransportFill.PointerRatio(MiniProgressTrack,
+                    MiniProgressTrack.ActualWidth * fraction) - fraction) < .0001, "mini seek mapping");
             Click(MuteBtn);
             Pump(55);
             AssertLook(VolumeCard.IsVisible && VolumeSlider.ActualHeight>100 && _volumeBounds.Top>0 && _volumeBounds.Right<ActualWidth,"popup bounds");

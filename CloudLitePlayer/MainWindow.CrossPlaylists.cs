@@ -330,6 +330,7 @@ public partial class MainWindow
         // History contains closures over the old account's playlist objects.
         _navHistory.Clear();
         _currentNavAction = null;
+        _pendingTrackPosition = null;
         UpdateBackButtonState();
         if (source == _activeSource)
         {

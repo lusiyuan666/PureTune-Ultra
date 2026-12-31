@@ -99,4 +99,94 @@ public partial class MainWindow
         }
         Console.WriteLine("PASS partial artist expansion, navigation cancellation and duplicate click");
     }
+
+    private void CheckNavigationHistory(Action<int> pump, Action<Button> click)
+    {
+        var history = _navHistory.Reverse().ToArray();
+        var previous = _currentNavAction;
+        double width = Width;
+        var albums = Enumerable.Range(1, 75).Select(i => new AlbumItem { Id = i, Name = $"Album {i}" }).ToList();
+        var songs = Enumerable.Range(1, 100).Select(i => new TrackItem
+            { Id = i, Name = (i % 2 == 0 ? "even" : "odd") + i }).ToList();
+        int loads = 0;
+        Task Artist()
+        {
+            var visit = PushNavAction(Artist)?.Artist;
+            _activeViewKey = "artist_fixture";
+            ++_artistPageRevision;
+            UpdateNavIndicators();
+            if (!PrepareArtistProfile("Fixture", false, visit))
+            {
+                loads++;
+                PresentArtistDetails(new(1, "", "Fixture", "", "", false, songs), animate: false);
+                PresentArtistAlbums(albums, animate: false);
+            }
+            return Task.CompletedTask;
+        }
+        Task Album()
+        {
+            PushNavAction(Album, albums[57]);
+            _activeViewKey = "album_fixture";
+            UpdateNavIndicators();
+            ShowTrackView("Album", "");
+            ReplaceCurrentTracks(songs);
+            return Task.CompletedTask;
+        }
+        double Top() => ((FrameworkElement)ArtistAlbumsGrid.ItemContainerGenerator.ContainerFromIndex(57))
+            .TranslatePoint(default, ArtistProfileView).Y;
+        void Back() { click(BackNavBtn); pump(260); }
+        try
+        {
+            _navHistory.Clear();
+            _currentNavAction = null;
+            Width = 1160;
+            _ = Artist();
+            pump(120);
+            click(ArtistShowMoreAlbumsBtn);
+            for (int i = 0; i < 50 && _artistAlbums.Count < 75; ++i) pump(30);
+            pump(100);
+            ArtistProfileView.ScrollToVerticalOffset(Top() - 160);
+            pump(120);
+            double offset = ArtistProfileView.VerticalOffset, top = Top();
+            AssertLook(offset > 1000 && Math.Abs(top - 160) < 2, "deep album anchor");
+            _ = Album();
+            pump(150);
+            PlaylistFilterBox.Text = "even";
+            pump(280);
+            var viewer = FindDescendant<ScrollViewer>(TracksListBox)!;
+            viewer.ScrollToVerticalOffset(600);
+            pump(160);
+            _ = Artist();
+            pump(180);
+            AssertLook(_artistAlbums.Count == 24 && ArtistProfileView.VerticalOffset < 1, "fresh artist visit");
+            Back();
+            AssertLook(PlaylistFilterBox.Text == "even" && _currentTracks.Count == 50 &&
+                Math.Abs(viewer.VerticalOffset - 600) < 1, "filtered album history");
+            Back();
+            AssertLook(loads == 2 && _artistAlbums.SequenceEqual(albums) &&
+                Math.Abs(ArtistProfileView.VerticalOffset - offset) < 1 && Math.Abs(Top() - top) < 1,
+                "back restored the wrong visit to the same artist");
+            _ = Album();
+            Width = 1470;
+            pump(190);
+            Back();
+            AssertLook(Math.Abs(Top() - top) < 2 && loads == 2, "album position after reflow");
+            _ = Artist();
+            click(ArtistShowMoreAlbumsBtn);
+            AssertLook(_artistAlbums.Count is > 24 and < 75, "expansion fixture");
+            _ = ShowArtistAllTopSongsAsync("Fixture", "", songs);
+            Back();
+            AssertLook(_artistAlbums.SequenceEqual(albums) && loads == 3, "aborted expansion on return");
+            Console.WriteLine("PASS artist back, repeated visits, filter and offset, reflow and interrupted expansion");
+        }
+        finally
+        {
+            Width = width;
+            _navHistory.Clear();
+            foreach (var entry in history) _navHistory.Push(entry);
+            _currentNavAction = previous;
+            _pendingTrackPosition = null;
+            UpdateBackButtonState();
+        }
+    }
 }
