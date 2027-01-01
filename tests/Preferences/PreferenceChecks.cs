@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CloudLitePlayer.Services;
+using CloudLitePlayer.Models;
 
 namespace CloudLitePlayer;
 
@@ -89,9 +90,58 @@ public partial class MainWindow
         Pump(220);
         Require(FindName("SkinBtn") == null && SettingsBtn.IsVisible, "title bar settings entry");
         Require(SettingsBtn.TranslatePoint(new Point(), TopRightControlsBorder).X < 10, "empty title bar slot");
+        Require(CompactPlayer.IsVisible && CompactPlayer.TranslatePoint(new Point(),TopRightControlsBorder).X >= SettingsBtn.ActualWidth, "compact beside settings");
+        for(int n=0;n<3;n++)
+        {
+            _lyrics=[new() { Text="测试样本",Time=TimeSpan.Zero,Words=[new(0,2,0,230),new(2,2,230,500)] }];
+            Click(CompactPlayer,130);
+            Require(_compact is { IsVisible:true } && _compact.ActualWidth==394,"compact visible");
+            Click(CompactPlayer,100);
+            Require(_compact==null,"compact closed");
+            _lyrics=[];
+        }
+        Console.WriteLine("PASS compact open and close x3");
+        var songA=new TrackItem{ Id=101,Name="sample A" };
+        var songB=new TrackItem{ Id=102,Name="sample B" };
+        var testBook=new DeviceBook(1, [DevicePlaylistStore.Append(new DeviceList(Guid.NewGuid(),"test",[]),[songA,songB])]);
+        for(int n=0;n<2;n++)
+        {
+            var picker=new MixPicker(this,testBook,Guid.Empty,[songA],"test page",false);
+            picker.ShowActivated=picker.ShowInTaskbar=false;
+            picker.WindowStartupLocation=WindowStartupLocation.Manual;
+            picker.Left=picker.Top=-14000;
+            picker.Prepare=(items,ct)=>{
+                var selected=items.OfType<DeviceList>().Single();
+                var source=items.OfType<List<TrackItem>>().Single().Concat(selected.Songs.Select(s=>s.ToTrackItem()));
+                return Task.FromResult(MixPlan.Prepare(testBook,Guid.Empty,"mix",source,0,0));
+            };
+            Exception? error=null;
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+                try
+                {
+                    var outer=(DockPanel)picker.Content;
+                    var source=(StackPanel)((ScrollViewer)outer.Children[2]).Content;
+                    source.Children.OfType<StackPanel>().Single().Children.OfType<CheckBox>().Last().IsChecked=true;
+                    var actions=((WrapPanel)outer.Children[0]).Children.OfType<Button>().ToList();
+                    Click(actions.Last());
+                    Require(picker.Plan is { Added:2,Duplicates:1 } && !source.IsEnabled && actions[0].IsVisible,"merge preview");
+                    if(n==0) Click(actions[0]);
+                    Require(n==1 || picker.Plan==null && source.IsEnabled,"merge back");
+                    Click(actions[n==0?1:2]);
+                }
+                catch(Exception ex) {error=ex;picker.Close();}
+            }));
+            Require((picker.ShowDialog()==true)==(n==1) && error==null,"merge confirmation "+error);
+        }
+        var mosaic=MixTile(new[]{Colors.Red,Colors.Blue,Colors.Lime,Colors.White}.Select(t=>
+            BitmapSource.Create(2,1,96,96,PixelFormats.Bgra32,null,new byte[]{t.B,t.G,t.R,255,t.B,t.G,t.R,255},8)).ToArray());
+        var bytes=new byte[4];
+        mosaic.CopyPixels(new Int32Rect(130,350,1,1),bytes,4,0);
+        Require(bytes[1]==255 && bytes[2]==0 && mosaic.PixelHeight==512 && mosaic.PixelWidth==512,"square mosaic");
+        Console.WriteLine("PASS WPF merge preview, back, cancel, confirm and mosaic");
         Shot("title-bar");
         Click(SettingsBtn, 380);
-        Require(PreferenceGroups.Length == 9 && PreferenceGroups.Sum(g => g.Pages.Length) == 26, "navigation map");
+        Require(PreferenceGroups.Length == 9 && PreferenceGroups.Sum(g => g.Pages.Length) == 27, "navigation map");
         int checkedRoutes = 0;
         foreach (int width in new[] { 1160, 920, 1440 })
         {
@@ -115,6 +165,20 @@ public partial class MainWindow
                     var scroll = CurrentPreferenceScroll;
                     Require(_preferenceId == page.Id && scroll.IsVisible && scroll.ViewportHeight > 100 && scroll.ExtentHeight > 20, page.Id);
                     Require(!PrefTabs.IsVisible || PrefTabs.DesiredSize.Width <= PrefTabs.ActualWidth + 1, "tab overflow " + page.Id);
+                    if (page.Id=="Effects")
+                    {
+                        Require(_bands.Count==10 && _bands.All(s=>s.ActualWidth>5 && s.Visibility==Visibility.Visible),"EQ geometry");
+                        EqPresetChoice.SelectedIndex=1;
+                        Require(CurrentEffects.Equalizer && CurrentEffects.Bands.SequenceEqual(AudioEqualizerDsp.Presets[1].Bands),"EQ preset");
+                        LevelMatch.IsChecked=true; SpaceMode.SelectedIndex=2;
+                        _bands[0].Value=-3; Pump();
+                        Require(CurrentEffects.Normalize && CurrentEffects.Bands[0]==-3 && CurrentEffects.Space==SpatialAudioMode.Wide3D &&
+                            FxClarityPanel.IsVisible && !FxOrbitPanel.IsVisible,"effects apply");
+                        Require(_bands.All(s=>s.IsVisible && s.IsEnabled && s.ActualHeight>=100), "all ten EQ bands reachable");
+                        BypassEffects(this,new RoutedEventArgs()); Pump();
+                        Require(!CurrentEffects.Equalizer && !CurrentEffects.Normalize && CurrentEffects.Space==0 && CurrentEffects.Bands[0]==-3,"bypass keeps curve");
+                        Console.WriteLine("PASS EQ, preset, DSP, bypass and recall "+width);
+                    }
                     if (DesktopEditorHost.Content is DesktopLyricsEditor editor)
                         Require(editor.Section == Array.IndexOf(group.Pages, page), page.Id + " editor");
                     else

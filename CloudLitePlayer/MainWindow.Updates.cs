@@ -33,7 +33,7 @@ public partial class MainWindow
     private void InitializeUpdates()
     {
         if (!UpdateConfig.Channels.Contains(_settings.UpdateChannel)) _settings.UpdateChannel = UpdateConfig.Stable;
-        VersionLabel.Text = $"{BuildInfo.Product}  {BuildInfo.DisplayVersion}";
+        VersionLabel.Text = $"{BuildInfo.Product}  {BuildInfo.DisplayVersion}  ·  构建 {BuildInfo.Version}";
         UpdateChannelPicker.ItemsSource = UpdateConfig.Channels;
         UpdateChannelPicker.SelectedItem = _settings.UpdateChannel;
         AutoUpdateBox.IsChecked = _settings.AutoCheckUpdates;

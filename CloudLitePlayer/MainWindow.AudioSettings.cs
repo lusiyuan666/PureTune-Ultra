@@ -65,6 +65,7 @@ public partial class MainWindow
             failure = await Task.Run(() => _player.SetOutputDevice(row.Device.Id, out var error) ? "" : error);
             if (_isReallyExiting) return;
             _settings.OutputDeviceId = _player.OutputDeviceId;
+            RestoreEffects();
             _settings.ExclusiveOutput = _player.ExclusiveRequested;
             AppSettingsService.SaveAsync(_settings);
         }

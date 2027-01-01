@@ -285,11 +285,13 @@ public partial class MainWindow : Window
         LyricsItemsControl.IsVisibleChanged += (_, _) => RefreshRestingInk(false);
         _lyricReturnTimer.Tick += (_, _) => EndLyricBrowse(recenter: true);
         _player.RestoreOutputPreference(_settings.ExclusiveOutput, _settings.OutputDeviceId);
+        RestoreEffects();
         SyncExclusiveButtons();
         _player.OutputFallback += reason =>
         {
             _settings.ExclusiveOutput = _player.ExclusiveRequested;
             _settings.OutputDeviceId = _player.OutputDeviceId;
+            RestoreEffects();
             if (_isSettingsOpen) _ = RefreshOutputDevicesAsync();
             AppSettingsService.SaveAsync(_settings);
             SyncExclusiveButtons();

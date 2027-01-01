@@ -32,7 +32,7 @@ public partial class NeteaseApiClient : IDisposable
     // Read and update this generation only under _sessionLock.
     private long _identityGeneration;
     private QrCandidate? _qrCandidate;
-    private readonly Dictionary<(long SongId, AudioQuality Quality), (string Url, string? Level, long Size, DateTime ExpiresAt)> _urlCache = new();
+    private readonly Dictionary<(long SongId, AudioQuality Quality), (string Url, string? Level, long Size, SongLevel? Gain, DateTime ExpiresAt)> _urlCache = new();
     private readonly Dictionary<long, long> _urlCacheVersions = new();
     private readonly object _urlCacheLock = new();
 
@@ -1870,6 +1870,12 @@ public partial class NeteaseApiClient : IDisposable
         SongAccessIssue? issue = song.Fee == 4 ? SongAccessIssue.Album : null;
         var result = await GetSongUrlCoreAsync(song.Id, quality, forceRefresh, ct,
             root => issue = SongAccessIssue.Prefer(issue, SongAccessIssue.Netease(root, song.Id)));
+        if (result.Url != null)
+        {
+            lock (_urlCacheLock)
+                song.PlaybackLevel = _urlCache.TryGetValue((song.Id, quality), out var row) && row.Url == result.Url
+                    ? row.Gain : null;
+        }
         return (result.Url, result.Level, result.Url == null ? issue : null);
     }
 
@@ -1891,7 +1897,8 @@ public partial class NeteaseApiClient : IDisposable
                     return (cached.Url, cached.Level, cached.Size);
             }
         }
-        var result = await FetchSongUrlCoreAsync(songId, quality, ct, observe);
+        SongLevel? gain = null;
+        var result = await FetchSongUrlCoreAsync(songId, quality, ct, observe, item => gain = ReadLevel(item));
         if (result.Url != null)
         {
             try
@@ -1918,7 +1925,7 @@ public partial class NeteaseApiClient : IDisposable
                 if (!string.IsNullOrEmpty(result.Url))
                 {
                     if (_urlCache.Count > 30) _urlCache.Clear();
-                    _urlCache[cacheKey] = (result.Url, result.Level, result.Size, DateTime.UtcNow.AddMinutes(12));
+                    _urlCache[cacheKey] = (result.Url, result.Level, result.Size, gain, DateTime.UtcNow.AddMinutes(12));
                 }
             }
         }
@@ -1937,7 +1944,7 @@ public partial class NeteaseApiClient : IDisposable
         FetchSongUrlCoreAsync(songId, quality, ct, observe);
 
     private async Task<(string? Url, string? Level, long Size)> FetchSongUrlCoreAsync(long songId, AudioQuality quality,
-        CancellationToken ct = default, Action<JsonElement>? observe = null)
+        CancellationToken ct = default, Action<JsonElement>? observe = null, Action<JsonElement>? selected = null)
     {
         var level = quality.ToApiLevel();
         var requestedBitrate = quality switch
@@ -1960,7 +1967,7 @@ public partial class NeteaseApiClient : IDisposable
                     ? await PostEApiAsync("/api/song/enhance/player/url/v1", payload, ct)
                     : await PostWeApiAsync("/weapi/song/enhance/player/url/v1", payload, ct);
                 observe?.Invoke(document.RootElement);
-                var result = ExtractSongUrl(document.RootElement, songId, requestedBitrate, out var locked);
+                var result = ExtractSongUrl(document.RootElement, songId, requestedBitrate, out var locked, selected);
                 // A preview means this song is locked; changing tiers cannot unlock it.
                 if (locked) return (null, null, 0);
                 if (!string.IsNullOrEmpty(result.Url)) return result;
@@ -1978,7 +1985,7 @@ public partial class NeteaseApiClient : IDisposable
                     ids = $"[{songId}]", br = bitrate
                 }, ct);
                 observe?.Invoke(document.RootElement);
-                var result = ExtractSongUrl(document.RootElement, songId, requestedBitrate, out var locked);
+                var result = ExtractSongUrl(document.RootElement, songId, requestedBitrate, out var locked, selected);
                 if (locked) return (null, null, 0);
                 if (!string.IsNullOrEmpty(result.Url)) return result;
             }
@@ -2012,7 +2019,17 @@ public partial class NeteaseApiClient : IDisposable
         catch (Exception error) when (CanIgnoreEndpointError(error, ct)) { return null; }
     }
 
-    private static (string? Url, string? Level, long Size) ExtractSongUrl(JsonElement root, long songId, int maximumBitrate, out bool locked)
+    internal static SongLevel? ReadLevel(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object ||
+            !item.TryGetProperty("gain", out var gain) || gain.ValueKind != JsonValueKind.Number ||
+            !gain.TryGetDouble(out double db) || !double.IsFinite(db) || db is < -24 or > 18) return null;
+        double? peak = item.TryGetProperty("peak", out var p) && p.ValueKind == JsonValueKind.Number &&
+            p.TryGetDouble(out var value) && value is > 0.01 and <= 4 ? value : null;
+        return Math.Abs(db) < 1e-6 && peak == null ? null : new(db, peak, "平台");
+    }
+
+    private static (string? Url, string? Level, long Size) ExtractSongUrl(JsonElement root, long songId, int maximumBitrate, out bool locked, Action<JsonElement>? selected = null)
     {
         locked = false;
         if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
@@ -2045,7 +2062,10 @@ public partial class NeteaseApiClient : IDisposable
                 var size = item.TryGetProperty("size", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetInt64() : 0;
                 // Bitrate alone is not a reliable quality label (e.g. variable-rate FLAC).
                 if (NeteaseAudioUrlPolicy.TryGetTrustedUri(url, out var uri))
+                {
+                    selected?.Invoke(item);
                     return (uri.AbsoluteUri, level, size);
+                }
             }
         }
         return (null, null, 0);

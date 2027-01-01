@@ -131,8 +131,9 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
             return lines.Count == 0 ? LocalLyrics.Empty :
                 new(lines, t.Source == MusicSource.QQ ? "QQ 音乐 · 原版" : "网易云音乐 · 原版");
         }
-        var sidecar = await ReadSidecarAsync(t.LocalFilePath, ct).ConfigureAwait(false);
-        if (sidecar.Count > 0) return new(sidecar, "同名 LRC");
+        var sidecar = await Task.Run(() => OfflineLyrics.Read(t.LocalFilePath, ct, t.DurationMs), ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (sidecar.Lines.Count > 0) return sidecar;
         if (saved != null) return saved;
         string query = Query(t);
         if (!allowOnline || query.Length == 0) return LocalLyrics.Empty;
@@ -217,17 +218,4 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
         if (File.Exists(CacheFile(t))) File.Delete(CacheFile(t));
     }
 
-    private static async Task<List<LyricLine>> ReadSidecarAsync(string audioPath, CancellationToken ct)
-    {
-        try
-        {
-            var lyricPath = Path.ChangeExtension(audioPath, ".lrc");
-            if (!File.Exists(lyricPath) || new FileInfo(lyricPath).Length > 2 * 1024 * 1024) return [];
-            return LrcParser.Parse(await File.ReadAllTextAsync(lyricPath, ct));
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (IOException) { return []; }
-        catch (UnauthorizedAccessException) { return []; }
-        catch (ArgumentException) { return []; }
-    }
 }

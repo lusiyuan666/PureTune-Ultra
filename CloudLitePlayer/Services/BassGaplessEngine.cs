@@ -228,6 +228,151 @@ public sealed class BassGaplessEngine : IDisposable
     private int _flacPlugin;
     private int _alacPlugin, _opusPlugin;
     private int _mixer;
+    private MixerEffects? _effects;
+    private ListeningProfile _profile = new();
+    // Local sampling follows the upstream MIT implementation. Never seek the active stream.
+    private readonly Dictionary<string, SongLevel> _localGainCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _levelGate = new();
+    private volatile int _levelRevision;
+    private void RequestLevelLocked()
+    {
+        if (!_profile.Normalize || _currentHandle == 0 || _currentTrack is not { IsLocal: true } track) return;
+        int revision = _levelRevision;
+        _ = Task.Run(() =>
+        {
+            SongLevel? level;
+            lock (_levelGate) level = ScanLocalFileLoudness(track.LocalFilePath, revision);
+            if (level == null) return;
+            lock (_lock)
+                if (!_disposed && _profile.Normalize && revision == _levelRevision && _currentHandle != 0 &&
+                    ReferenceEquals(track, _currentTrack)) _effects?.SetLevel(level);
+        });
+    }
+
+    private void ChangeLevelLocked(TrackItem track)
+    {
+        ++_levelRevision;
+        _effects?.NewTrack(track.Source == MusicSource.Netease ? track.PlaybackLevel : null);
+    }
+
+    internal SongLevel? ScanLocalFileLoudness(string filePath, int revision)
+    {
+        try
+        {
+            if (_disposed || revision != _levelRevision || !Path.IsPathFullyQualified(filePath) ||
+                filePath.StartsWith(@"\\", StringComparison.Ordinal) || !File.Exists(filePath))
+                return null;
+            var fi = new FileInfo(filePath);
+            string cacheKey = $"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+            lock (_localGainCache)
+            {
+                if (_localGainCache.TryGetValue(cacheKey, out var cached))
+                    return cached;
+            }
+
+            int handle = 0;
+            try
+            {
+                Bass.CurrentDevice = 0;
+                handle = Bass.CreateStream(filePath, 0, 0, BassFlags.Decode | BassFlags.Float);
+                if (handle == 0) return null;
+                if (!Bass.ChannelGetInfo(handle, out var info) || info.Frequency is < 8000 or > 384000 || info.Channels is < 1 or > 8)
+                    return null;
+                long totalBytes = Bass.ChannelGetLength(handle, PositionFlags.Bytes);
+                double durationSec = totalBytes > 0 ? Bass.ChannelBytes2Seconds(handle, totalBytes) : 0;
+                if (durationSec <= 0.5) return null;
+
+                const int segments = 14;
+                int channels = info.Channels;
+                int fs = info.Frequency;
+                int windowFrames = Math.Max(2048, (int)(fs * 0.25));
+                var buf = new float[windowFrames * channels];
+                double hpAlpha = 1.0 - Math.Exp(-2.0 * Math.PI * 65.0 / fs);
+
+                double sumEnergy = 0;
+                long totalActive = 0;
+                double maxPeak = 0;
+
+                for (int s = 0; s < segments; s++)
+                {
+                    if (_disposed || revision != _levelRevision) return null;
+                    double frac = (s + 0.5) / segments;
+                    double targetSec = durationSec * (0.04 + 0.92 * frac);
+                    long bytePos = Bass.ChannelSeconds2Bytes(handle, targetSec);
+                    if (bytePos < 0 || !Bass.ChannelSetPosition(handle, bytePos, PositionFlags.Bytes))
+                        continue;
+
+                    int readBytes = Bass.ChannelGetData(handle, buf, buf.Length * sizeof(float));
+                    if (readBytes <= 0) continue;
+                    int floatsRead = Math.Min(buf.Length, readBytes / sizeof(float));
+                    int framesRead = floatsRead / channels;
+                    double hpL = 0, hpR = 0;
+                    for (int f = 0; f < framesRead; f++)
+                    {
+                        int baseIdx = f * channels;
+                        double l = buf[baseIdx];
+                        double r = channels > 1 ? buf[baseIdx + 1] : l;
+                        double absMax = Math.Max(Math.Abs(l), Math.Abs(r));
+                        if (!double.IsFinite(absMax)) return null;
+                        if (absMax > maxPeak) maxPeak = absMax;
+
+                        hpL += hpAlpha * (l - hpL);
+                        hpR += hpAlpha * (r - hpR);
+                        double dl = l - hpL;
+                        double dr = r - hpR;
+                        double energy = 0.5 * (dl * dl + dr * dr);
+                        if (energy > 1e-4)
+                        {
+                            sumEnergy += energy;
+                            totalActive++;
+                        }
+                    }
+                }
+
+                if (totalActive < 512 || maxPeak < 0.005)
+                    return null;
+
+                double rms = Math.Sqrt(sumEnergy / totalActive);
+                double lufsApprox = 20.0 * Math.Log10(Math.Max(rms, 1e-6)) - 0.691;
+                double gainDb = Math.Clamp(-18.0 - lufsApprox, -24.0, 18.0);
+                double peak = Math.Clamp(maxPeak, 0.02, 4.0);
+                var result = new SongLevel(gainDb, peak, "本地采样");
+                lock (_localGainCache)
+                {
+                    if (_localGainCache.Count > 256) _localGainCache.Clear();
+                    _localGainCache[cacheKey] = result;
+                }
+                return result;
+            }
+            finally
+            {
+                if (handle != 0)
+                {
+                    try { Bass.StreamFree(handle); } catch { }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.Warn("ReplayGain", $"Local scan failed: {ex.GetType().Name}");
+            return null;
+        }
+    }
+
+    internal void ApplyEffects(ListeningProfile profile)
+    {
+        lock (_lock)
+        {
+            bool wasEnabled = _profile.Normalize;
+            _profile = profile.Normalized();
+            _effects?.Configure(_profile);
+            if (wasEnabled != _profile.Normalize)
+            {
+                ++_levelRevision;
+                if (_profile.Normalize) RequestLevelLocked();
+            }
+        }
+    }
 
     private int _currentHandle;
     private long _seekRevision;
@@ -471,6 +616,14 @@ public sealed class BassGaplessEngine : IDisposable
         lock (_lock)
         {
             int old = _mixer;
+            var oldEffects = _effects;
+            var nextEffects = new MixerEffects(rate, _profile);
+            if (Bass.ChannelSetDSP(replacement, nextEffects.Callback, IntPtr.Zero, 10) == 0)
+            {
+                Bass.StreamFree(replacement);
+                DiagnosticLogger.Error("BASS", "Cannot attach stereo processing");
+                return 0;
+            }
             if (_currentHandle != 0)
             {
                 int decoder = _currentHandle;
@@ -486,19 +639,19 @@ public sealed class BassGaplessEngine : IDisposable
                 }
                 BassMix.ChannelSetSync(decoder, SyncFlags.End | SyncFlags.Mixtime, 0, _mixtimeEndProc, IntPtr.Zero);
             }
+            _effects = nextEffects;
             _mixer = replacement;
             _mixerRate = rate;
             ApplyMixerVolume();
             if (old != 0) Bass.StreamFree(old);
+            GC.KeepAlive(oldEffects);
             return replacement;
         }
     }
 
     private void ApplyMixerVolume()
     {
-        int m = _mixer;
-        if (m != 0)
-            Bass.ChannelSetAttribute(m, (ChannelAttribute)0x15002 /* BASS_ATTRIB_MIXER_VOL */, _isMuted ? 0f : _volume);
+        if (_effects is { } fx) fx.Volume = _isMuted ? 0f : _volume;
     }
 
     // BASS 2.4.18 duplicates this handle. The OS removes the temporary file
@@ -836,6 +989,9 @@ public sealed class BassGaplessEngine : IDisposable
         _currentHandle = handle;
         _pausedPosition = null;
         _currentTrack = track;
+        _effects?.Reset();
+        ChangeLevelLocked(track);
+        RequestLevelLocked();
         _currentDurationSec = durationSec;
         _currentGeneration = playbackGeneration;
         ++_transition;
@@ -928,6 +1084,7 @@ public sealed class BassGaplessEngine : IDisposable
                         _pausedPosition = null;
                         _sourceRate = _nextRate;
                         _currentTrack = nextT;
+                        ChangeLevelLocked(nextT);
                         _currentDurationSec = nextD;
                         _currentIsLocalFile = nextLocal;
                         _isPlaying = _playWhenReady;
@@ -958,6 +1115,10 @@ public sealed class BassGaplessEngine : IDisposable
         // 所有 UI 事件投递到线程池，绝不阻塞原生音频混音线程
         ThreadPool.QueueUserWorkItem(_ =>
         {
+            if (promotedTrack is { IsLocal: true })
+            {
+                lock (_lock) if (!_disposed && ReferenceEquals(_currentTrack, promotedTrack)) RequestLevelLocked();
+            }
             if (promotedTrack == null || !_isPlaying) ReleaseIdleEndpoint();
             if (droppedTrack != null)
             {
@@ -1223,6 +1384,7 @@ public sealed class BassGaplessEngine : IDisposable
     private bool SeekLocked(int handle, long bytes, double seconds)
     {
         if (!BassMix.ChannelSetPosition(handle, bytes, PositionFlags.Bytes)) return false;
+        _effects?.Reset();
         if (!_playWhenReady || !_isPlaying) _pausedPosition = TimeSpan.FromSeconds(seconds);
         if (_mixer != 0) _output.FlushSharedBuffer();
         return true;
@@ -1274,6 +1436,7 @@ public sealed class BassGaplessEngine : IDisposable
         }
         _isPlaying = false;
 
+        lock (_levelGate)
         lock (_lock)
         {
             _isPlaying = false;

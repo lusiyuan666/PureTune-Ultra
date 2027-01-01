@@ -139,9 +139,12 @@ public class ArtistRef
     public bool IsLocal { get; set; }
 }
 
+internal sealed record SongLevel(double Db, double? Peak, string Source);
+
 public class TrackItem : INotifyPropertyChanged
 {
     internal bool OfflineOnly { get; init; }
+    internal volatile SongLevel? PlaybackLevel;
     public long CloudSongId { get; set; }
     public long CloudOwnerId { get; set; }
     public long Id { get; set; }

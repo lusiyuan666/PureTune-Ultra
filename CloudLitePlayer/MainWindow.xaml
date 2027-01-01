@@ -1040,12 +1040,14 @@
                                                  Margin="6,0" FontSize="12" MaxLength="40" ToolTip="输入新建或重命名的歌单名称" AutomationProperties.Name="本机歌单名称"/>
                                         <Button x:Name="DeviceNewButton" Content="新建" Tag="new" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
                                         <Button x:Name="DeviceCancelButton" Content="取消" Visibility="Collapsed" Tag="cancel" ToolTip="取消待添加的歌曲 (Esc)" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
-                                        <StackPanel x:Name="DeviceManageButtons" Orientation="Horizontal">
+                                        <WrapPanel x:Name="DeviceManageButtons" Orientation="Horizontal">
                                             <Button Content="重命名" Tag="rename" Padding="10,6" Margin="2" Visibility="{Binding Visibility, ElementName=DeviceSelector}" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
                                             <Button Content="删除" Tag="delete" Padding="10,6" Margin="2" Visibility="{Binding Visibility, ElementName=DeviceSelector}" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
                                             <Button Content="导出" Tag="export" Padding="10,6" Margin="2" Visibility="{Binding Visibility, ElementName=DeviceSelector}" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
                                             <Button Content="导入" Tag="import" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="DeviceAction_Click"/>
-                                        </StackPanel>
+                                            <Button Content="合并导入" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="MergeLists_Click"/>
+                                            <Button Content="封面" Visibility="{Binding Visibility, ElementName=DeviceSelector}" ToolTip="选择图片或恢复自动拼图" Padding="10,6" Margin="2" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}" Click="MixCover_Click"/>
+                                        </WrapPanel>
                                     </WrapPanel>
                                     <WrapPanel x:Name="LocalTabs" Grid.Row="0" Visibility="Collapsed" Margin="0,0,0,6">
                                         <Border Padding="3" Margin="0,0,16,0" CornerRadius="18" Background="{DynamicResource ThemeSurfaceBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}" BorderThickness="1">
@@ -1149,6 +1151,7 @@
                                             </Button>
                                             <Button x:Name="CloudNext" Content="下一页" Visibility="Collapsed" Click="LoadNextCloud_Click" Margin="8,0,0,0" Style="{StaticResource IconButtonStyle}" Padding="10,8" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}"/>
                                     <Button x:Name="MultiTracks" Margin="8,0,0,0" Tag="Tracks" Content="多选" Padding="11,8" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" Background="{DynamicResource ThemeSurfaceBrush}" Style="{StaticResource IconButtonStyle}" Click="MultiSelect_Click"/>
+                                    <Button x:Name="ImportPage" Width="32" Height="32" Margin="6,0,0,0" Style="{StaticResource IconButtonStyle}" Background="{DynamicResource ThemeSurfaceBrush}" Foreground="{DynamicResource ThemeTextPrimary}" Padding="0" Content="⊞" FontSize="19" ToolTip="将当前列表合并到本机歌单" AutomationProperties.Name="合并到本机歌单" Click="MergeLists_Click"/>
                                     <Button x:Name="CacheViewButton" Width="32" Height="32" Margin="6,0,0,0" Background="{DynamicResource ThemeSurfaceBrush}" Padding="0" Style="{StaticResource IconButtonStyle}"
                                             ToolTip="缓存当前列表 · 免费听生效时保存歌曲快照，时长结束后仍可用同一账号在本机播放" AutomationProperties.Name="一键缓存当前列表" Click="CacheAll_Click">
                                         <Path Width="15" Height="15" Stretch="Uniform" Data="M12 3V15 M7 10L12 15 17 10 M3 15V19 Q3 21 5 21H19 Q21 21 21 19V15"
@@ -2434,6 +2437,10 @@
                             </Canvas>
                         </Viewbox>
                     </Button>
+                    <Button x:Name="CompactPlayer" Width="30" Height="26" Margin="0,0,2,0" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                            Style="{StaticResource IconButtonStyle}" ToolTip="迷你播放窗口" AutomationProperties.Name="迷你播放窗口" Click="Compact_Click">
+                        <Path Data="M1,1 H16 V12 H1 Z M9,7 H14 V10 H9 Z" Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.4" StrokeLineJoin="Round"/>
+                    </Button>
                     <Border Width="1" Height="13" Background="{DynamicResource ThemeBorderBrush}" Margin="2,0,3,0" VerticalAlignment="Center"/>
                     <Button Width="30" Height="26" ToolTip="最小化"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True"
@@ -3393,8 +3400,8 @@
                         </Grid>
 
                             <StackPanel x:Name="MiniActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-<Button x:Name="MuteBtn" Width="32" Height="34" Padding="0" ToolTip="调节音量 · 滚轮微调 · 右键静音" AutomationProperties.Name="调节音量"
-                     Style="{StaticResource IconButtonStyle}" Click="ToggleVolume" PreviewMouseWheel="VolumeArea_PreviewMouseWheel" PreviewMouseRightButtonDown="SurfacePressed" MouseRightButtonUp="VolumeMute">
+<Button x:Name="MuteBtn" Width="32" Height="34" Padding="0" ToolTip="悬停调节音量 · 滚轮微调 · 单击静音" MouseEnter="VolumeHover" MouseLeave="VolumeAway" AutomationProperties.Name="调节音量"
+                     Style="{StaticResource IconButtonStyle}" Click="VolumeButtonClick" PreviewMouseWheel="VolumeArea_PreviewMouseWheel" PreviewMouseRightButtonDown="SurfacePressed" MouseRightButtonUp="VolumeMute">
               <Viewbox Width="16" Height="16"><Path x:Name="MuteIcon" Data="{StaticResource IconVolumeGeometry}" Fill="{DynamicResource ThemeIconFill}" Stretch="Uniform"/></Viewbox>
             </Button>
 <Button x:Name="MiniExclusiveButton" Width="32" Height="34" Padding="0" Style="{StaticResource IconButtonStyle}"
@@ -4450,20 +4457,29 @@
                             <Border Background="{DynamicResource ThemeSettingsCardBrush}" BorderBrush="{DynamicResource ThemeBorderBrush}"
                                     BorderThickness="1" CornerRadius="16" Padding="16,14">
                                 <StackPanel>
-                                    <TextBlock Text="歌单滚动与歌词切换" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="加快长歌单切换，修复滚轮快速反向时的列表空白。进入歌词和全屏时减少后台布局，搜索切换平台后记住各自的浏览位置。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="01　从侧边栏打开本机歌单" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="网易云、QQ 音乐和本地歌曲可以放在一起。切换主平台时仍能打开同一份歌单。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="六种桌面歌词布局" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="极简单行原位换句。游戏静态关闭动画和逐字，临时置顶并穿透鼠标。独占游戏建议改用无边框全屏，或在桌面歌词的显隐设置中启用临时移屏。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="02　先预览，再合并" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="点「合并导入」选择多个来源，或粘贴完整链接、数字 ID。确认前核对新增与重复数量。当前列表的 ⊞ 也能直接导入。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="逐字开关独立可调" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="桌面歌词可以单独选择智能逐字、仅真实逐字、整句，或跟随主歌词页。右键点击「逐字」可切换策略。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="03　管理歌单封面" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="有四张可用封面时自动拼图，也可以点「封面」选择图片。原有导出仍只备份歌单索引，不包含音频和自选图片。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="长句与外观" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="极简单行可选择缩小或滚动查看长句。游戏静态固定为单行缩小，不滚动。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="04　响度平衡与十段均衡器" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="打开「播放与音质 → 音效与均衡器」。按输出设备保存设置，首次使用默认关闭。旁路后仍可找回调好的曲线。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="歌词与封面 HDR" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="自适应模式根据显示器调节歌词高光，也可手动选择 800 至 3000 尼特的目标信号。背景和封面亮部可单独调整。按住歌词页的 HDR 按钮对比普通亮度。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="05　本地歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="支持同名 LRC、Lyrics 与 lrc 子目录、内嵌歌词和双语时间轴。手动匹配优先。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
+                                    <TextBlock Text="06　迷你播放" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="点右上角设置旁的小窗图标。拖动空白区域移动，点击封面回到主窗口。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
+                                    <TextBlock Text="07　音量与静音" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="悬停在喇叭上展开音量滑杆，滚轮微调。点击喇叭静音，再点一次恢复。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+
+                                    <TextBlock Text="08　后台节能" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="开启后台节能后，最小化约 30 秒且音频状态允许时会尝试释放主窗口图形资源。极致性能模式保留原有策略。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="随时找回桌面歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="点击播放栏的字幕小窗开关桌面歌词，右键打开设置。锁定后鼠标穿透，菜单不再弹出。可在偏好设置解锁，或从托盘和全局快捷键找回。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
@@ -5677,6 +5693,57 @@
                                                                        FontSize="12.5" Foreground="{DynamicResource ThemeTextSecondary}"/>
                                                         </StackPanel>
                                                     </Border>
+                                                </StackPanel>
+                                                <StackPanel Tag="Effects" Visibility="Collapsed">
+                                                    <TextBlock x:Name="EffectDevice" Style="{StaticResource PrefCaption}" Text="当前播放设备" TextTrimming="CharacterEllipsis"/>
+                                                    <Border Style="{StaticResource PrefGroup}">
+                                                        <StackPanel>
+                                                            <DockPanel>
+                                                                <CheckBox DockPanel.Dock="Right" x:Name="LevelMatch" Style="{StaticResource MinimalToggleSwitchStyle}" AutomationProperties.Name="智能响度平衡" Click="EffectChanged"/>
+                                                                <TextBlock Text="智能响度平衡" FontSize="14.5" VerticalAlignment="Center" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                            </DockPanel>
+                                                            <TextBlock Text="减小切歌时的音量差，保留歌曲内的强弱变化。自动限制过高峰值。" TextWrapping="Wrap" Margin="0,4,0,12" FontSize="12.5" Foreground="{DynamicResource GlassDetailText}"/>
+                                                            <DockPanel>
+                                                                <ComboBox DockPanel.Dock="Right" x:Name="SpaceMode" AutomationProperties.Name="空间音效" Style="{StaticResource PreferencePicker}" Width="155" SelectionChanged="EffectChanged">
+                                                                    <ComboBoxItem>关闭</ComboBoxItem><ComboBoxItem>环绕律动</ComboBoxItem><ComboBoxItem>宽声场</ComboBoxItem><ComboBoxItem>耳机交叉馈送</ComboBoxItem>
+                                                                </ComboBox>
+                                                                <TextBlock Text="空间音效" FontSize="14.5" VerticalAlignment="Center" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                            </DockPanel>
+                                                            <StackPanel x:Name="SpaceDetails" Visibility="Collapsed">
+                                                                <DockPanel x:Name="FxDepthPanel" Margin="0,10,0,0">
+                                                                    <TextBlock DockPanel.Dock="Left" Text="空间深度" Width="84" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                                    <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right" Foreground="{DynamicResource GlassDetailText}" Text="{Binding Value, ElementName=FxDepth, StringFormat={}{0:F0}%}"/>
+                                                                    <Slider x:Name="FxDepth" Style="{StaticResource AppleSliderStyle}" Minimum="0" Maximum="100" AutomationProperties.Name="空间深度" ValueChanged="EffectChanged"/>
+                                                                </DockPanel>
+                                                                <DockPanel x:Name="FxClarityPanel" Margin="0,10,0,0">
+                                                                    <TextBlock DockPanel.Dock="Left" Text="清晰度" Width="84" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                                    <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right" Foreground="{DynamicResource GlassDetailText}" Text="{Binding Value, ElementName=FxClarity, StringFormat={}{0:F0}%}"/>
+                                                                    <Slider x:Name="FxClarity" Style="{StaticResource AppleSliderStyle}" Minimum="0" Maximum="100" AutomationProperties.Name="清晰度" ValueChanged="EffectChanged"/>
+                                                                </DockPanel>
+                                                                <DockPanel x:Name="FxOrbitPanel" Margin="0,10,0,0">
+                                                                    <TextBlock DockPanel.Dock="Left" Text="环绕速度" Width="84" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                                                    <TextBlock DockPanel.Dock="Right" Width="56" TextAlignment="Right" Foreground="{DynamicResource GlassDetailText}" Text="{Binding Value, ElementName=FxOrbit, StringFormat={}{0:F0}%}"/>
+                                                                    <Slider x:Name="FxOrbit" Style="{StaticResource AppleSliderStyle}" Minimum="25" Maximum="200" AutomationProperties.Name="环绕速度" ValueChanged="EffectChanged"/>
+                                                                </DockPanel>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <TextBlock Style="{StaticResource PrefCaption}" Text="均衡器"/>
+                                                    <Border Style="{StaticResource PrefGroup}">
+                                                        <StackPanel>
+                                                            <DockPanel>
+                                                                <CheckBox x:Name="EnableEq" DockPanel.Dock="Right" Style="{StaticResource MinimalToggleSwitchStyle}" AutomationProperties.Name="启用均衡器" Click="EffectChanged"/>
+                                                                <ComboBox x:Name="EqPresetChoice" AutomationProperties.Name="均衡器预设" Width="142" DockPanel.Dock="Left" Style="{StaticResource PreferencePicker}" SelectionChanged="EqPresetChanged"/>
+                                                                <Button Content="归零" AutomationProperties.Name="均衡器归零" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeAccentBrush}" HorizontalAlignment="Left" Padding="12,5" Click="ResetEq"/>
+                                                            </DockPanel>
+                                                            <UniformGrid x:Name="EqControls" Rows="1" Columns="10" Margin="0,12,0,10"/>
+                                                            <TextBlock Text="每段可调 ±12 dB，双击滑杆归零。按所选输出分别保存，跟随系统默认单独保存一组。" TextWrapping="Wrap" Foreground="{DynamicResource GlassDetailText}" FontSize="12.5"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <DockPanel Margin="4,8">
+                                                        <Button DockPanel.Dock="Right" Content="关闭全部音效" Click="BypassEffects" Padding="12,7" Style="{StaticResource IconButtonStyle}" Foreground="{DynamicResource ThemeTextPrimary}" Background="{DynamicResource ThemeSurfaceBrush}"/>
+                                                        <TextBlock x:Name="EffectsStatus" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource GlassDetailText}" FontSize="12.5"/>
+                                                    </DockPanel>
                                                 </StackPanel>
                                                 <StackPanel Tag="Playlists" Visibility="Collapsed">
                                                     <TextBlock Style="{StaticResource PrefCaption}" Text="歌单顺序"/>
@@ -7850,7 +7917,7 @@
                     </Button>
                 </StackPanel>
             </Grid>
-            <Grid x:Name="VolumeCard" Width="56" Height="189" Visibility="Collapsed" Background="Transparent"
+            <Grid x:Name="VolumeCard" MouseEnter="VolumeHover" MouseLeave="VolumeAway" Width="56" Height="189" Visibility="Collapsed" Background="Transparent"
                   PreviewMouseWheel="VolumeArea_PreviewMouseWheel">
                 <Border Margin="0,0,0,7" CornerRadius="17" Background="{DynamicResource ThemeSurfaceBrush}">
                     <Border.Effect><DropShadowEffect BlurRadius="14" Opacity=".22" ShadowDepth="3"/></Border.Effect>

@@ -38,7 +38,15 @@ internal static class AppearanceChecks
                 DisplayRenderGuard.NeedsFallback([]) != null)
                 throw new InvalidOperationException("Incorrect fallback on mixed, missing or unverified display");
             var w = new MainWindow();
-            w.TestAppearance(dir);
+            // TestAppearance places the HWND at (-15000, -15000). An occluded
+            // WPF window can skip entire transitions, including scroll inertia.
+            // Keep it painting. These are state assertions, not FPS benchmarks.
+            var pulse = new DispatcherTimer(DispatcherPriority.Background)
+                { Interval = TimeSpan.FromMilliseconds(12) };
+            pulse.Tick += (_, _) => w.InvalidateVisual();
+            pulse.Start();
+            try { w.TestAppearance(dir); }
+            finally { pulse.Stop(); }
             Console.WriteLine("PASS all appearance tests");
             return 0;
         }
@@ -990,8 +998,26 @@ public partial class MainWindow
         UpdateQualityPopupForSource(MusicSource.QQ);
         Console.WriteLine("PASS quality switch on/off, selected tier and platform isolation");
         var oldLook = Look;
+        // Off-screen WPF windows may still be at the first frame after 55 ms.
+        // Interrupt an observed fade, not a timer. A jump straight to zero
+        // must still fail, even if the menu eventually releases its backdrop.
+        var closing = new DispatcherFrame();
+        var timeout = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        timeout.Tick += (_, _) => closing.Continue = false;
+        void ObserveClose(object? sender, EventArgs e)
+        {
+            if (QualityCard.Opacity < 1 || !QualityCard.IsVisible) closing.Continue = false;
+        }
         click(MiniQualityBadge);
-        pump(55);
+        CompositionTarget.Rendering += ObserveClose;
+        timeout.Start();
+        try { Dispatcher.PushFrame(closing); }
+        finally
+        {
+            timeout.Stop();
+            CompositionTarget.Rendering -= ObserveClose;
+        }
+        Console.WriteLine($"Quality close sampled opacity={QualityCard.Opacity:F5}");
         AssertLook(_qualityAnchor == null && !QualityCard.IsHitTestVisible && QualityCard.Opacity is >0 and <1, "quality close");
         click(MiniQualityBadge);
         pump(305);

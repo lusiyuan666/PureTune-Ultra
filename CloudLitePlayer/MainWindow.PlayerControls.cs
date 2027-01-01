@@ -266,6 +266,45 @@ public partial class MainWindow
         MuteBtn_Click(sender, e);
     }
 
+    private DispatcherTimer? _volumeDelay;
+    private bool _autoVolume;
+
+    private void VolumeButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (MuteBtn.IsMouseOver && Mouse.DirectlyOver != null && !Keyboard.IsKeyDown(Key.Space))
+            MuteBtn_Click(sender, e);
+        else ToggleVolume(sender, e);
+    }
+
+    private void VolumeHover(object sender, MouseEventArgs e) => PlanVolume(true);
+    private void VolumeAway(object sender, MouseEventArgs e) => PlanVolume(false);
+    private void PlanVolume(bool entering)
+    {
+        if (_volumeDelay == null)
+        {
+            _volumeDelay = new DispatcherTimer();
+            _volumeDelay.Tick += (_,_) =>
+            {
+                _volumeDelay.Stop();
+                if (_volumeAnchor == null && MuteBtn.IsMouseOver && IsActive &&
+                    !_isSettingsOpen && _qualityAnchor == null && _miniAddTrack == null &&
+                    Mouse.Captured == null && Mouse.LeftButton == MouseButtonState.Released)
+                {
+                    ToggleVolume(MuteBtn,new RoutedEventArgs());
+                    _autoVolume = _volumeAnchor != null;
+                }
+                else if (_autoVolume && !VolumeCard.IsMouseOver && !MuteBtn.IsMouseOver)
+                {
+                    if (VolumeCard.IsMouseCaptureWithin) _volumeDelay.Start();
+                    else CloseVolumeCard();
+                }
+            };
+        }
+        _volumeDelay.Stop();
+        _volumeDelay.Interval = TimeSpan.FromMilliseconds(entering ? 160 : 330);
+        _volumeDelay.Start();
+    }
+
     private void ToggleVolume(object sender, RoutedEventArgs e)
     {
         if (_isLyricsViewOpen || sender != MuteBtn || BatchActive || !MuteBtn.IsVisible) return;
@@ -316,6 +355,8 @@ public partial class MainWindow
 
     private void CloseVolumeCard()
     {
+        _volumeDelay?.Stop();
+        _autoVolume = false;
         if (_volumeAnchor == null) return;
         var anchor = _volumeAnchor;
         _volumeAnchor = null;

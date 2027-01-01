@@ -160,6 +160,7 @@ public class AudioPlayerService : IDisposable
     public bool ExclusiveRequested => _engine.ExclusiveRequested;
     public string OutputDescription => _engine.OutputDescription;
     public string OutputDeviceId => _engine.OutputDeviceId;
+    internal void ApplyEffects(ListeningProfile profile) => _engine.ApplyEffects(profile);
     public void RestoreOutputPreference(bool exclusive, string? id = null) => _engine.RestoreOutputPreference(exclusive, id);
     public bool SetOutputDevice(string id, out string error)
     {

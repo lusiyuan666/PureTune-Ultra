@@ -42,6 +42,7 @@ public partial class MainWindow
         new("播放与音质", "\uE768", [
             new("Play", "播放行为", "暂停柔和淡出 时长 自动续播 歌曲漫游前确认 智能音源补全 无音源"),
             new("Output", "设备与音质", "音频输出设备 系统默认 耳机 扬声器 网易云音乐 QQ音乐 首选音质 无损 母带 臻品"),
+            new("Effects", "音效与均衡器", "EQ 10段 均衡器 响度平衡 防削波 立体声 空间音效 3D 人声 低音 耳机"),
             new("Playlists", "歌单管理", "歌单顺序 手动排序 恢复官方顺序 跨平台曲目与排序备份 导入 导出")]),
         new("账号与服务", "\uE77B", [
             new("Accounts", "登录与收听同步", "登录与账号 自动保持登录状态 退出账号 扫码 微信 QQ 音乐 网易云音乐 高级 手动 Cookie " + HistoryTerms)]),
@@ -287,6 +288,7 @@ public partial class MainWindow
         {
             case "Startup": _ = RefreshStartupRegistrationStatusAsync(); break;
             case "Output": _ = RefreshOutputDevicesAsync(); break;
+            case "Effects": LoadEffects(); break;
             case "Playlists": RefreshOrderHint(); break;
             case "Storage":
                 UpdateFreeListenSettings();

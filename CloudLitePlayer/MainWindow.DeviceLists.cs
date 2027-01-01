@@ -64,7 +64,7 @@ public partial class MainWindow
             string.Join(" · ", counts) + "　仅保存在这台电脑";
         if (!onlyRows)
         {
-            ShowTrackView(list?.Name ?? "本机歌单", summary, songs.FirstOrDefault()?.CoverUrl);
+            ShowTrackView(list?.Name ?? "本机歌单", summary);
             ViewCategoryBadge.Visibility = Visibility.Collapsed;
             DeviceBar.Visibility = Visibility.Visible;
             DeviceSelector.ItemsSource = _deviceBook.Lists;
@@ -74,6 +74,7 @@ public partial class MainWindow
             SetPendingDeviceSongs();
         }
         else ViewSubtitleText.Text = summary;
+        if (list != null) _ = ShowMixArtwork(list);
         HeroActionRow.Visibility = TrackColumns.Visibility = songs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ReplaceCurrentTracks(songs);
     }
@@ -93,6 +94,7 @@ public partial class MainWindow
         try
         {
             await Task.Run(() => _devices.Save(previous, next));
+            _lastMix = null;
             _deviceBook = next;
             return true;
         }
@@ -223,7 +225,7 @@ public partial class MainWindow
             (batch ? BatchHint : AddToPlaylistEmptyText).Visibility = Visibility.Collapsed;
             (batch ? BatchHeading : PlaylistActionHeading).Text = "本机歌单 · 不写入云端";
             _deviceTargets.Add(new() { Name = "＋ 新建本机歌单" }, Guid.Empty);
-            foreach (var p in book.Lists) _deviceTargets.Add(new() { Name = p.Name, TrackCount = p.Songs.Count }, p.Key);
+            foreach (var p in book.Lists) _deviceTargets.Add(new() { Name = p.Name, TrackCount = p.Songs.Count, CoverUrl = p.Songs.FirstOrDefault()?.CoverUrl ?? "" }, p.Key);
             host.ItemsSource = _deviceTargets.Keys.ToList();
             host.IsEnabled = true;
             host.Visibility = Visibility.Visible;

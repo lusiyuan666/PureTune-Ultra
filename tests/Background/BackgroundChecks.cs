@@ -264,6 +264,21 @@ public partial class MainWindow
         }
         if (!ok) throw new InvalidOperationException("Playback failed");
         foreach (int channels in new[] { 2, 6, 8 }) VerifyStereoMix(dir, channels);
+        var startDsp = _player.ReadProgressPosition();
+        for (var j = 0; j < 2; j++)
+        {
+            foreach (var spatialFx in Enum.GetValues<SpatialAudioMode>())
+            {
+                _player.ApplyEffects(new ListeningProfile { Normalize = true, Equalizer = true, Space = spatialFx,
+                    Bands = AudioEqualizerDsp.Presets[1].Bands });
+                Pump(95);
+                Check(_player.IsPlaying, "effects stopped shared playback");
+            }
+            _player.ApplyEffects(new ListeningProfile());
+            Pump(60);
+        }
+        Check(_player.ReadProgressPosition() - startDsp > TimeSpan.FromMilliseconds(300), "DSP clock stalled");
+        Console.WriteLine("PASS two shared playback cycles of EQ, spatial, normalization and bypass");
         int visual = 0, clock = 0;
         _player.PositionUpdated += (_, _) => visual++;
         _player.ListeningTick += (_, _) => clock++;

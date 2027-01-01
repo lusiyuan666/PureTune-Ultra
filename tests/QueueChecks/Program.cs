@@ -252,6 +252,7 @@ internal static class QueueChecks
 
     private static void Main(string[] args)
     {
+        if (args.Contains("--u1")) { U1Checks.Run().GetAwaiter().GetResult(); return; }
         if (args.Contains("--playlist-edit-only"))
         {
             PlaylistEditChecks.Run().GetAwaiter().GetResult();
@@ -263,6 +264,7 @@ internal static class QueueChecks
             return;
         }
 
+        U1Checks.Run().GetAwaiter().GetResult();
         QueuePersistenceChecks.Run();
         CheckAdvance().GetAwaiter().GetResult();
         CheckPresentation();

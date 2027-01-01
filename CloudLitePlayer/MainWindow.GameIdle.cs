@@ -322,7 +322,8 @@ public partial class MainWindow
         // Parking the hidden main HWND leaves the standalone desktop window alive.
         // Preserve animated overlays when the main player is only occluded.
         bool protectDesktop = ProtectDesktopAnimations && !_isInLowPowerBackground;
-        if (!deep || protectDesktop) ResumeGameGraphics();
+        bool prolonged = _isInLowPowerBackground && now - _quietSince >= 30000 && _compact == null;
+        if ((!deep && !prolonged) || protectDesktop) ResumeGameGraphics();
         if (protectDesktop || _inSizeMove || _isSilentStartup || _desktopLyricsWindow?.IsEditing == true) return;
         bool covered = _coverAnimationsSuspended && deep &&
             _lastCoveringWindow != IntPtr.Zero && GetCoveringWindow() == _lastCoveringWindow;
@@ -335,7 +336,7 @@ public partial class MainWindow
                         (_player.Duration - _player.Position).TotalSeconds >= 8));
         // Private commit and working-set eviction have independent lifetimes.
         // A recent trim must not block parking again after an Alt+Tab cycle.
-        if (CanParkGraphics(_isInLowPowerBackground, covered && !IsActive, deep,
+        if (CanParkGraphics(_isInLowPowerBackground, covered && !IsActive, deep || prolonged,
                 elapsed, safe, ProtectDesktopAnimations, _inSizeMove))
             ParkGameGraphics();
         if (_parkedTarget != null)
@@ -361,6 +362,6 @@ public partial class MainWindow
         bool ok = ReleaseIdlePages(new IntPtr(-1));
         DiagnosticLogger.Info("Idle", $"One-shot resident trim ok={ok} fullscreen={fullscreen} hidden={_isInLowPowerBackground} beforeMiB={before / IdleMiB}");
         if (!ok) _residentAttempted = false;
-        if (ok && !DetectingGames && (!deep || _parkSampled)) _idleProbe.Stop();
+        if (ok && !DetectingGames && (!_isInLowPowerBackground || _parkSampled)) _idleProbe.Stop();
     }
 }

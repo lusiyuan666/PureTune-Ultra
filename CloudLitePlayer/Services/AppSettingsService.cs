@@ -91,6 +91,7 @@ public class AppSettings
     public string LocalMusicSection { get; set; } = "Songs";
     public bool SkipRoamConfirmation { get; set; }
     public bool ExclusiveOutput { get; set; }
+    public Dictionary<string, ListeningProfile> ListeningProfiles { get; set; } = new();
     public string OutputDeviceId { get; set; } = string.Empty;
     public bool EnableCoverRhythm { get; set; } = true;
     public bool EnableLyricsVisualizer { get; set; } = true;

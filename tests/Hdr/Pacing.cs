@@ -85,7 +85,10 @@ public partial class MainWindow
                 if (_activeLyricIndex != previous) { changes++; previous = _activeLyricIndex; }
             }
             CompositionTarget.Rendering += Tick;
-            try { await Task.Delay(4 * period + 600); }
+            // Capture starts ~300 ms into cue 24. Long bilingual rows can need
+            // 900 ms + 50 ms lead to settle. Leave a margin for the audio
+            // buffer and still stop well before cue 29 (period is 1800 ms).
+            try { await Task.Delay(4 * period + 1000); }
             finally { CompositionTarget.Rendering -= Tick; }
             long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
             File.WriteAllLines(Path.Combine(AppPaths.DataDirectory, $"trace-{full}-{translated}.csv"),
@@ -126,6 +129,15 @@ public partial class MainWindow
 
     // Exercise the real mixer, slider, presentation clock and visible WPF runs.
     // Measure wall time between the two strokes, independent of arrival delay.
+    // Bracket each crossing. Counting the first frame after each threshold
+    // can add or subtract a whole refresh interval, especially on slow outputs.
+    private static double Crossing(double time0, double x0, double time1, double x1, double threshold)
+    {
+        if (!(time1 > time0 && x0 < threshold && x1 >= threshold))
+            throw new InvalidOperationException($"Unbracketed sweep at {threshold}: {x0} -> {x1}");
+        return time0 + (time1 - time0) * ((threshold - x0) / (x1 - x0));
+    }
+
     private async Task CompareLiveSweeps(int period)
     {
         foreach (bool full in new[] { false, true })
@@ -136,7 +148,8 @@ public partial class MainWindow
             foreach (int speed in new[] { 100, 20, 40, 170 })
             {
                 SweepPace.Value = speed;
-                var passes = new Dictionary<(int, int), (double Start, double Finish, int Frames)>();
+                var passes = new Dictionary<(int, int), (double Start, double Finish, int Frames, double RawStart, double RawEnd)>();
+                var previous = new Dictionary<(int, int), (double Time, double X)>();
                 var boxes = new Dictionary<GlyphRun, System.Windows.Rect>();
                 _player.Seek(TimeSpan.FromMilliseconds(5 * period - 380));
                 var watch = Stopwatch.StartNew();
@@ -161,11 +174,19 @@ public partial class MainWindow
                         double phase = Math.Clamp((text.HighlightPosition - word.StartMs) / word.DurationMs, 0, 1);
                         if (speed == 20 && Math.Abs(Math.Clamp(x, 0, 1) - phase) > .001)
                             throw new InvalidOperationException($"Uneven playback cue={which} word={j} {phase:F3} -> {x:F3}");
-                        if (x < .25) continue;
                         var key = (which, j);
-                        if (!passes.TryGetValue(key, out var pass)) pass = (now, 0, 0);
+                        bool hasPrior = previous.TryGetValue(key, out var prior);
+                        previous[key] = (now, x);
+                        if (x < .25) continue;
+                        if (!hasPrior) throw new InvalidOperationException($"Missing lead-in at cue={which} word={j}");
+                        if (!passes.TryGetValue(key, out var pass))
+                            pass = (Crossing(prior.Time, prior.X, now, x, .25), 0, 0, now, 0);
                         if (pass.Finish > 0) continue;
-                        passes[key] = (pass.Start, x >= .75 ? now : 0, pass.Frames + 1);
+                        // Still require a real sample inside the middle half. A
+                        // skipped stroke must not pass on interpolation alone.
+                        bool done = x >= .75;
+                        passes[key] = (pass.Start, done ? Crossing(prior.Time, prior.X, now, x, .75) : 0,
+                            pass.Frames + 1, pass.RawStart, done ? now : 0);
                     }
                 }
                 CompositionTarget.Rendering += Sample;
@@ -184,7 +205,7 @@ public partial class MainWindow
                     if (speed == 20 && Math.Abs(mean - duration*.5) > 24)
                         throw new InvalidOperationException($"Nonlinear playback {duration}ms centre25-75={mean:F1}ms");
                     Console.WriteLine($"LIVE full={full} speed={speed} word={duration}ms " +
-                        $"centre25-75={mean:F1}ms callbacks={spans.Average(p => p.Frames - 1):F1} n={spans.Length}");
+                        $"centre25-75={mean:F1}ms raw={spans.Average(p => p.RawEnd - p.RawStart):F1}ms callbacks={spans.Average(p => p.Frames - 1):F1} n={spans.Length}");
                 }
             }
             foreach (int cue in new[] { 5, 6, 7 })

@@ -21,7 +21,7 @@ public partial class MainWindow
     private void HeroActionRow_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!e.WidthChanged) return;
-        bool compact = e.NewSize.Width < 548;
+        bool compact = e.NewSize.Width < 586;
         Grid.SetRow(FilterSpace, compact ? 1 : 0);
         Grid.SetColumn(FilterSpace, compact ? 0 : 1);
         Grid.SetColumnSpan(FilterSpace, compact ? 2 : 1);
