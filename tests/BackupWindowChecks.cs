@@ -85,7 +85,8 @@ internal static class BackupWindowChecks
         activeView.SetValue(w, "pl_789");
         Call("ShowTrackView", list.Name, "test", null);
         Set("_openOwner", neKey); Set("_openPlaylist", list);
-        Call("ReplaceCurrentTracks", new List<TrackItem> { new() { Id = 1, Name = "A", Source = MusicSource.Netease }, new() { Id = 2, Name = "B", Source = MusicSource.Netease } }, false);
+        // Reflection does not supply the optional background refresh and scroll offset.
+        Call("ReplaceCurrentTracks", new List<TrackItem> { new() { Id = 1, Name = "A", Source = MusicSource.Netease }, new() { Id = 2, Name = "B", Source = MusicSource.Netease } }, false, false, 0d);
         Layout();
         Task Restore() => (Task)Call("RestoreBackupAsync", file, scope, (Func<bool>)(() => true))!;
         async Task Decide(bool yes)

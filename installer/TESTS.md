@@ -1,5 +1,13 @@
 # PureTune Ultra 验收清单
 
+### 测试输出与磁盘空间
+
+- 在仓库根目录运行 `.\tests\Test-RunCleanup.ps1`，检查成功、异常、提前返回、目录链接、手动改动和保留策略。该检查使用独立的临时文件夹。
+- 偏好设置、外观、字体、QQ 模拟界面、后台、桌面歌词、HDR、歌单备份及安装包验收中的播放器回归共用 `tests/Invoke-TestRun.ps1`。本地输出盘可用空间低于 2 GiB 时会在构建前停止。每次测试单独编译，沿用本机 NuGet 缓存，避免不同 WPF 测试入口混用程序集。
+- 正常返回或抛错后回收本次编译目录，保留预览、采样和诊断数据。失败时 `test-failure.log` 记录末尾 200 行输出和异常。每个输出位置的同类测试，成功与失败各保留最近两次。若同类同结果两次合计超过 128 MiB，则只留最新一次。
+- 要调试完整现场，可在上述测试或 `installer/verify.ps1` 后加 `-KeepArtifacts`，例如 `.\tests\Appearance\Test-Appearance.ps1 -KeepArtifacts`。这类目录需手动管理。解码器样本生成脚本也保留其明确输出的音频样本。
+- 只有同路径、同测试且带完成标记的输出参与轮换。新建或修改过文件、存在链接、未写入完成标记的目录会跳过。强制终止 PowerShell 时可能留下未完成的现场。不会定时扫描整盘或清除历史工作区。
+
 ### 12.7.6 导航与迷你播放栏
 
 - 运行 `tests/Appearance/Test-Appearance.ps1`，检查展开、分批加载中途进入、连续返回、窗口变宽、筛选恢复和播放栏的窄窗口及长时间显示。另运行 `tests/DesktopLyrics/Test-DesktopLyrics.ps1 -Locator`，检查重复曲目定位。
