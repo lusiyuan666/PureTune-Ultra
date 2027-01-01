@@ -93,11 +93,11 @@ public partial class MainWindow
     {
         if (FreeListenSettings == null || _isReallyExiting) return;
         bool qq = HasListenProfile(MusicSource.QQ), netease = HasListenProfile(MusicSource.Netease);
-        FreeListenSettings.Visibility = qq || netease ? Visibility.Visible : Visibility.Collapsed;
-        QqFreeListenRow.Visibility = qq ? Visibility.Visible : Visibility.Collapsed;
-        NeteaseFreeListenRow.Visibility = netease ? Visibility.Visible : Visibility.Collapsed;
-        NeteaseAutoCacheRow.Visibility = netease ? Visibility.Visible : Visibility.Collapsed;
-        QqAutoCacheRow.Visibility = qq ? Visibility.Visible : Visibility.Collapsed;
+        FreeListenSettings.Visibility = Visibility.Visible;
+        QqFreeListenRow.Visibility = QqAutoCacheRow.Visibility = Visibility.Visible;
+        NeteaseFreeListenRow.Visibility = NeteaseAutoCacheRow.Visibility = Visibility.Visible;
+        QqFreeListenRow.IsEnabled = QqAutoCacheRow.IsEnabled = qq;
+        NeteaseFreeListenRow.IsEnabled = NeteaseAutoCacheRow.IsEnabled = netease;
         NeteaseAutoCache.IsEnabled = _settings.SongCacheLimitMb != 0 && FreeListenEnabled(MusicSource.Netease);
         QqAutoCache.IsEnabled = _settings.SongCacheLimitMb != 0 && FreeListenEnabled(MusicSource.QQ);
         NeteaseAutoCache.IsChecked = AutoCacheEnabled(MusicSource.Netease);
@@ -106,7 +106,6 @@ public partial class MainWindow
         FreeListenCountdownBox.IsChecked = FreeListenCountdownBox.IsEnabled && _settings.ShowFreeListenCountdown;
         Paint(MusicSource.QQ, QqFreeListenOptions, QqMemberNotice);
         Paint(MusicSource.Netease, NeteaseFreeListenOptions, NeteaseMemberNotice);
-        FreeSnapshotPanel.Visibility = qq || netease ? Visibility.Visible : Visibility.Collapsed;
         UpdateFreeSnapshotUi();
         if (_snapshotIssues.Count > 0) QueueBadgeRefresh();
 

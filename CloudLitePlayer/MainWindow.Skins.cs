@@ -60,38 +60,17 @@ public partial class MainWindow
         ];
         foreach (var (name, profile) in profiles)
         {
-            var panel = new StackPanel();
+            var panel = new StackPanel { Orientation = Orientation.Horizontal };
             panel.Children.Add(new Image { Source = DrawSkin(profile, false, profile.Mode == "Light", false),
-                Stretch = Stretch.Uniform, Margin = new Thickness(3) });
-            panel.Children.Add(new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0,3,0,3), FontWeight=FontWeights.SemiBold });
-            var item = new Button { Style = (Style)FindResource("IconButtonStyle"), Content = panel, Tag = profile,
-                Padding = new Thickness(4), Margin = new Thickness(4), HorizontalContentAlignment=HorizontalAlignment.Stretch };
-            item.SetResourceReference(BackgroundProperty, "ThemeSurfaceBrush");
-            item.SetResourceReference(ForegroundProperty, "ThemeTextPrimary");
+                Stretch = Stretch.Uniform, Width = 84, VerticalAlignment = VerticalAlignment.Center });
+            panel.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(9,0,0,0) });
+            var item = new Button { Style = (Style)SettingsContent.FindResource("LookTile"),
+                Content = panel, Tag = profile, Padding = new Thickness(8,8,8,8) };
             System.Windows.Automation.AutomationProperties.SetName(item, name);
             item.Click += (_, _) => ChangeLook(profile);
             PresetTiles.Children.Add(item);
         }
-    }
-
-    private void BeginPanel(bool skins)
-    {
-        SkinBody.Visibility = skins ? Visibility.Visible : Visibility.Collapsed;
-        SettingsScroll.Visibility = skins ? Visibility.Collapsed : Visibility.Visible;
-        SettingsCard.Width = skins ? 610 : 568;
-        // Constrain to the available window height and the card's 700 DIP cap.
-        SettingsCard.VerticalAlignment = skins ? VerticalAlignment.Stretch : VerticalAlignment.Center;
-        PanelTitle.Text = skins ? "皮肤" : "偏好设置";
-        PanelSubtitle.Text = skins ? "主页与歌词页可独立设置" : "PureTune · 播放、显示、性能与账号";
-        if (!skins) return;
-        _skinPage = "Presets";
-        BuildPresetTiles();
-        _draftImage = _settings.WallpaperPath;
-        _skinDraft = Look;
-        _compareOriginal = false;
-        BeginAppearanceSession();
-        SkinScroll.ScrollToTop();
     }
 
     private void FinishSkinEdit(bool commit)
@@ -123,23 +102,10 @@ public partial class MainWindow
         CloseSettingsPanel();
     }
 
-    private void SkinTab_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: string tab }) return;
-        if (_skinPage == "Lyrics" && AppearanceProfile.Hex(Look.LyricsHighlight) &&
-            !String.Equals(LyricHex.Text.Trim(), Look.LyricsHighlight, StringComparison.OrdinalIgnoreCase) &&
-            !ApplyLyricInput()) return;
-        CancelWheelScroll(SkinScroll);
-        _skinPage = tab;
-        _compareOriginal = false;
-        SkinScroll.ScrollToTop();
-        SyncSkinPages(Look);
-    }
-
     private void CompareSkin_Click(object sender, RoutedEventArgs e)
     {
         _compareOriginal = !_compareOriginal;
-        RenderSkinPreview();
+        SyncSkinPages(Look);
     }
 
     private void SetLyricHex_Click(object sender, RoutedEventArgs e) => ApplyLyricInput();
@@ -166,24 +132,24 @@ public partial class MainWindow
 
     private void SyncSkinPages(AppearanceProfile p)
     {
-        foreach (Button b in SkinTabs.Children)
-        {
-            bool active = (string)b.Tag == _skinPage;
-            b.Background = active ? (Brush)FindResource("ThemeSurfaceBrush") : Brushes.Transparent;
-            b.Foreground = (Brush)FindResource(active ? "ThemeTextPrimary" : "ThemeTextSecondary");
-            b.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
-        }
+        var preview = _compareOriginal ? _lookBefore.Profile : p;
+        bool lyrics = _skinPage == "Lyrics";
+        SkinPreview.Width = lyrics ? 480 : 304;
+        PreviewDetails.Visibility = lyrics ? Visibility.Collapsed : Visibility.Visible;
+        var paletteName = UpdateThemeCardHighlights();
+        string? selected = null;
         foreach (Button tile in PresetTiles.Children)
         {
-            if (tile.Content is StackPanel panel && panel.Children[1] is TextBlock caption)
-                caption.SetResourceReference(ForegroundProperty, Equals(tile.Tag, p) ? "ThemeAccentBrush" : "ThemeTextPrimary");
+            bool match = Equals(tile.Tag, preview);
+            MarkLookTile(tile, match);
+            if (match) selected = System.Windows.Automation.AutomationProperties.GetName(tile);
         }
-        PresetTiles.Visibility = _skinPage == "Presets" ? Visibility.Visible : Visibility.Collapsed;
-        SkinHomeOptions.Visibility = _skinPage == "Home" ? Visibility.Visible : Visibility.Collapsed;
-        SkinLyricsOptions.Visibility = _skinPage == "Lyrics" ? Visibility.Visible : Visibility.Collapsed;
-        SkinGlassOptions.Visibility = _skinPage == "Glass" ? Visibility.Visible : Visibility.Collapsed;
-        SkinLibraryOptions.Visibility = _skinPage == "Library" ? Visibility.Visible : Visibility.Collapsed;
-        LyricPicker.Visibility = AppearanceProfile.Hex(p.LyricsHighlight) ? Visibility.Visible : Visibility.Collapsed;
+        PreviewTitle.Text = _compareOriginal ? "原来的外观" : _skinPage == "Theme" ? paletteName ?? "自定义配色"
+            : _skinPage == "Library" ? selected ?? "自定义搭配" : "当前预览";
+        CurrentThemeText.Text = (preview.Mode == "System" ? "跟随系统" : preview.Mode == "Light" ? "浅色" : preview.Graphite ? "石墨深灰" : "深色") +
+            "  ·  " + (preview.Accent == "Cover" ? "强调色随封面" : preview.Accent) + "  ·  " +
+            (preview.Background switch { "Solid" => "纯色", "Flow" => "流光沉浸", "Diffuse" => "主色弥散", "Artwork" => "封面模糊", _ => "本地图片" });
+        LyricPicker.IsEnabled = AppearanceProfile.Hex(p.LyricsHighlight);
         LyricHex.Text = p.CustomLyricColor;
         foreach (Button b in LyricSwatches.Children)
             if (b.Content is Border swatch)
@@ -242,7 +208,7 @@ public partial class MainWindow
                 var rect = new Rect(x,y,side,side);
                 dc.PushClip(new RectangleGeometry(rect,10,10));
                 if (variant == 0 && _lastCoverSourceForGlass is { } art)
-                    dc.DrawImage(art, rect);
+                    dc.DrawRectangle(new ImageBrush(art) { Stretch = Stretch.UniformToFill }, null, rect);
                 else
                 {
                     dc.PushTransform(new MatrixTransform(side/100,0,0,side/100,x,y));
@@ -311,10 +277,19 @@ public partial class MainWindow
                 void Glass(Rect r, int radius) => dc.DrawRoundedRectangle(pane,edge,r,radius,radius);
                 if (glass)
                 {
-                    Block(baseColor,0,0,width,height,0);
-                    dc.DrawEllipse(FreezeBrush(sunset),null,new Point(178,60),53,53);
-                    dc.DrawGeometry(FreezeBrush(cover),null,Geometry.Parse("M0,73 L116,41 204,102 379,35 503,77 556,44 556,160 0,160 Z"));
-                    dc.DrawGeometry(FreezeBrush(sea),null,Geometry.Parse("M0,109 L154,86 256,134 396,80 556,113 556,160 0,160 Z"));
+                    var violet = Mix(Color.FromRgb(124,99,172),cover,.28);
+                    var sky = new LinearGradientBrush(violet,sunset,78);
+                    sky.GradientStops.Insert(1, new GradientStop(Mix(violet, sunset, .58), .52));
+                    dc.DrawRectangle(sky,null,surface);
+                    dc.DrawEllipse(new RadialGradientBrush(WithAlpha(sunset,210),WithAlpha(sunset,0)),
+                        null,new Point(472,62),120,110);
+                    dc.DrawEllipse(Brushes.Cornsilk,null,new Point(472,58),18,18);
+                    dc.DrawGeometry(FreezeBrush(Mix(violet,sunset,.38)),null,
+                        Geometry.Parse("M0,64 Q66,34 143,89 T353,86 Q404,40 454,79 T556,58 V160 H0 Z"));
+                    dc.DrawGeometry(new LinearGradientBrush(violet,sea,18),null,
+                        Geometry.Parse("M0,85 C104,34 160,154 293,95 S421,136 556,76 V160 H0 Z"));
+                    dc.DrawGeometry(FreezeBrush(WithAlpha(sea,185)),null,
+                        Geometry.Parse("M0,132 Q106,84 256,128 T556,98 V160 H0 Z"));
                     Glass(new Rect(105,28,346,99),22);
                     Picture(121,41,73,0);
                     Block(text,218,49,105,10);
@@ -325,16 +300,15 @@ public partial class MainWindow
                 else
                 {
                     Glass(new Rect(12,11,126,133),13);
-                    Block(accent,25,24,16,16);
-                    Block(text,49,28,53,7);
+                    Block(text,27,28,70,7);
                     for(int i=0;i<4;i++)
                     {
                         var c = i==0 ? accent : WithAlpha(text,116);
                         Block(c,27,54+21*i,9,9,5);
                         Block(c,46,56+21*i, i%2==0 ? 49 : 68,5);
                     }
-                    Block(text,163,18,94,9);
-                    for(int i=0;i<4;i++) Picture(163+i*97,36,79,i%3);
+                    Block(text,163,10,94,8);
+                    for(int i=0;i<4;i++) Picture(163+i*97,25,73,i%3);
                     Glass(new Rect(178,104,337,37),18);
                     dc.DrawGeometry(FreezeBrush(text),null,Geometry.Parse("M203,116 L213,122 203,128 Z M231,116 L241,122 231,128 Z"));
                     Block(WithAlpha(text,40),258,121,191,4);

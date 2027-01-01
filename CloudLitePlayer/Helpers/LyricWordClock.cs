@@ -16,6 +16,16 @@ public sealed class LyricWordClock
         RestingStop.Color = RestingBrush.Color = color;
     }
 
+    internal static double ResolveSpeed(double? percent, int oldIndex) =>
+        percent is >= 20 and <= 170 ? percent.Value : oldIndex switch { 0 => 80, 2 => 124, 3 => 168, _ => 100 };
+
+    internal double SweepPace { get; private set; } = 100;
+    internal void SetPace(double value)
+    {
+        SweepPace = value;
+        _target?.ShowPosition(Position);
+    }
+
     internal KaraokeText.Prepared? Next { get; set; }
     private KaraokeText? _target;
     private bool _running, _subscribed;
@@ -42,8 +52,8 @@ public sealed class LyricWordClock
         _lastSample = milliseconds;
         _anchor = playing ? Stopwatch.GetTimestamp() : 0;
         _running = playing && !stalled;
+        if (!_running || Math.Abs(error) >= 35 || !_subscribed) _target?.ShowPosition(_position);
         UpdateSubscription();
-        if (!_running || Math.Abs(error) >= 35) _target?.ShowPosition(_position);
     }
 
     internal void Stop()
@@ -70,7 +80,7 @@ public sealed class LyricWordClock
 
     private void UpdateSubscription()
     {
-        bool needed = _target != null && _running;
+        bool needed = _target is { NeedsFrames: true } && _running;
         if (_subscribed == needed) return;
         _subscribed = needed;
         if (needed) CompositionTarget.Rendering += Render;
@@ -119,5 +129,6 @@ public sealed class LyricWordClock
         _rendered = stamp;
         if (_measure) MeasureTick();
         _target?.ShowPosition(Position);
+        if (_target is { NeedsFrames: false }) UpdateSubscription();
     }
 }

@@ -61,7 +61,7 @@ public partial class MainWindow
             {
                 Interlocked.Exchange(ref _pendingBadgeRefresh, 0);
                 RefreshOfflineBadges();
-                if (SettingsOverlay.IsVisible && _skinDraft == null) UpdateFreeSnapshotUi();
+                if (SettingsOverlay.IsVisible) UpdateFreeSnapshotUi();
             }
             else _ = DispatchBatchBadgesAsync();
         }, DispatcherPriority.Background);
@@ -308,6 +308,15 @@ public partial class MainWindow
     {
         if (_isReallyExiting || QqSnapshotStatus == null) return;
         var owners = SnapshotSettingsOwners();
+        bool needsNet = owners.Netease == "guest", needsQq = owners.Qq == "guest";
+        SnapshotLoginHint.Visibility = needsNet || needsQq ? Visibility.Visible : Visibility.Collapsed;
+        SnapshotLoginText.Text = (needsNet, needsQq) switch
+        {
+            (true, true) => "登录网易云音乐或 QQ 音乐，即可设置免费听提醒和缓存快照。",
+            (true, false) => "登录网易云音乐后即可设置该账号的免费听提醒和缓存快照。",
+            (false, true) => "登录 QQ 音乐后即可设置该账号的免费听提醒和缓存快照。",
+            _ => ""
+        };
         Render(MusicSource.Netease, NeteaseSnapshotCard, NeteaseSnapshotAutoBox, NeteaseSnapshotStatus,
             NeteaseSnapshotStart, NeteaseSnapshotView, NeteaseSnapshotClear, NeteaseSnapshotLimit, NeteaseSnapshotApply);
         Render(MusicSource.QQ, QqSnapshotCard, QqSnapshotAutoBox, QqSnapshotStatus,
@@ -347,6 +356,7 @@ public partial class MainWindow
             view.IsEnabled = clear.IsEnabled = available && usage.Count > 0;
             clear.Content = ClearPending(source, owner, owner, usage) ? "确认清理" : "清理";
             string summary = $"当前账号 · {UsageLabel(usage)}";
+            if (usage.Bytes >= mb * 1048576L) summary += " · 已达上限，暂停新增";
             if (!_freeSnapshots.IsAvailable) status.Text = FreeSnapshotStore.UnavailableMessage;
             else if (clearing) status.Text = "正在清理所选账号的快照…";
             else if (!_freeSnapshots.Ready.IsCompleted) status.Text = "正在读取本地索引…";
@@ -643,8 +653,13 @@ public partial class MainWindow
             int limit = _settings.SnapshotLimit(source);
             var scope = OfflineOwners.Only(source, owner);
             await _freeSnapshots.Ready.WaitAsync(ct);
-            if (_freeSnapshots.UsageFor(scope).Bytes > limit * 1048576L)
-                await Task.Run(() => _freeSnapshots.PruneAsync(limit, scope, ct), ct);
+            if (_freeSnapshots.UsageFor(scope).Bytes >= limit * 1048576L)
+            {
+                run.Collecting = false;
+                run.CompletedNormally = true;
+                run.Full++;
+                return;
+            }
             var seen = run.Seen;
             var seed = run.ExplicitTargets ?? CollectFreeSnapshotSeed(source, trigger);
             await ProcessFreeSnapshotBatchAsync(run, seed, seen, limit, ct);
@@ -853,7 +868,7 @@ public partial class MainWindow
         var parts = new List<string> { $"新增 {run.Added}", $"已有 {run.Existing}" };
         if (run.Unavailable > 0)
             parts.Add($"未获完整原曲 {run.Unavailable}{FreeSnapshotUnavailableDetail(run)}");
-        if (run.Full > 0) parts.Add($"空间不足 {run.Full}");
+        if (run.Full > 0) parts.Add($"空间不足 {run.Full}，已有快照已保留");
         if (run.Failed > 0) parts.Add($"失败 {run.Failed}");
         if (run.Completed < run.Total) parts.Add($"未完成 {run.Total - run.Completed}");
         return $"{(run.Automatic ? "自动" : "")}{SnapshotBrand(run.Source)}权益期快照：{string.Join(" · ", parts)}";

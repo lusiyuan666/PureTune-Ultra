@@ -21,6 +21,14 @@ public sealed class LyricItems : ItemsControl
             row.Margin = PaddingFor(item);
     }
 
+    protected override void ClearContainerForItemOverride(DependencyObject element, object item)
+    {
+        // Never transfer a previous row's in-flight wave to a new line.
+        if (element is FrameworkElement row)
+            row.ClearValue(RenderTransformProperty);
+        base.ClearContainerForItemOverride(element, item);
+    }
+
     internal void SetViewport(double height)
     {
         if (height < 1 || Math.Abs(_viewport - height) < 0.1) return;

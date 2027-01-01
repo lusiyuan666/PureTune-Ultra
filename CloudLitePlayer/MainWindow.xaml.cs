@@ -233,7 +233,7 @@ public partial class MainWindow : Window
         _lowDpiText = lowDpi;
         if (_isSettingsOpen)
         {
-            PreparePreferenceCards(_skinDraft == null ? SettingsScroll : SkinScroll);
+            PreparePreferenceCards(CurrentPreferenceScroll);
             SyncPreferenceCache();
         }
         ApplyPlayerFonts();
@@ -580,6 +580,9 @@ public partial class MainWindow : Window
         DirectOnce.IsEnabled = !ReadFallback.Enabled;
         ReadFallback.ProxyFailure += OnProxyFailure;
         RefreshSweepChoice();
+        SweepPace.Value = LyricWordClock.ResolveSpeed(_settings.LyricSweepSpeedPercent, _settings.LyricSweepPace);
+        _wordClock.SetPace(SweepPace.Value);
+        PrefCue.SelectedIndex = _settings.WaitForNextLyric ? 1 : 0;
         SweepMode.SelectedIndex = _settings.LineLyrics ? 2 : _settings.EstimateLyricSweep ? 0 : 1;
         SyncLyricBlurStrength();
         InitializeHdrSettings();
@@ -595,7 +598,7 @@ public partial class MainWindow : Window
         if (ChkAutoHideCoverFocus != null)
             ChkAutoHideCoverFocus.IsChecked = _settings.AutoHideOnCoverFocusPage;
         if (AutoHideSubPanel != null)
-            AutoHideSubPanel.Visibility = _settings.AutoHideImmersiveControls ? Visibility.Visible : Visibility.Collapsed;
+            AutoHideSubPanel.IsEnabled = _settings.AutoHideImmersiveControls;
         if (ChkGlobalHotkeys != null)
             ChkGlobalHotkeys.IsChecked = _settings.EnableGlobalHotkeys;
         UpdateGlobalHotkeyVisuals();
@@ -6267,7 +6270,8 @@ public partial class MainWindow : Window
         if (mode == 2)
             lines = lines.Select(l => new LyricLine
             {
-                Time = l.Time, Text = l.Text, IsCredit = l.IsCredit, Translation = l.Translation, Romanization = l.Romanization,
+                Time = l.Time, VocalStart = l.VocalStart, VocalEnd = l.VocalEnd,
+                Text = l.Text, IsCredit = l.IsCredit, Translation = l.Translation, Romanization = l.Romanization,
                 ShowTranslation = l.ShowTranslation, ShowRomanization = l.ShowRomanization
             }).ToList();
         return LyricSweep.Create(lines, durationMs, mode == 0);
@@ -6286,6 +6290,16 @@ public partial class MainWindow : Window
         DiagnosticLogger.Info("Lyrics", $"rows={_lyrics.Count} timed={timed} estimated={_usingEstimatedSweep}");
     }
 
+    private void SweepPace_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_initializingSettings) return;
+        _settings.LyricSweepSpeedPercent = e.NewValue;
+        _wordClock.SetPace(e.NewValue);
+        ScheduleSliderSave();
+    }
+
+    private void ResetSweepPace_Click(object sender, RoutedEventArgs e) => SweepPace.Value = 100;
+
     private void EstimateLyricSweep_Changed(object sender, RoutedEventArgs e)
     {
         if (_initializingSettings) return;
@@ -6303,6 +6317,7 @@ public partial class MainWindow : Window
 
     private void RefreshSweepChoice()
     {
+        if (_isSettingsOpen) SyncSongPreferences();
         SweepButton.Content = (EffectiveSweepMode switch { 2 => "逐行", 1 => "逐字", _ => "自动" }) + " ⌄";
         SweepButton.ToolTip = (SongSweepMode < 0 ? "跟随全局 · " : "本曲 · ") + SweepLabel(EffectiveSweepMode);
         SweepButton.IsEnabled = _lyricTimingTrackKey != null;
@@ -6789,6 +6804,15 @@ public partial class MainWindow : Window
 
         _wordClock.Sync((pos - _lyricOffset).TotalMilliseconds, CanFollowLyrics);
         int newIndex = FindActiveLyric(pos);
+        // Seeking inside a rest can change the ink without moving the row.
+        // Timed glyphs already gate themselves on their individual timestamps.
+        if (newIndex >= 0 && _lyrics[newIndex] is { Words.Count: 0 } row)
+        {
+            var onset = WholeLineOnset(row);
+            row.FadeInMs = newIndex + 1 < _lyrics.Count
+                ? Math.Clamp((LyricCueTime(newIndex + 1) - onset).TotalMilliseconds * .42, 1, 260) : 260;
+            row.WaitForStart(pos < onset);
+        }
         ScheduleLyricCheck(pos, newIndex);
         bool fromBrowse = seeking && _browsingLyrics;
         if (fromBrowse) EndLyricBrowse(recenter: false);
@@ -6822,7 +6846,7 @@ public partial class MainWindow : Window
                     text.Prepare();
                     if (_hdrRenderer != null && !_browsingLyrics && _wordClock.Next?.Layout == text.HighlightLayout)
                     {
-                        try { _hdrRenderer.PrepareNext(_wordClock.Next); }
+                        try { _hdrRenderer.PrepareNext(_wordClock.Next, text); }
                         catch (Exception error) { DiagnosticLogger.Warn("HDR", $"Skipping next mask: {error.GetType().Name}"); }
                     }
                 }
@@ -6835,9 +6859,7 @@ public partial class MainWindow : Window
         if ((uint)index >= (uint)_lyrics.Count || !_isLyricsViewOpen || _isCoverFocusMode) return;
         if (PlaybackVisualsSuspended || !LyricsScrollViewer.IsVisible || !_lyricsBound || index >= LyricsItemsControl.Items.Count) return;
         CancelWheelScroll(LyricsScrollViewer);
-        double nextCueMs = index + 1 < _lyrics.Count
-            ? (_lyrics[index + 1].Time - _lyrics[index].Time).TotalMilliseconds
-            : double.PositiveInfinity;
+        double nextCueMs = LyricFocusSpanMs(index);
         int maxDuration = (int)Math.Clamp(nextCueMs * 0.74, 150, 620);
         if (_initialLyricPlacement)
         {
@@ -6856,6 +6878,10 @@ public partial class MainWindow : Window
             if (!LyricsScrollViewer.IsLoaded) return;
             InterruptLyricFollow();
             _lyricRows.BringIndexIntoViewPublic(index);
+            // A recycled container can already report the preceding line's
+            // nonzero height. Resolve the new wrap, margins and pixel offset
+            // before computing the jump. Normal adjacent cues never force layout.
+            LyricsScrollViewer.UpdateLayout();
             if (LyricsItemsControl.ItemContainerGenerator.ContainerFromIndex(index) is not FrameworkElement { ActualHeight: > 0 })
             {
                 // Only retry once after layout. A collapsed view or an empty cue cannot start a dispatcher loop.
@@ -8030,24 +8056,29 @@ public partial class MainWindow : Window
     }
 
     private bool _syncingVolume;
-    private DispatcherTimer? _volumeSaveTimer;
+    private DispatcherTimer? _sliderSaveTimer;
 
     private void ScheduleSaveVolume()
     {
         if (_initializingSettings) return;
         _settings.Volume = Math.Clamp(_player.Volume, 0.0, 1.0);
         _settings.IsMuted = _player.IsMuted;
-        if (_volumeSaveTimer == null)
+        ScheduleSliderSave();
+    }
+
+    private void ScheduleSliderSave()
+    {
+        if (_sliderSaveTimer == null)
         {
-            _volumeSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-            _volumeSaveTimer.Tick += (_, _) =>
+            _sliderSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            _sliderSaveTimer.Tick += (_, _) =>
             {
-                _volumeSaveTimer.Stop();
+                _sliderSaveTimer.Stop();
                 AppSettingsService.SaveAsync(_settings);
             };
         }
-        _volumeSaveTimer.Stop();
-        _volumeSaveTimer.Start();
+        _sliderSaveTimer.Stop();
+        _sliderSaveTimer.Start();
     }
 
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -8102,7 +8133,7 @@ public partial class MainWindow : Window
         ShowTransientVolumeBadge();
 
         // 点静音立即落盘（不等 600ms 防抖）
-        _volumeSaveTimer?.Stop();
+        _sliderSaveTimer?.Stop();
         _settings.Volume = Math.Clamp(_player.Volume, 0.0, 1.0);
         _settings.IsMuted = _player.IsMuted;
         AppSettingsService.SaveAsync(_settings);
@@ -9636,7 +9667,12 @@ public partial class MainWindow : Window
         QueueShade.Background = FreezeBrush(Color.FromArgb(off ? (byte)72 : (byte)36, 6, 6, 12));
         QueuePanel.BorderBrush = rim;
         QueueScene.Visual = !off && QueueOverlay.IsVisible ? MainViewportLayer : null;
-        SettingsGlassTint.Background = light ? Tint(67, 94) : Tint(98, 128);
+        // Keep the glass visible, but protect contrast when the backdrop is
+        // still showing a bright frame during a dark-theme preview.
+        var sheet = light ? Tint(67, 94) : Tint(98, 128);
+        int minOpacity = light ? 150 : 176;
+        SettingsGlassTint.Background = sheet.Color.A < minOpacity
+            ? FreezeBrush(WithAlpha(sheet.Color, minOpacity)) : sheet;
         PlayerPillShadowEffect.Opacity = light ? 0.12 : 0.26;
         PlayerPillShadowEffect.Color = Colors.Black;
         if (!off) UpdateGlassBackdropRects();
@@ -9916,9 +9952,11 @@ public partial class MainWindow : Window
     private void PreparePreferenceCards(ScrollViewer viewer)
     {
         if (viewer.Content is not PanningScrollPresenter { Child: StackPanel sections }) return;
-        foreach (FrameworkElement card in sections.Children)
+        // The scroll presenter now hosts pages. Cache only their individual cards.
+        foreach (StackPanel page in sections.Children.OfType<StackPanel>())
+        foreach (Border card in page.Children.OfType<Border>())
         {
-            if (card is TextBlock) continue;
+            if (page.Tag is "Storage" or "Snapshots" or "Speed" or "Fonts" or "Library") continue;
             if (card.CacheMode is BitmapCache cache && cache.EnableClearType == !_lowDpiText) continue;
             card.CacheMode = new BitmapCache { EnableClearType = !_lowDpiText };
         }
@@ -9929,14 +9967,11 @@ public partial class MainWindow : Window
         if (_isSettingsOpen)
             return;
         ClosePlayerFlyouts();
-        bool skins = ReferenceEquals(sender, SkinBtn);
-        if (!skins) ShowPresentationStatus();
         LeaveDesktopEditor();
-        BeginPanel(skins);
-        PreparePreferenceCards(skins ? SkinScroll : SettingsScroll);
         _isSettingsOpen = true;
+        BeginPanel();
         RenderFreeListen();
-        SyncPreferenceCache();
+        RefreshSettingsDynamicInfo();
 
         FontChooser.Visibility = Visibility.Collapsed;
         SettingsCard.IsHitTestVisible = true;
@@ -9948,20 +9983,6 @@ public partial class MainWindow : Window
         SettingsCardTranslate.BeginAnimation(TranslateTransform.YProperty,
             new DoubleAnimation(18.0, 0.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = SharedEaseOutQuart });
 
-        if (skins) return;
-        _ = RefreshStartupRegistrationStatusAsync();
-        _ = RefreshOutputDevicesAsync();
-        RefreshOrderHint();
-        UpdateSongStorageOptions();
-        _ = UpdateSongCacheAsync();
-        RefreshSettingsDynamicInfo();
-        // 延迟到首帧动画启动后再读进程内存与磁盘缓存快照，避免阻塞首帧掉帧
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-        {
-            RefreshProfile();
-            SyncUsageMeter();
-            RefreshLiveDiskCacheLabel();
-        });
     }
 
     private int _startupStatusRequest;
@@ -9969,7 +9990,7 @@ public partial class MainWindow : Window
     {
         var request = ++_startupStatusRequest;
         var status = await Task.Run(_startupRegistration.ReadStatus);
-        if (request == _startupStatusRequest && _isSettingsOpen && _skinDraft == null)
+        if (request == _startupStatusRequest && _isSettingsOpen)
             ApplyStartupRegistrationStatus(status);
     }
 
@@ -10026,6 +10047,9 @@ public partial class MainWindow : Window
     private void CloseSettingsPanel()
     {
         if (!_isSettingsOpen) return;
+        RememberPreference();
+        ++_preferenceVisit;
+        LyricsMatchPopup.IsOpen = false;
         // The backdrop stays up while the card fades, but the old controls must
         // not receive a second click or keep listening for a global shortcut.
         SettingsCard.IsHitTestVisible = false;
@@ -10085,27 +10109,26 @@ public partial class MainWindow : Window
         ChangeLook(Look with { Mode = p.Mode, Accent = p.Accent, Graphite = p.Graphite, Background = p.Background, Motion = p.Background == "Flow" || Look.Motion });
     }
 
-    private void UpdateThemeCardHighlights()
+    private string? UpdateThemeCardHighlights()
     {
-        if (ThemeCardPorcelain == null) return;
-        var accent = Application.Current.Resources["ThemeAccentBrush"] as Brush ?? BrushNeteaseRed;
-        var border = Application.Current.Resources["ThemeBorderBrush"] as Brush ?? BrushGlassPillOffBorder;
-
-        (Button Btn, string Key)[] cards =
-        [
-            (ThemeCardPorcelain, "Porcelain"),
-            (ThemeCardRosePaper, "RosePaper"),
-            (ThemeCardDynamicLight, "DynamicLight"),
-            (ThemeCardCarbon, "Carbon"),
-            (ThemeCardPureBlack, "PureBlack"),
-            (ThemeCardDynamic, "Dynamic")
-        ];
-        foreach (var (btn, key) in cards)
+        if (ThemeCardPorcelain == null) return null;
+        string? name = null;
+        var key = MatchTheme(_compareOriginal ? _lookBefore.Profile : Look);
+        foreach (var card in new[] { ThemeCardRosePaper, ThemeCardPorcelain, ThemeCardCarbon,
+                                     ThemeCardPureBlack, ThemeCardDynamic, ThemeCardDynamicLight })
         {
-            bool active = string.Equals(_settings.ThemePreset, key, StringComparison.OrdinalIgnoreCase);
-            btn.BorderBrush = active ? accent : border;
-            btn.BorderThickness = active ? new Thickness(1.8) : new Thickness(1.0);
+            bool match = Equals(card.Tag, key);
+            MarkLookTile(card, match);
+            if (match) name = System.Windows.Automation.AutomationProperties.GetName(card);
         }
+        return name;
+    }
+
+    private static void MarkLookTile(Button button, bool active)
+    {
+        button.SetResourceReference(Control.BorderBrushProperty, active ? "ThemeAccentBrush" : "ThemeBorderBrush");
+        button.BorderThickness = new Thickness(active ? 2 : 0);
+        System.Windows.Automation.AutomationProperties.SetItemStatus(button, active ? "已选中" : "");
     }
 
     private void UpdateFadePresetVisuals()
@@ -10320,7 +10343,7 @@ public partial class MainWindow : Window
         if (ChkAutoHideCoverFocus != null)
             _settings.AutoHideOnCoverFocusPage = ChkAutoHideCoverFocus.IsChecked == true;
         if (AutoHideSubPanel != null)
-            AutoHideSubPanel.Visibility = _settings.AutoHideImmersiveControls ? Visibility.Visible : Visibility.Collapsed;
+            AutoHideSubPanel.IsEnabled = _settings.AutoHideImmersiveControls;
         SyncImmersiveAutoHideTimer();
         _settings.EnableLyricBlur = ChkLyricBlur.IsChecked == true;
         if (ChkCoverRhythm != null)
@@ -10626,7 +10649,7 @@ public partial class MainWindow : Window
 
         try
         {
-            _volumeSaveTimer?.Stop();
+            _sliderSaveTimer?.Stop();
             _settings.Volume = Math.Clamp(_player.Volume, 0.0, 1.0);
             _settings.IsMuted = _player.IsMuted;
             SaveLastPlaybackState(saveToDisk: false);
@@ -11516,11 +11539,9 @@ public partial class MainWindow : Window
     private void UpdateGlobalHotkeyVisuals()
     {
         if (GlobalHotkeysPanel != null)
-            GlobalHotkeysPanel.Visibility = _settings.EnableGlobalHotkeys ? Visibility.Visible : Visibility.Collapsed;
+            GlobalHotkeysPanel.IsEnabled = _settings.EnableGlobalHotkeys;
 
         var accent = Application.Current.Resources["ThemeAccentBrush"] as Brush ?? BrushNeteaseRed;
-        var normalBg = Application.Current.Resources["ThemeSurfaceBrush"] as Brush ?? Brushes.Transparent;
-        var normalFg = Application.Current.Resources["ThemeTextPrimary"] as Brush ?? Brushes.White;
 
         void StyleBtn(Button? btn, HotkeyAction act, string combo)
         {
@@ -11530,8 +11551,10 @@ public partial class MainWindow : Window
             btn.Content = rec
                 ? "请按下组合键... (Esc取消)"
                 : (conflict ? $"{GlobalHotkeyService.FormatDisplay(combo)} · 被占用" : GlobalHotkeyService.FormatDisplay(combo));
-            btn.Background = rec ? accent : normalBg;
-            btn.Foreground = rec ? Brushes.White : (conflict ? BrushNeteaseRed : normalFg);
+            if (rec) btn.Background = accent;
+            else btn.SetResourceReference(BackgroundProperty, "ThemeSurfaceBrush");
+            if (rec || conflict) btn.Foreground = rec ? Brushes.White : BrushNeteaseRed;
+            else btn.SetResourceReference(ForegroundProperty, "ThemeTextPrimary");
         }
 
         StyleBtn(HotkeyBtnPlayPause, HotkeyAction.PlayPause, _settings.HotkeyPlayPause);
@@ -11678,6 +11701,13 @@ public partial class MainWindow : Window
         }
 
         // 输入框内打字时不拦截快捷键（Esc 除外）
+        if (_isSettingsOpen && !LoginOverlay.IsVisible && e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            PreferenceSearch.Focus();
+            PreferenceSearch.SelectAll();
+            e.Handled = true;
+            return;
+        }
         bool isTyping = Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase;
 
         if (e.Key == Key.Escape)
@@ -11690,7 +11720,9 @@ public partial class MainWindow : Window
             }
             if (SettingsOverlay.Visibility == Visibility.Visible)
             {
-                if (FontChooser.Visibility == Visibility.Visible)
+                if (PreferenceSearch.Text.Length > 0) ClearPreferenceQuery(sender, e);
+                else if (Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true }) return;
+                else if (FontChooser.Visibility == Visibility.Visible)
                     FontChooser.Visibility = Visibility.Collapsed;
                 else if (DesktopEditorHost.Content != null)
                 {

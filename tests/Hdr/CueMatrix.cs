@@ -7,6 +7,42 @@ namespace CloudLitePlayer;
 
 public partial class MainWindow
 {
+    private void CheckVocalBoundaries()
+    {
+        var saved = _lyrics;
+        var offset = _lyricOffset;
+        static TimeSpan Ms(int n) => TimeSpan.FromMilliseconds(n);
+        try
+        {
+            // A held note ends later than the last listed token, then a long rest.
+            // The next pair overlaps. The last two plain lines are only 50 ms apart.
+            List<LyricLine> source =
+            [
+                new() { Time = Ms(1000), Text = "AB", Words = [new(0,1,1000,1800), new(1,1,1800,300)] },
+                new() { Time = Ms(8500), Text = "C", Words = [new(0,1,8600,1800)] },
+                new() { Time = Ms(9900), Text = "D" },
+                new() { Time = Ms(9950), Text = "E" },
+                new() { Time = Ms(12000), Text = "F" }
+            ];
+            foreach (int mode in new[] { 1, 2 })
+            foreach (int delay in new[] { -240, 0, 370 })
+            {
+                _lyrics = BuildSweep(source, 14000, mode);
+                _lyricOffset = Ms(delay);
+                if (WholeLineOnset(_lyrics[1]) != Ms(8600 + delay))
+                    throw new InvalidOperationException("Delayed vocal onset was lost");
+                foreach (var (time, expected) in new[] { (2799,0), (2800,1), (8499,1), (8500,1),
+                    (9899,1), (9900,2), (9949,2), (9950,3), (11879,3), (11880,4), (5200,1), (1900,0) })
+                    if (FindActiveLyric(Ms(time + delay)) != expected)
+                        throw new InvalidOperationException($"Bad handoff at {time}ms, mode={mode}, offset={delay}");
+                if (FindActiveLyric(Ms(5000 + delay), _lyrics) != 0)
+                    throw new InvalidOperationException("Desktop single line moved during a long rest");
+            }
+            Console.WriteLine("PASS exact end, long rest, overlap, short cues, offsets, rewind and desktop isolation");
+        }
+        finally { _lyrics = saved; _lyricOffset = offset; }
+    }
+
     // No wall-clock audio, media session, profile or network. Drive the same clock, mode
     // rebuild and render paths as the player, including when the mixer reports a seek.
     private async Task CheckCueMatrixAsync(bool hdr, Func<int,KaraokeText> row, Func<KaraokeText,int> ink)
@@ -40,11 +76,13 @@ public partial class MainWindow
         {
             float prior = 0;
             int exitLine = -1, exitWord = -1, entry = -1;
-            for (int i = 0; i <= hz; i++)
+            for (int i = 0; i <= hz + (hz + 9) / 10; i++)
             {
                 double ms = i * 1000d / hz;
-                var gain = HdrHighlights.LineLight(1000-ms, ms/600);
-                var word = HdrHighlights.TimedLight(1000-ms);
+                var gain = HdrHighlights.LineLight(1000-ms, KaraokeText.FadeLevel(ms,260));
+                var word = HdrHighlights.TimedLight(ms, TimeSpan.FromSeconds(1));
+                Require(ms <= 1000 ? word == 1 : ms < 1100 ? word > 0 && word < 1 : word == 0,
+                    "premature or late timed release");
                 Require(gain is >= 0 and <= 1 && word is >= 0 and <= 1, "invalid gain");
                 if (gain > 0 && entry < 0) entry = i;
                 if (ms > 300 && gain < 1 && exitLine < 0) exitLine = i;
@@ -52,12 +90,13 @@ public partial class MainWindow
                 Require(ms < 800 ? gain >= prior : gain <= prior, "gain reversal");
                 prior = gain;
             }
-            Require(entry == 1 && exitLine == hz*84/100+1 && exitWord == hz*90/100+1 &&
-                prior == 0 && HdrHighlights.TimedLight(0) == 0, "fade boundaries");
+            Require(entry == 1 && exitLine == hz*84/100+1 && exitWord == hz+1 &&
+                prior == 0, "fade boundaries");
             Console.WriteLine($"PASS synthetic {hz}Hz entry={entry} lineFade={exitLine} wordFade={exitWord}");
         }
         var native = Lines(true);
         Require(ReferenceEquals(BuildSweep(native, 6*period, 0), native), "estimates displaced original timings");
+        CheckVocalBoundaries();
         int total = 0;
         try
         {
@@ -78,7 +117,7 @@ public partial class MainWindow
                         _rawSweep = raw;
                         if (SweepMode.SelectedIndex == test.Mode) RebuildSweep();
                         else SweepMode.SelectedIndex = test.Mode;
-                        Frame(start-600, true);
+                        Frame(period+1000, true);
                         await Task.Delay(hdr ? 550 : 150);
                         Require(EffectiveAnimationFps == hz && _activeLyricIndex == 1 &&
                             (_lyrics[2].Words.Count > 0) == test.Timed &&
@@ -89,7 +128,13 @@ public partial class MainWindow
                         Require(ink(before) > 0 && (hdr ? renderer?.Lights(before) == true : renderer == null),
                             "previous cue lost after mode switch");
                         Require(old == before || renderer?.Lights(old) != true, "previous mode still targeted");
-                        int cue = (int)LyricCueTime(2).TotalMilliseconds;
+                        // Independent oracle: LRC has no end, the 3 estimated words
+                        // get a total of 1800 ms, the source holds its last word to 3180.
+                        int cue = period + (test.Name switch
+                        {
+                            "lrc" => 3480, "estimate" => 1800, _ => 3180
+                        });
+                        Require(LyricCueTime(2).TotalMilliseconds == cue, "incorrect rest boundary");
                         int fade = test.Timed ? 100 : 160;
                         float last = 1;
                         int stale = 0;
@@ -98,6 +143,8 @@ public partial class MainWindow
                         if (renderer != null) renderer.LyricSample = (target, opacity) =>
                         {
                             var signal = renderer.InspectLight();
+                            if (target != null && target.FocusProgress is > 0 and < 1 && signal.Peak * opacity > 0)
+                                Require(target.FallbackHost?.Opacity == 0, "WPF duplicate underneath moving HDR text");
                             if (signal.Stale > 0 || target != null && target.DataContext != _lyrics[_activeLyricIndex]) stale++;
                             last = opacity;
                             if (watch.IsRunning)
@@ -106,7 +153,8 @@ public partial class MainWindow
                         };
                         try
                         {
-                            foreach (var (left, expected) in new[] { (fade + 10, 1f), (fade/2, .5f), (5, 0f) })
+                            foreach (var (left, expected) in new[] { (fade + 10, 1f), (fade/2, test.Timed ? 1f : .5f),
+                                (5, test.Timed ? 1f : 0f) })
                             {
                                 Frame(cue-left);
                                 await Task.Delay(hdr ? 72 : 35);
@@ -115,18 +163,40 @@ public partial class MainWindow
                             }
                             if (hdr) HighlightScene.TextVerified = false;
                             Frame(cue);
-                            if (test.Timed)
-                            {
-                                await Task.Delay(70);
-                                Require(!hdr || (!HighlightScene.TextVerified && renderer!.InspectLight().Peak == 0),
-                                    "word lit before its timestamp or stale light on rewind");
-                            }
+                            await Task.Delay(45);
+                            Require(_activeLyricIndex == 2 && _lyrics[2].IsActive &&
+                                !_lyrics[1].IsActive && _lyricFollow.CueProgress < 1, "no motion at vocal end");
+                            Frame(start - 1);
+                            await Task.Delay(30);
+                            var waiting = row(2);
+                            Require(_activeLyricIndex == 2 && ink(waiting) > 0 &&
+                                (test.Timed ? waiting.HighlightRuns?.Parts.All(p =>
+                                    p.Part.Ink.EndPoint.X < p.Run.BaselineOrigin.X) == true : !waiting.Singing),
+                                "waiting lyric blank or lit before its timestamp");
+                            Require(!hdr || (!HighlightScene.TextVerified && renderer!.InspectLight().Peak == 0),
+                                "premature HDR or stale light on rewind");
                             watch.Start();
-                            if (test.Timed) Frame(start + 48);
-                            await Task.Delay(hdr ? 740 : 170);
+                            Frame(start + (test.Timed ? 48 : 0));
+                            if (test.Timed) await Task.Delay(hdr ? 740 : 170);
+                            else
+                            {
+                                // No player in the isolated harness. Advance the injected audio
+                                // clock explicitly, including a hold at 50% and after a long rest.
+                                await Task.Delay(20);
+                                Require(row(2).LineLevel == 0 && (!hdr || last == 0), "whole line flashed at onset");
+                                foreach (var (dt, expected) in new[] { (40, .0637f), (130, .5f), (195, .84375f), (260, 1f) })
+                                {
+                                    Frame(start + dt);
+                                    await Task.Delay(45);
+                                    Require(Math.Abs(row(2).LineLevel - expected) < .004 &&
+                                        (!hdr || Math.Abs(last - expected) < .004), $"incorrect fade at {dt}ms");
+                                }
+                                await Task.Delay(hdr ? 540 : 10);
+                            }
                             watch.Stop();
                             var active = row(2);
-                            Require(ink(active) > 0 && ink(before) > 0 && _activeLyricIndex == 2, "blank base during handoff");
+                            Require(active.Singing && ink(active) > 0 && ink(before) > 0 && _activeLyricIndex == 2,
+                                "blank base or no onset during handoff");
                             if (hdr)
                             {
                                 var onset = values.FirstOrDefault(s => s.Output > .01f);
@@ -145,9 +215,20 @@ public partial class MainWindow
                                 Require(_hdrRenderer == null && !_hdrAttached, "unexpected HDR layer");
                                 Console.WriteLine($"PASS {label} WPF fallback only");
                             }
+                            if (!test.Timed)
+                            {
+                                Frame(start + 130, true);
+                                await Task.Delay(55);
+                                Require(Math.Abs(row(2).LineLevel - .5) < .005 &&
+                                    (!hdr || Math.Abs(last - .5) < .005), "same-line seek lost fade");
+                            }
                             ++total;
                         }
                         finally { if (renderer != null) renderer.LyricSample = null; }
+                        Frame(start - 1, true);
+                        await Task.Delay(80);
+                        Require(_activeLyricIndex == 2 && (test.Timed || !row(2).Singing) &&
+                            (!hdr || renderer!.InspectLight().Peak == 0), "rewinding inside a rest left old light");
                     }
                     foreach (int index in new[] { 4, 1, 3, 2 })
                     {

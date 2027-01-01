@@ -137,7 +137,7 @@ public partial class MainWindow
                 bool busy = _publicRun != null || _freeSnapshotRuns.Count != 0;
                 if (_isReallyExiting || !busy) _cacheMonitor.Stop();
                 if (_isReallyExiting || (busy && _player.CacheShouldYield)) return;
-                if (SettingsOverlay.IsVisible && _skinDraft == null) UpdateFreeSnapshotUi();
+                if (SettingsOverlay.IsVisible) UpdateFreeSnapshotUi();
                 if (!busy || IsVisible && WindowState != WindowState.Minimized) RenderCacheStrip();
             };
         }

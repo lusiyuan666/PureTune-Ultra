@@ -29,8 +29,6 @@ public partial class MainWindow
         AutoGame.IsChecked = _settings.SwitchForGames;
         RestoreGame.IsChecked = _settings.RestoreAfterGame;
         PinLyricsBox.IsChecked = _settings.PinDesktopLyrics;
-        ShowGameLyricsBox.IsChecked = !_settings.HideLyricsInGames;
-        ShowFullLyricsBox.IsChecked = !_settings.HideLyricsInFullscreen;
         ShowUsage.IsChecked = _settings.ShowResourceUsage;
         GameList.ItemsSource = _settings.GamePrograms;
         RefreshProfile();
@@ -61,7 +59,7 @@ public partial class MainWindow
 
         MainViewportLayer.CacheMode ??= _preferenceCache;
         SidebarClipHost.CacheMode ??= _preferenceCache;
-        if (_skinDraft != null)
+        if (EditingAppearance)
             SkinPreview.CacheMode ??= _preferenceCache;
         else if (SkinPreview.CacheMode == _preferenceCache)
             SkinPreview.CacheMode = null;
@@ -168,7 +166,7 @@ public partial class MainWindow
         AppSettingsService.SaveAsync(_settings);
     }
 
-    private bool CanSampleUsage => _settings.ShowResourceUsage && _isSettingsOpen && _skinDraft == null &&
+    private bool CanSampleUsage => _settings.ShowResourceUsage && _isSettingsOpen && LiveMemoryText.IsVisible &&
         !PlaybackVisualsSuspended && !_isReallyExiting && SettingsScroll.IsVisible;
 
     private void SyncUsageMeter()

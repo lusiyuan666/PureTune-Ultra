@@ -52,11 +52,22 @@ public sealed class KaraokeText : Control
     internal bool HasSingingLayout => Singing && _paintedLayout != null;
 
     // The parent stack carries exactly the BlurEffect sampled by DirectComposition.
+    internal double FocusProgress => (FallbackHost?.Parent as FrameworkElement)?.Parent is LyricDepthPresenter p
+        ? p.FocusProgress : 1;
     internal double FocusRadius => FallbackHost?.Parent is UIElement { Effect: System.Windows.Media.Effects.BlurEffect blur }
         ? blur.Radius : 0;
 
     private Color? _paintedHighlight;
     private double _lastPosition;
+    private SolidColorBrush? _lineInk;
+    internal float LineLevel { get; private set; } = 1;
+    internal bool NeedsFrames => _singingRuns != null || (_lineInk != null && LineLevel < 1);
+
+    internal static float FadeLevel(double elapsedMs, double durationMs)
+    {
+        var t = (float)Math.Clamp(elapsedMs / durationMs, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
     private Brush? _exitTarget;
     private SolidColorBrush? _exitInk;
     private AnimationClock? _releaseClock;
@@ -111,7 +122,10 @@ public sealed class KaraokeText : Control
         Focusable = false;
         DataContextChanged += (_, _) =>
         {
-            _paintedLayout = null;
+            if (Clock?.Next is { } next && next.Layout == _layout) Clock.Next = null;
+            Clock?.Detach(this);
+            _layout = _paintedLayout = null;
+            _lineInk = null;
             ResetExitInk();
             _singingRuns = null;
             InvalidateMeasure();
@@ -119,7 +133,7 @@ public sealed class KaraokeText : Control
         };
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible && Singing && _singingRuns != null) Clock.Attach(this);
+            if (IsVisible && Singing && (_singingRuns != null || _lineInk != null)) Clock.Attach(this);
             else Clock?.Detach(this);
         };
     }
@@ -159,6 +173,8 @@ public sealed class KaraokeText : Control
             ResetExitInk();
             _paintedHighlight = (Highlight as SolidColorBrush)?.Color;
         }
+        _lineInk = null;
+        LineLevel = 1;
         var outgoing = _singingRuns;
         _singingRuns = null;
         if (_layout == null || !Singing || DataContext is not LyricLine { Words.Count: > 0 } line)
@@ -166,7 +182,17 @@ public sealed class KaraokeText : Control
             Clock.Detach(this);
             if (_layout != null)
             {
-                if (Singing) _layout.SetForegroundBrush(Highlight ?? Foreground);
+                if (Singing)
+                {
+                    if (DataContext is LyricLine && Highlight is SolidColorBrush && Foreground is SolidColorBrush)
+                    {
+                        _lineInk = new SolidColorBrush();
+                        _layout.SetForegroundBrush(_lineInk);
+                        if (IsVisible) Clock.Attach(this);
+                        else ShowPosition(Clock.Position);
+                    }
+                    else _layout.SetForegroundBrush(Highlight ?? Foreground);
+                }
                 else
                 {
                     SetRestingInk(_layout);
@@ -177,13 +203,20 @@ public sealed class KaraokeText : Control
                         IsVisible && IsLoaded)
                     {
                         foreach (var item in outgoing.StaticParts) dc.DrawDrawing(item);
+                        // One return clock per line. Each transform keeps its own
+                        // starting lift, including partially raised syllables.
+                        AnimationClock? settle = null;
                         foreach (var (run, slice) in outgoing.Parts)
                         {
-                            slice.Settle();
+                            if (Math.Abs(slice.Motion.Y) >= .01)
+                                slice.Motion.ApplyAnimationClock(TranslateTransform.YProperty, settle ??= Settle().CreateClock());
+                            else slice.Motion.Y = 0;
                             dc.PushTransform(slice.Motion);
                             // Freeze the last wipe edge, including a half-sung word. Fade
                             // only the lit stop, never paint the remaining letters white.
-                            if (_releaseClock != null && !slice.IsUnsung(_lastPosition))
+                            if (_exitInk != null && slice.IsLit)
+                                dc.DrawGlyphRun(_exitInk, run);
+                            else if (_releaseClock != null && !slice.IsUnsung(_lastPosition))
                             {
                                 slice.Ink.GradientStops[0].ApplyAnimationClock(GradientStop.ColorProperty, _releaseClock);
                                 dc.DrawGlyphRun(slice.Ink, run);
@@ -265,13 +298,20 @@ public sealed class KaraokeText : Control
         using (var sink = paragraph.Open()) sink.DrawText(formatted, new Point());
 
         // A word can span multiple glyph runs (font fallback, wrap, mixed scripts).
-        // Sweep those fragments in order across their combined advance width.
+        // Keep advances for layout/lift. The wipe travels through visible strokes
+        // only, even when a CJK token is split into several runs or lines.
         var runs = new List<(GlyphRun Run, LyricWord Word, double Width, double Offset)>();
         var widths = new Dictionary<LyricWord, double>();
         Collect(paragraph);
         foreach (var (run, word, width, offset) in runs)
         {
-            var slice = new Slice(run, word, width, offset, widths[word], FontSize, word == line.Words[0]);
+            var box = StrokeBounds(run);
+            // Map each run's share of the token onto its own outline. Two
+            // full-width characters keep equal time even with unequal ink.
+            double scale = !box.IsEmpty && box.Width > 0 && width > 0 ? box.Width / width : 1;
+            double left = (box.IsEmpty ? 0 : box.Left) + offset * (1 - scale);
+            var slice = new Slice(run, word, width, offset, widths[word], FontSize,
+                left, left + Math.Max(.01, widths[word] * scale), scale);
             ready.Parts.Add((run, slice));
         }
         return ready;
@@ -293,15 +333,44 @@ public sealed class KaraokeText : Control
         }
     }
 
+    // ComputeInkBoundingBox includes raster safety margins. Traversing them
+    // spends a visible part of a held note on empty pixels. Measure once
+    // during shaping, never in a frame callback or on the audio thread.
+    internal static Rect StrokeBounds(GlyphRun run)
+    {
+        var box = run.BuildGeometry().Bounds;
+        if (box.IsEmpty || box.Width <= 0) return run.ComputeInkBoundingBox();
+        box.Offset(-run.BaselineOrigin.X, -run.BaselineOrigin.Y);
+        double inset = Math.Min(box.Width * .04, .35 / Math.Max(1, run.PixelsPerDip));
+        box.Inflate(-inset, 0);
+        return box;
+    }
+
     internal void ShowPosition(double milliseconds)
     {
         _lastPosition = milliseconds;
+        if (_lineInk != null && DataContext is LyricLine line &&
+            Highlight is SolidColorBrush accent && Foreground is SolidColorBrush neutral)
+        {
+            LineLevel = FadeLevel(milliseconds - line.SingingStart.TotalMilliseconds, line.FadeInMs);
+            var from = neutral.Color;
+            var to = accent.Color;
+            var color = LineLevel >= 1 ? to : from + (to - from) * LineLevel;
+            if (_lineInk.Color != color) _lineInk.Color = color;
+            _paintedHighlight = color;
+            return;
+        }
         if (_singingRuns == null) return;
-        foreach (var (_, slice) in _singingRuns.Parts) slice.Update(milliseconds);
+        foreach (var (_, slice) in _singingRuns.Parts) slice.Update(milliseconds, Clock.SweepPace);
     }
 
+    private static DoubleAnimation Settle() => new(0, TimeSpan.FromMilliseconds(340))
+    {
+        EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+    };
+
     internal sealed class Slice(GlyphRun run, LyricWord word, double width, double offset, double total, double em,
-        bool opening)
+        double inkLeft, double inkRight, double sweepScale = 1)
     {
         internal readonly TranslateTransform Motion = new();
         private static readonly KeySpline Rise = MakeRise();
@@ -313,67 +382,78 @@ public sealed class KaraokeText : Control
         }
         internal readonly LinearGradientBrush Ink = new(Colors.White, Colors.Gray, 0)
         {
-            ColorInterpolationMode = ColorInterpolationMode.ScRgbLinearInterpolation,
+            ColorInterpolationMode = ColorInterpolationMode.SRgbLinearInterpolation,
             MappingMode = BrushMappingMode.Absolute
         };
-        private readonly double _duration = Math.Max(1, word.DurationMs);
-        // At the first timestamp a sweep starting at the layout origin can
-        // spend hundreds of milliseconds traversing a narrow letter's bearing.
-        // Move the soft edge onto the opening stroke over the first 28 ms.
-        // Keep the rest of a split word and every later timestamp intact.
-        private readonly double _entry = opening && offset == 0 && width > 0
-            ? OpeningStroke(run, width, Math.Min(em * .32, total * .45)) : 0;
-
-        private static double OpeningStroke(GlyphRun glyph, double advance, double feather)
+        // One spatial ramp per timed token, clipped to its actual ink bounds.
+        // At 20% every point takes exactly its allotted fraction of the cue.
+        // Faster sweeps move the midpoint earlier but never finish and wait.
+        internal static (double front, double span) Sweep(double t, double em, double total, double speed)
         {
-            var ink = glyph.ComputeInkBoundingBox();
-            return ink.IsEmpty ? 0 : Math.Clamp(ink.Left + feather * .85, 0, advance);
+            double bias = speed <= 100 ? .60 * (speed - 20) / 80 : .60 + .30 * (speed - 100) / 70;
+            double p = t + bias * t * t * (1 - t) * (3 - 2 * t);
+            double center = p * total;
+            // A symmetric feather keeps the 50% crossing on the clock. Taper
+            // at the bearings instead of borrowing time from the next glyph.
+            double radius = Math.Min(.42 * Math.Min(total, em), Math.Min(center, total - center));
+            if (t <= 0) return (0, .001);
+            if (t >= 1) return (total + .001, .001);
+            return (center + radius, 2 * radius);
         }
+
+        private readonly double _duration = Math.Max(1, word.DurationMs);
+        private readonly double _origin = run.BaselineOrigin.X - offset;
+        private double _lastPace = -1;
+
         // Lift follows the local passage of the highlight, independently of its
         // speed. Long vowels and fast syllables share the same settling time.
         private const double RiseMs = 1500;
         private readonly double _delay = word.DurationMs * offset / Math.Max(1, total)
             + Math.Clamp(word.DurationMs * width / Math.Max(1, total) * 0.5 - 120, 0, 180);
         private readonly double _height = SystemParameters.ClientAreaAnimation ? em * (6.0 / 88) : 0;
+        // A token may span several glyph runs. Its soft leading edge reaches
+        // the next run before the midpoint does. Use the actual brush position
+        // so HDR never switches an already half-lit run on in one frame.
         internal bool IsUnsung(double position) =>
-            position <= word.StartMs + _duration * offset / Math.Max(1, total);
+            position <= word.StartMs || Ink.EndPoint.X <= run.BaselineOrigin.X + Math.Min(0, inkLeft);
+
+        internal bool IsLit => _lastInk >= _duration ||
+            Ink.StartPoint.X >= run.BaselineOrigin.X + width - .001;
         private double _lastInk = double.NaN;
         private double _lastMotion = double.NaN;
 
-        internal void Update(double milliseconds)
+        internal void Update(double milliseconds, double pace)
         {
             double elapsed = milliseconds - word.StartMs;
-            // Ink always follows the original QRC interval, including very short syllables.
             double inkTime = Math.Clamp(elapsed, 0, _duration);
-            if (inkTime != _lastInk)
+            if (inkTime != _lastInk || pace != _lastPace)
             {
                 _lastInk = inkTime;
-                double feather = Math.Min(em * 0.32, total * 0.45);
-                double sweep = inkTime / _duration * (total + feather);
-                if (_entry > 0 && sweep < width)
-                    sweep += _entry * Math.Min(1, inkTime / 28) * (1 - sweep / width);
-                double edge = run.BaselineOrigin.X - offset + sweep;
-                Ink.StartPoint = new Point(edge - feather, 0);
-                Ink.EndPoint = new Point(edge, 0);
+                _lastPace = pace;
+                double start, end;
+                if (inkTime <= 0)
+                {
+                    end = _origin + Math.Min(inkLeft, 0) - em;
+                    start = end - em;
+                }
+                else if (inkTime >= _duration)
+                {
+                    start = _origin + Math.Max(total, inkRight) + em;
+                    end = start + em;
+                }
+                else
+                {
+                    var (front, span) = Sweep(inkTime / _duration, em * sweepScale, inkRight - inkLeft, pace);
+                    end = _origin + inkLeft + front;
+                    start = end - span;
+                }
+                Ink.StartPoint = new Point(start, 0);
+                Ink.EndPoint = new Point(end, 0);
             }
-
             double t = Math.Clamp(elapsed - _delay, 0, RiseMs);
             if (t == _lastMotion) return;
             _lastMotion = t;
             Motion.Y = -_height * Rise.GetSplineProgress(t / RiseMs);
-        }
-
-        internal void Settle()
-        {
-            double y = Motion.Y;
-            Motion.Y = 0;
-            if (Math.Abs(y) < 0.01) return;
-            Motion.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(y, 0, TimeSpan.FromMilliseconds(340))
-                {
-                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
-                    FillBehavior = FillBehavior.Stop
-                });
         }
     }
 }

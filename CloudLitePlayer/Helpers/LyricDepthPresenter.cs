@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Windows;
+using System.Windows.Threading;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -12,6 +14,16 @@ public sealed class LyricDepthPresenter : Decorator
     public static readonly DependencyProperty RadiusProperty = DependencyProperty.Register(
         nameof(Radius), typeof(double), typeof(LyricDepthPresenter),
         new FrameworkPropertyMetadata(0d, (d, _) => ((LyricDepthPresenter)d).UpdateDepth()));
+
+    public LyricDepthPresenter()
+    {
+        // Recycling can rebind the same target radius, so the DP callback
+        // alone cannot retire the preceding line's focus clock.
+        DataContextChanged += (_, _) =>
+        {
+            if (_focus != null || _pending != null) UpdateDepth(allowAnimation: false);
+        };
+    }
 
     public double Radius
     {
@@ -56,15 +68,40 @@ public sealed class LyricDepthPresenter : Decorator
 
     // Every interruption starts from the effective WPF radius. The HDR compositor
     // reads this same animated value, including the follower's stagger and seeks.
-    private void UpdateDepth()
+    private DispatcherTimer? _pending;
+
+    private void UpdateDepth(bool allowAnimation = true, int elapsedMs = 0)
     {
+        _pending?.Stop();
+        _pending = null;
         if (Child is not UIElement text) return;
+        bool interrupting = _focus != null;
         _focus = null;
         var blur = text.Effect as BlurEffect;
         double from = blur?.Radius ?? 0, to = Radius;
         var line = DataContext as LyricLine;
-        bool animate = IsLoaded && IsVisible && SystemParameters.ClientAreaAnimation &&
+        bool animate = allowAnimation && IsLoaded && IsVisible && SystemParameters.ClientAreaAnimation &&
             line is { FocusDurationMs: > 8 } && Math.Abs(from - to) > .01;
+        // Attaching a clock invalidates a cached blur even while its first
+        // keyframe is holding still. Keep already blurred rows untouched
+        // until their part of the wave. Neither focus row is deferred.
+        if (animate && !interrupting && elapsedMs == 0 && from > 0 && to > 0 && line!.FocusDurationMs >= 100)
+        {
+            int wait = Math.Max(45, line.FocusDelayMs);
+            var timer = _pending = new DispatcherTimer(DispatcherPriority.Background)
+                { Interval = TimeSpan.FromMilliseconds(wait) };
+            long started = Stopwatch.GetTimestamp();
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (_pending != timer) return;
+                UpdateDepth(elapsedMs: Math.Max(1, (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds));
+            };
+            timer.Start();
+            return;
+        }
+        int remaining = (line?.FocusDurationMs ?? 0) + (line?.FocusDelayMs ?? 0) - elapsedMs;
+        animate &= remaining > 8;
         if (to <= 0 && !animate)
         {
             text.Effect = null;
@@ -89,17 +126,18 @@ public sealed class LyricDepthPresenter : Decorator
         // clock must hold the starting radius, never expose its final value early.
         if (to == 0) CacheMode = null;
         else if (from == 0) UpdateGlyphCache();
-        var duration = TimeSpan.FromMilliseconds(line!.FocusDurationMs + line.FocusDelayMs);
+        var duration = TimeSpan.FromMilliseconds(remaining);
         var focus = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.HoldEnd };
         focus.KeyFrames.Add(new DiscreteDoubleKeyFrame(from, TimeSpan.Zero));
-        if (line.FocusDelayMs > 0)
-            focus.KeyFrames.Add(new LinearDoubleKeyFrame(from, TimeSpan.FromMilliseconds(line.FocusDelayMs)));
+        if (line!.FocusDelayMs > elapsedMs)
+            focus.KeyFrames.Add(new LinearDoubleKeyFrame(from, TimeSpan.FromMilliseconds(line.FocusDelayMs - elapsedMs)));
         focus.KeyFrames.Add(new SplineDoubleKeyFrame(to, duration, new KeySpline(.32, .02, .53, 1)));
         // The shallow changes in peripheral blur should not invalidate every
         // cached bitmap on each 160 Hz motion tick. Position remains full rate.
         if (from > 0 && to > 0)
             Timeline.SetDesiredFrameRate(focus, Math.Max(from, to) > 10 && Math.Abs(from-to) < 2 ? 9 : 22);
         var clock = focus.CreateClock();
+        _startRadius = from;
         _focus = clock;
         clock.Completed += (_, _) =>
         {
@@ -113,5 +151,11 @@ public sealed class LyricDepthPresenter : Decorator
         blur.ApplyAnimationClock(BlurEffect.RadiusProperty, clock);
     }
 
+    // The base ink transfers only as the already visible line comes into focus.
+    // A delayed clock holds the original WPF surface at full weight.
+    private double _startRadius;
+    internal double FocusProgress => _focus != null && Radius == 0 && _startRadius > 0 &&
+        Child is UIElement { Effect: BlurEffect blur }
+        ? Math.Clamp(1 - blur.Radius / _startRadius, 0, 1) : 1;
     private AnimationClock? _focus;
 }

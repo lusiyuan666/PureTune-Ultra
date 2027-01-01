@@ -10,7 +10,37 @@ internal sealed partial class HdrHighlights
     private sealed partial class Ink
     {
         internal HighlightScene.Tile? TileForCheck => _tile;
+        internal HighlightScene.Tile? ToneForCheck => _tone;
         internal HighlightScene.Tile? BaseForCheck => _base;
+        internal bool Matches(KaraokeText.Slice target) => ReferenceEquals(slice, target);
+        // Count intermediate colours from the actual FP16 buffers. Ignore
+        // transparent / antialiased edges; a crisp stroke must stay crisp.
+        internal double HighlightEnergy()
+        {
+            if (_tile == null || _gain <= 0 || _edge == 0) return 0;
+            double total = 0;
+            for (int i = 0; i < _rgba.Length; i += 4) total += (float)_rgba[i];
+            return total;
+        }
+
+        internal int SoftColumns(HdrHighlights owner)
+        {
+            if (_tile == null || _gain <= 0 || _edge == 0 || _fullyLit) return 0;
+            int columns = 0;
+            for (int x = 0; x < _w; x++)
+            for (int i = 4*x; i < _mask.Length; i += 4*_w)
+            {
+                if (_mask[i] < 160 || _mask[i+3] < 240) continue;
+                float peak = owner._accent.ScR * owner._accent.ScA * _gain * owner._coverage[_mask[i]];
+                float ratio = (float)_rgba[i] / peak;
+                if (ratio is > .04f and < .96f)
+                {
+                    columns++;
+                    break;
+                }
+            }
+            return columns;
+        }
         // Sample an opaque pixel from an untouched, not-yet-sung glyph.
         // Confirm coverage, paper white scaling and all three channels.
         internal bool CheckResting(HdrHighlights owner)
@@ -30,7 +60,21 @@ internal sealed partial class HdrHighlights
             }
             return false;
         }
-        internal bool Aligned => _base != null && (_tile == null || _tile.Transform == _base.Transform);
+        internal void CheckTransparentPixels()
+        {
+            for (int i = 0; i < _mask.Length; i += 4)
+            {
+                if (_mask[i+3] == 0 && (_basePixels[i] != (Half)0 || _basePixels[i+1] != (Half)0 ||
+                    _basePixels[i+2] != (Half)0 || _basePixels[i+3] != (Half)0))
+                    throw new InvalidOperationException("Stale base coverage after glyph reuse");
+                if (_mask[i] == 0 && _rgba.Length != 0 && (_rgba[i] != (Half)0 || _rgba[i+1] != (Half)0 ||
+                    _rgba[i+2] != (Half)0 || _rgba[i+3] != (Half)0))
+                    throw new InvalidOperationException("Stale highlight after glyph reuse");
+            }
+        }
+
+        internal bool Aligned => _base != null && (_tile == null || _tile.Transform == _base.Transform) &&
+            (_tone == null || _tone.Transform == _base.Transform);
     }
     internal (int Stale, float Peak) InspectLight()
     {
@@ -39,6 +83,7 @@ internal sealed partial class HdrHighlights
         float peak = 0;
         foreach (var (tile, light) in _scene.LyricTiles)
         {
+            if (_ink.Any(i => ReferenceEquals(i.ToneForCheck, tile))) continue;
             if (!_ink.Any(i => ReferenceEquals(i.TileForCheck, tile))) ++stale;
             peak = Math.Max(peak, light);
         }
@@ -47,7 +92,43 @@ internal sealed partial class HdrHighlights
         return (stale, peak);
     }
 
+    // Test-only observation, including the FP16 base before ownership transfers.
+    private readonly HashSet<Ink> _stagedMasks = [];
+    internal int AdoptedMasks { get; private set; }
+
+    internal void CheckWarmMasks()
+    {
+        if (_spareBytes < 0 || _spareBytes > SpareLimit || _spares.Count > 128)
+            throw new InvalidOperationException("Unbounded detached glyph storage");
+        if (_nextInk.Count > 256 || _nextPixels > 512_000)
+            throw new InvalidOperationException("Unbounded next lyric cache");
+        if (_nextInk.Count > 0)
+        {
+            foreach (var mask in _nextInk.Values)
+            {
+                if (mask.BaseForCheck != null || mask.TileForCheck != null)
+                    throw new InvalidOperationException("Upcoming HDR glyph attached early");
+                _stagedMasks.Add(mask);
+            }
+        }
+        else if (_stagedMasks.Count != 0)
+        {
+            int adopted = _ink.Count(i => _stagedMasks.Contains(i));
+            if (adopted > 0)
+            {
+                AdoptedMasks += adopted;
+                foreach (var ink in _ink) ink.CheckTransparentPixels();
+                CheckRestingPixels();
+            }
+            _stagedMasks.Clear();
+        }
+    }
+
     internal bool CheckRestingPixels() => _ink.Any(ink => ink.CheckResting(this));
+    internal double HighlightEnergy() => _ink.Sum(i => i.HighlightEnergy());
+    internal double GlyphEnergy(KaraokeText.Slice target) =>
+        _ink.Single(i => i.Matches(target)).HighlightEnergy();
+    internal int SoftColumns() => _ink.Sum(i => i.SoftColumns(this));
     internal bool SupportsFocus => _scene.SupportsFocus;
     internal float FocusSigma => _scene.FocusSigma;
     internal System.Windows.Media.Color RestingTone => _neutral;
@@ -59,7 +140,7 @@ internal sealed partial class HdrHighlights
         if (ready != null && _scene.SupportsFocus)
         {
             var matrix = ToWindow(ready);
-            if (Math.Abs(ready.FocusRadius * _dpi * Math.Abs(matrix.M11) / 3 - FocusSigma) > .001)
+            if (Math.Abs(ready.FocusRadius * _dpi * Math.Abs(matrix.M11) / 4.2 - FocusSigma) > .001)
                 throw new InvalidOperationException("Unequal highlight and text focus");
         }
         LyricSample?.Invoke(ready, opacity);

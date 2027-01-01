@@ -61,6 +61,7 @@ public partial class MainWindow
         GlobalLyricTimingValue.Content = PopupGlobalLyricTimingValue.Content = FormatLyricOffset(global);
         LyricTimingTotal.Text = $"合计 {FormatLyricOffset(total)}";
         LyricTimingButton.ToolTip = $"歌词校时 · {LyricTimingTotal.Text}";
+        if (_isSettingsOpen) SyncSongPreferences();
         SongLyricTimingControls.IsEnabled = _lyricTimingTrackKey != null;
         SongLyricTimingValue.Content = FormatLyricOffset(song);
         SongLyricTimingValue.ToolTip = $"全局 {FormatLyricOffset(global)}，合计 {FormatLyricOffset(total)}。点击重置本曲。";
@@ -102,28 +103,44 @@ public partial class MainWindow
     // Positive offsets delay the entire lyric sheet on the audio timeline.
     private TimeSpan LyricAudioTime(LyricLine line) => line.Time + _lyricOffset;
 
-    // Keep the rolling lead-in when there is space between lines, but never
-    // take focus away from the final word while its highlight is still moving.
-    private TimeSpan LyricCueTime(int index, List<LyricLine>? lines = null)
+    private TimeSpan WholeLineOnset(LyricLine line) =>
+        line.SingingStart + _lyricOffset;
+
+    // On the lyrics page, move as soon as the outgoing sweep finishes. Plain
+    // LRC has no end timestamp, so retain its short lead. The independent
+    // desktop overlay replaces the only visible line and keeps its old lead.
+    private TimeSpan LyricCueTime(int index, List<LyricLine>? desktopLines = null)
     {
-        lines ??= _lyrics;
+        bool desktop = desktopLines != null;
+        var lines = desktopLines ?? _lyrics;
         var start = LyricAudioTime(lines[index]);
-        if (index == 0 || lines[index - 1].Words is not { Count: > 0 } words)
-            return start - LyricCueLead;
-        var last = words[^1];
-        var end = TimeSpan.FromMilliseconds((long)last.StartMs + last.DurationMs) + _lyricOffset;
-        if (end >= start) return start;
-        return end > start - LyricCueLead ? end : start - LyricCueLead;
+        // Only the main page changes focus. Highlight onset and the independent desktop timeline stay intact.
+        if (!desktop && _settings.WaitForNextLyric) return start;
+        var lead = start - LyricCueLead;
+        if (index == 0) return lead;
+        var previous = lines[index - 1];
+        var earliest = LyricAudioTime(previous);
+        if (previous.VocalEnd is { } end && end > previous.Time && (!desktop || previous.Words.Count > 0))
+        {
+            end += _lyricOffset;
+            if (end >= start) return start;
+            if (!desktop || end > lead) return end;
+        }
+        // Keep binary search ordered even with duplicate or tightly spaced cues.
+        return lead <= earliest ? start : lead;
     }
 
-    private int FindActiveLyric(TimeSpan audioPosition, List<LyricLine>? lines = null)
+    private double LyricFocusSpanMs(int index) => index + 1 < _lyrics.Count
+        ? (LyricCueTime(index + 1) - LyricCueTime(index)).TotalMilliseconds
+        : double.PositiveInfinity;
+
+    private int FindActiveLyric(TimeSpan audioPosition, List<LyricLine>? desktopLines = null)
     {
-        lines ??= _lyrics;
-        int lo = 0, hi = lines.Count;
+        int lo = 0, hi = (desktopLines ?? _lyrics).Count;
         while (lo < hi)
         {
             int mid = lo + (hi - lo) / 2;
-            if (LyricCueTime(mid, lines) <= audioPosition) lo = mid + 1;
+            if (LyricCueTime(mid, desktopLines) <= audioPosition) lo = mid + 1;
             else hi = mid;
         }
         return lo - 1;
@@ -145,18 +162,23 @@ public partial class MainWindow
     private void ScheduleLyricCheck(TimeSpan position, int index)
     {
         bool timed = index >= 0 && _lyrics[index].Words.Count > 0;
+        var onset = index >= 0 && !timed ? WholeLineOnset(_lyrics[index]) : TimeSpan.MinValue;
+        bool waiting = position < onset;
+        // During the short whole-line fade keep sampling the audio clock, including on the last row.
+        bool fading = !waiting && !timed && index >= 0 && (position - onset).TotalMilliseconds < _lyrics[index].FadeInMs;
         int next = index + 1;
-        if (!CanFollowLyrics || (!timed && next >= _lyrics.Count))
+        if (!CanFollowLyrics || (!timed && !waiting && !fading && next >= _lyrics.Count))
         {
             CancelLyricCue();
             return;
         }
 
         var until = next < _lyrics.Count ? LyricCueTime(next) - position : TimeSpan.MaxValue;
+        if (waiting && onset - position < until) until = onset - position;
         long now = Stopwatch.GetTimestamp();
         // For plain lyrics and long intros sleep until close to the cue, even
         // if all ordinary progress events are delayed. Re-arm on seek/drift.
-        if (!timed && until > TimeSpan.FromMilliseconds(100))
+        if (!timed && !fading && until > TimeSpan.FromMilliseconds(100))
         {
             var wakeIn = until - LyricResyncInterval;
             if (wakeIn > TimeSpan.FromMinutes(1)) wakeIn = TimeSpan.FromMinutes(1);

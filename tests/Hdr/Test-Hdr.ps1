@@ -2,8 +2,10 @@
 # .\Test-Hdr.ps1 [-RequireHdr] | .\Test-Hdr.ps1 -Demo
 [CmdletBinding()]
 param([switch] $Demo, [switch] $RequireHdr, [string] $OutputDirectory = [IO.Path]::GetTempPath(),
-    [switch] $BothPresentations, [switch] $MeasurePacing)
+    [switch] $BothPresentations, [switch] $MeasurePacing, [switch] $MeasureLyrics, [switch] $StressLyrics)
 $ErrorActionPreference = 'Stop'
+if ($StressLyrics) { $MeasureLyrics = $true }
+if ($MeasureLyrics) { $MeasurePacing = $true }
 if ($Demo -and $MeasurePacing) { throw 'Select either the demo or the pacing test.' }
 if ($env:PURETUNE_LAUNCHER -or $env:PURETUNE_DATA) { throw 'Run outside the PureTune launcher.' }
 $project = Join-Path $PSScriptRoot '..\..\CloudLitePlayer\CloudLitePlayer.csproj'
@@ -16,6 +18,8 @@ dotnet build $project -c Release --artifacts-path "$run\build" --source "$run\of
 if ($LASTEXITCODE -ne 0) { throw 'HDR checks failed to build. Verify the local NuGet cache.' }
 $options = @('--data-dir', "$run\player", '/NOLAUNCH')
 if ($Demo) { $options += '--demo' }
+if ($MeasureLyrics) { $options += '--measure-lyrics' }
+if ($StressLyrics) { $options += '--stress-lyrics' }
 if ($RequireHdr) { $options += '--require-hdr' }
 if ($MeasurePacing) { $options += '--measure-pacing' }
 $exe = "$run\build\bin\CloudLitePlayer\release\PureTune.exe"

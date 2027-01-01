@@ -9,5 +9,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)VerifyUpload.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)CueMatrix.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Pacing.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SdrSweep.cs" />
   </ItemGroup>
 </Project>

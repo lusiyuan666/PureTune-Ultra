@@ -50,15 +50,16 @@ public partial class MainWindow
         try
         {
             if (_isReallyExiting) return;
-            int limit = clear ? 0 : SongFileStore.Limit(_settings.SongCacheLimitMb);
-            var usage = await Task.Run(() => _songFiles.Prune(limit));
+            int limit = SongFileStore.Limit(_settings.SongCacheLimitMb);
+            var usage = await Task.Run(() => clear ? _songFiles.ClearCache() : _songFiles.MeasureCache());
             if (_isReallyExiting) return;
             _hasSongCache = usage.Count > 0;
             SongCacheLabel.Text = usage.Count > 0
                 ? $"普通缓存 {usage.Count} 首 · {usage.Bytes / 1048576d:0.0} MB"
                 : "暂无普通缓存";
             if (_catalogVisible) await RefreshOfflineListAsync();
-            if (limit == 0 && usage.Count > 0) SongCacheLabel.Text += " · 使用中的文件稍后清理";
+            if (limit == 0) SongCacheLabel.Text += " · 已停止新增";
+            else if (usage.Bytes >= limit * 1048576L) SongCacheLabel.Text += " · 已达上限，暂停新增";
             if (clear) ShowToast(usage.Count > 0 ? "已保留正在使用的缓存，下次切歌后可清理" : "已清理普通缓存，快照和下载文件已保留");
         }
         catch (Exception) { SongCacheLabel.Text = "缓存目录暂时不可用"; }
@@ -226,7 +227,7 @@ public partial class MainWindow
             }
             Task<HttpResponseMessage> Fetch(Uri address, CancellationToken ct) => qq
                 ? BackgroundAudioBuffer.OpenQqAsync(address, ct) : _api.OpenAudioResponseAsync(address, ct);
-            // Serialize cache writes with pruning and account changes. Downloads use a separate folder.
+            // Serialize cache writes with explicit clears and account changes. Downloads use a separate folder.
             if (cache) await _cacheMaintenance.WaitAsync(token);
             SongSaveResult saved;
             try
@@ -239,7 +240,7 @@ public partial class MainWindow
             if (cache)
             {
                 _hasSongCache = true;
-                await UpdateSongCacheAsync(clear: cacheGeneration != _songCacheGeneration && _settings.SongCacheLimitMb == 0);
+                await UpdateSongCacheAsync();
                 if (cacheGeneration == _songCacheGeneration)
                     Finish(saved.Existed ? "已在播放缓存中" : "已缓存 · 可以离线播放");
                 return;
@@ -263,6 +264,7 @@ public partial class MainWindow
             Finish(request.IsCancellationRequested ? $"已取消{action}" :
                 !Current() ? "账号或缓存设置变化，已取消保存" : $"{action}超时，请稍后重试");
         }
+        catch (SongCacheFullException) { Finish("缓存空间不足，已保留原有歌曲。请调高上限或手动清理"); }
         catch (InvalidDataException) { Finish("音频校验失败，未保存不完整文件"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { Finish($"{action}失败，请检查磁盘空间、文件夹权限或网络连接"); }
@@ -283,7 +285,7 @@ public partial class MainWindow
     private async Task<PlaybackResolution?> ReadOfflineSongAsync(TrackItem song, PlaybackCacheKey key,
         CancellationToken ct)
     {
-        if ((!_hasSongCache && !song.OfflineOnly) || _settings.SongCacheLimitMb == 0 || !PublicSongFile.Supported(song) || song.Fee != 0)
+        if ((!_hasSongCache && !song.OfflineOnly) || !PublicSongFile.Supported(song) || song.Fee != 0)
             return null;
         int generation = _songCacheGeneration;
         var owner = SongOwners().For(song.Source);
@@ -308,7 +310,7 @@ public partial class MainWindow
         bool preferLocal = song.OfflineOnly || key.Quality == AudioQuality.Standard ||
             (_hasSongCache && !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable());
         if (preferLocal && await ReadOfflineSongAsync(song, key, ct) is { } offline) return offline;
-        if (song.OfflineOnly) return new(key, null, Error: "这首歌的离线缓存已过期或不可用，请重新缓存");
+        if (song.OfflineOnly) return new(key, null, Error: "这首歌的离线缓存不可用，请重新缓存");
         return await ResolvePlayUrlAsync(song, key, ct, allowOffline: !preferLocal);
     }
 
@@ -409,6 +411,7 @@ public partial class MainWindow
     {
         var source = SnapshotSource(sender);
         if (!HasListenProfile(source) || _clearingFreeSnapshots.Contains(source)) return;
+        if (!GoToPreference("Storage")) return;
         HideOfflineList();
         _catalogVisible = true;
         _catalogSnapshotSource = source;

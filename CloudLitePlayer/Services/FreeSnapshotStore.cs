@@ -307,7 +307,9 @@ internal sealed partial class FreeSnapshotStore : IDisposable
 
         var scope = OfflineOwners.Only(song.Source, owner);
         long limitBytes = (long)Limit(limitMb) * 1024 * 1024;
-        if (limitBytes < 1024 * 1024) limitBytes = 1024L * 1024;
+        // A quota controls new saves only. Never trade an existing offline copy for a new one.
+        if (UsageFor(scope).Bytes + Math.Max(1025L, asset.Bytes) > limitBytes)
+            return new(FreeSnapshotSaveStatus.Full, asset.Bytes);
         string plainTemp = Path.Combine(_tempDirectory, $"ptsnap-dl-{Guid.NewGuid():N}{PartExtension}");
         string cipherTemp = Path.Combine(_root, Prefix + Guid.NewGuid().ToString("N") + PartExtension);
         bool plainCreated = false, cipherCreated = false;
@@ -388,11 +390,12 @@ internal sealed partial class FreeSnapshotStore : IDisposable
                 CheckCurrent();
                 if (await FindAsync(song, owner, ct).ConfigureAwait(false) != null)
                     return new(FreeSnapshotSaveStatus.Existing, length);
+                // Recheck actual size under _io after concurrent downloads finish.
+                if (UsageFor(scope).Bytes + length > limitBytes || !RoomForCache(length))
+                    return new(FreeSnapshotSaveStatus.Full, length);
                 await WriteSnapshotAsync(plainTemp, cipherTemp, header, ct).ConfigureAwait(false);
                 cipherCreated = true;
                 CheckCurrent();
-                if (!EnsureCapacity(length, limitBytes, key, RoomForCache(length), scope))
-                    return new(FreeSnapshotSaveStatus.Full, length);
                 string final = Path.Combine(_root, Prefix + key + "-" + digest + SnapshotExtension);
                 File.Move(cipherTemp, final, overwrite: true);
                 cipherCreated = false;
@@ -416,7 +419,7 @@ internal sealed partial class FreeSnapshotStore : IDisposable
                 }
                 if (checkpoint) _ = Task.Run(FlushIndex);
                 IndexChanged?.Invoke();
-                if (pruneAfterSave) PruneCore(limitBytes, ct, scope);
+                if (pruneAfterSave) PruneCore(ct, scope);
                 progress?.Report(100);
                 return new(FreeSnapshotSaveStatus.Added, length);
             }
@@ -515,33 +518,6 @@ internal sealed partial class FreeSnapshotStore : IDisposable
 
     // Called under _io after the replacement ciphertext has been produced. Old snapshots are
     // evicted least-recently-captured first, never a user download or the ordinary audio cache.
-    private bool EnsureCapacity(long incomingBytes, long limitBytes, string keepKey, bool diskRoom, OfflineOwners scope)
-    {
-        if (incomingBytes <= 0 || incomingBytes > limitBytes || !diskRoom) return false;
-        SnapshotEntry[] entries;
-        long total;
-        lock (_indexLock)
-        {
-            total = UsageFor(scope).Bytes;
-            if (total + incomingBytes <= limitBytes) return true;
-            entries = _index.Values.Where(e => MatchesOwner(e, scope)).ToArray();
-        }
-        foreach (var entry in entries.OrderBy(LastUse).ThenBy(entry => entry.Header.Id))
-        {
-            if (total + incomingBytes <= limitBytes) break;
-            if (entry.Key == keepKey) continue;
-            if (DeleteEntry(entry)) total -= entry.Header.PlainBytes;
-        }
-        return total + incomingBytes <= limitBytes;
-    }
-
-    private static DateTime LastUse(SnapshotEntry entry)
-    {
-        try { return File.GetLastWriteTimeUtc(entry.Path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        { return DateTime.MinValue; }
-    }
-
     private bool DeleteEntry(SnapshotEntry entry)
     {
         try { File.Delete(entry.Path); }
@@ -556,7 +532,7 @@ internal sealed partial class FreeSnapshotStore : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    internal async Task<FreeSnapshotUsage> PruneAsync(int limitMb, OfflineOwners scope, CancellationToken ct = default)
+    internal async Task<FreeSnapshotUsage> PruneAsync(OfflineOwners scope, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsAvailable) return default;
@@ -564,28 +540,22 @@ internal sealed partial class FreeSnapshotStore : IDisposable
         await _io.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            PruneCore((long)Limit(limitMb) * 1024 * 1024, ct, scope);
+            PruneCore(ct, scope);
             return UsageFor(scope);
         }
         finally { _io.Release(); }
     }
 
-    private void PruneCore(long limitBytes, CancellationToken ct, OfflineOwners scope)
+    private void PruneCore(CancellationToken ct, OfflineOwners scope)
     {
         var entries = new List<SnapshotEntry>();
         lock (_indexLock) entries.AddRange(_index.Values.Where(e => MatchesOwner(e, scope)));
-        long total = 0;
-        foreach (var entry in entries.OrderByDescending(LastUse))
+        foreach (var entry in entries)
         {
             ct.ThrowIfCancellationRequested();
             var info = new FileInfo(entry.Path);
-            if (!info.Exists || info.Length != ExpectedFileLength(entry.HeaderLength, entry.Header) ||
-                total + entry.Header.PlainBytes > limitBytes)
-            {
+            if (!info.Exists || info.Length != ExpectedFileLength(entry.HeaderLength, entry.Header))
                 DeleteEntry(entry);
-                continue;
-            }
-            total += entry.Header.PlainBytes;
         }
         try
         {

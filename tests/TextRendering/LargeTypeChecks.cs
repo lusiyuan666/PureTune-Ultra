@@ -102,7 +102,7 @@ internal static class LargeTypeChecks
         if (low) CheckDesktop(w, scale);
         Must(TextOptions.GetTextHintingMode(w.MiniCredits) == TextHintingMode.Animated, "compact playback credits");
         foreach (TextBlock title in new[] { heading, w.BigTitleText, w.DiscoverGreetingText, w.ViewTitleText,
-                     w.LocalHeroInitial, w.PanelTitle, (TextBlock)w.SkinLit.Parent, w.FontSample, w.LoginTitleText })
+                     w.LocalHeroInitial, w.PreferencesHeading, w.PanelTitle, (TextBlock)w.SkinLit.Parent, w.FontSample, w.LoginTitleText })
         {
             Must(TextOptions.GetTextFormattingMode(title) == TextFormattingMode.Ideal &&
                  TextOptions.GetTextHintingMode(title) == TextHintingMode.Animated &&
@@ -289,7 +289,12 @@ internal static class LargeTypeChecks
         VisualTreeHelper.SetRootDpi(desktop, new DpiScale(1, 1));
         Must(desktop.MainFace == w.FontFamily, "DPI switch replaced follow-interface choice");
         desktop.Close();
-        w.SettingsOverlay.Visibility=Visibility.Visible;
+        w.SettingsBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(360);
+        w.PrefTabs.Children.OfType<Button>().Single(b => (string)b.Tag == "Fonts")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout((FrameworkElement)w.Content,920,600);
+        Must(w.FontSettingsSection.Visibility == Visibility.Visible, "font preferences route");
         w.ChooseLyricsFont.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         for (int i=0;i<100 && w.FontChoiceList.Items.Count==0;i++) await Task.Delay(30);
         Must(w.FontChoiceList.Items.Count>3,"font chooser empty");

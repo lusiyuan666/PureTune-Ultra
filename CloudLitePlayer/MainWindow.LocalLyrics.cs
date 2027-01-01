@@ -22,6 +22,7 @@ public partial class MainWindow
         _lyricsPicker?.Cancel();
         LyricsMatchPopup.IsOpen = false;
         _lyricsTarget = track;
+        if (_isSettingsOpen) SyncSongPreferences();
         MatchResetButton.Content = track?.IsLocal == true ? "重新自动匹配" : "恢复原版歌词";
         MatchResetButton.ToolTip = track?.IsLocal == true ? "清除手动选择，优先使用同名 LRC 歌词" : "清除本曲手动匹配，恢复当前音源的歌词";
         LyricsMatchBtn.Visibility = _lyricsTarget != null ? Visibility.Visible : Visibility.Collapsed;
@@ -91,6 +92,8 @@ public partial class MainWindow
         MatchStatus.Text = "当前歌词 · " + (_lyricsSource.Length == 0 ? "正在读取" : _lyricsSource);
         MatchResults.ItemsSource = null;
         _idleHideTimer.Stop();
+        LyricsMatchPopup.SetCurrentValue(System.Windows.Controls.Primitives.Popup.PlacementTargetProperty,
+            sender == PrefMatch ? PrefMatch : LyricsMatchBtn);
         LyricsMatchPopup.IsOpen = true;
         MatchQuery.Focus();
         MatchQuery.SelectAll();

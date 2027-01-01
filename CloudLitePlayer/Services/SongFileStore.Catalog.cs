@@ -114,15 +114,13 @@ internal sealed partial class SongFileStore
         if (!Directory.Exists(_cache)) return tracks;
         CheckFolder(_cache);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var now = DateTime.UtcNow;
         foreach (var entry in new DirectoryInfo(_cache).EnumerateFiles(Prefix + "*" + CacheExtension)
             .Where(Owned).OrderByDescending(f => f.LastWriteTimeUtc))
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (entry.Length is <= 1024 or > PublicSongFile.MaxBytes ||
-                    now - entry.LastWriteTimeUtc >= Lifetime || entry.LastWriteTimeUtc > now.AddMinutes(1)) continue;
+                if (entry.Length is <= 1024 or > PublicSongFile.MaxBytes) continue;
                 var meta = new FileInfo(Path.ChangeExtension(entry.FullName, MetadataExtension));
                 if (!meta.Exists || !Owned(meta, MetadataExtension) || meta.Length is <= 0 or > 16384) continue;
                 using var input = meta.OpenRead();

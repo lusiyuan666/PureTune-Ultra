@@ -105,7 +105,7 @@ internal static class FreeSnapshotChecks
                     () => true, null, default, 2);
             }
             catch (IOException) { refused = true; }
-            await blocked.PruneAsync(1, new(owner, "guest"));
+            await blocked.PruneAsync(new(owner, "guest"));
             blocked.ClearFor(new(owner, "guest"));
             Require(refused && File.ReadAllBytes(saved).SequenceEqual(expected), reason + " preserves existing files");
         }
@@ -300,28 +300,29 @@ internal static class FreeSnapshotChecks
         qqSong.DurationMs = 52245;
         var audio = SilentMp3().Concat(SilentMp3()).ToArray();
         var asset = new FreeSnapshotAsset(new Uri("https://example.invalid/test.mp3"), ".mp3", audio.Length, 52245);
-        async Task Add(TrackItem item, string owner, int mb)
+        async Task Add(TrackItem item, string owner, int mb, FreeSnapshotSaveStatus expected = FreeSnapshotSaveStatus.Added)
         {
             item.DurationMs = 52245;
             var saved = await store.SaveAsync(item, owner, asset, (_, _) => Respond(audio),
                 () => true, null, default, mb);
-            Require(saved.Status == FreeSnapshotSaveStatus.Added, "separate provider save");
+            Require(saved.Status == expected, "separate provider save / capacity");
         }
         await Add(qqSong, qOwner, 1);
         await Add(Song(121), second, 1);
         await Add(Song(121), first, 1);
-        await Add(Song(122), first, 1);
+        await Add(Song(122), first, 1, FreeSnapshotSaveStatus.Full);
         Require(store.Usage.Count == 3 && store.Usage.Bytes == audio.Length * 3L &&
             store.UsageFor(neScope).Count == 1 && store.UsageFor(qqScope).Count == 1 &&
-            store.UsageFor(neOther).Count == 1, "per-provider and per-account eviction");
-        Require(store.ListOffline(neScope).Single().Id == 122 && store.ListOffline(qqScope).Single().Source == qq,
+            store.UsageFor(neOther).Count == 1, "per-provider and per-account quota");
+        Require(store.ListOffline(neScope).Single().Id == 121 && store.ListOffline(qqScope).Single().Source == qq,
             "filtered list never mixes accounts");
         await Add(Song(123), first, 4);
-        Require((await store.PruneAsync(1, neScope)).Count == 1 && store.UsageFor(qqScope).Count == 1 &&
-            store.UsageFor(neOther).Count == 1, "lowering a single limit");
+        await Add(Song(124), first, 1, FreeSnapshotSaveStatus.Full);
+        Require((await store.PruneAsync(neScope)).Count == 2 && store.UsageFor(qqScope).Count == 1 &&
+            store.UsageFor(neOther).Count == 1, "lowering a single limit preserves existing snapshots");
         store.FlushIndex();
         using var reopened = new FreeSnapshotStore(root, temp);
-        Require(reopened.UsageFor(new(first, qOwner)).Bytes == 2L * audio.Length &&
+        Require(reopened.UsageFor(new(first, qOwner)).Bytes == 3L * audio.Length &&
             reopened.UsageFor(qqScope).Count == 1 && reopened.HeadersRead == 0, "scoped totals after reopening");
         var history = reopened.OtherAccountUsage(ne, first);
         Require(history.Length == 1 && history[0].Owner == second && history[0].Usage == reopened.UsageFor(neOther) &&
@@ -330,9 +331,9 @@ internal static class FreeSnapshotChecks
         var third = FreeSnapshotStore.ScopeOwner(ne, "third");
         var past = reopened.OtherAccountUsage(ne, third);
         Require(past.Length == 2 && past.Select(row => row.Owner).ToHashSet().SetEquals([first, second]) &&
-            past.All(row => row.Usage.Count == 1 && row.Usage.Bytes == audio.Length) &&
+            past.All(row => row.Usage.Count == (row.Owner == first ? 2 : 1) && row.Usage.Bytes == audio.Length * row.Usage.Count) &&
             reopened.HeadersRead == 0, "separate historical storage totals without rescanning songs");
-        Require(reopened.ClearFor(qqScope) == 0 && reopened.UsageFor(neScope).Count == 1 &&
+        Require(reopened.ClearFor(qqScope) == 0 && reopened.UsageFor(neScope).Count == 2 &&
             reopened.UsageFor(neOther).Count == 1 && reopened.UsageFor(qqScope).Count == 0, "only QQ clear");
         Require(reopened.ClearFor(neScope) == 0 && reopened.UsageFor(neOther).Count == 1,
             "only current Netease clear");
@@ -356,7 +357,7 @@ internal static class FreeSnapshotChecks
             reloaded.CacheChoice("guest") == null &&
             reloaded.SnapshotLimit(ne) == 1024 && reloaded.SnapshotLimit(qq) == 5120,
             "cache consent survives restart and never crosses accounts");
-        Console.WriteLine("PASS platform-scoped usage, limits, eviction, catalogue, clear, legacy settings and restart");
+        Console.WriteLine("PASS platform-scoped usage, limits, retention, catalogue, clear, legacy settings and restart");
     }
 
     private static async Task VerifyIndex(string root, string temp)
@@ -558,15 +559,15 @@ internal static class FreeSnapshotChecks
                     FreeSnapshotSaveStatus.Added, "first fits one-megabyte budget");
             Require((await store.SaveAsync(second, owner, asset, Fetch, () => true, null, default, 1)).Status ==
                     FreeSnapshotSaveStatus.Added, "second fits one-megabyte budget");
-            Require((await store.SaveAsync(third, owner, asset, Fetch, () => true, null, default, 1)).Status ==
-                    FreeSnapshotSaveStatus.Added && store.Usage.Count == 2,
-                "evict only the oldest snapshot to admit a third");
-            Require(await store.FindAsync(first, owner, default) == null &&
-                    await store.FindAsync(second, owner, default) != null &&
-                    await store.FindAsync(third, owner, default) != null && File.ReadAllText(keep) == "keep",
-                "LRU isolation from unrelated files");
+            Require((await store.SaveAsync(third, owner, asset, (_, _) => throw new Exception("full cache fetched audio"),
+            () => true, null, default, 1)).Status == FreeSnapshotSaveStatus.Full && store.Usage.Count == 2,
+            "quota rejects a third snapshot before download");
+        Require(await store.FindAsync(first, owner, default) != null &&
+            await store.FindAsync(second, owner, default) != null &&
+            await store.FindAsync(third, owner, default) == null && File.ReadAllText(keep) == "keep",
+            "both original snapshots survive and unrelated files are untouched");
 
-            string? secondPath = await store.FindAsync(second, owner, default);
+        string? secondPath = await store.FindAsync(second, owner, default);
             File.SetLastWriteTimeUtc(secondPath!, DateTime.UtcNow.AddDays(-3));
             using (var oldStore = new FreeSnapshotStore(root, temp))
             {

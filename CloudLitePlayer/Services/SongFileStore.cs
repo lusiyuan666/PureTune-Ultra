@@ -9,6 +9,7 @@ using ManagedBass;
 
 namespace CloudLitePlayer.Services;
 
+internal sealed class SongCacheFullException() : IOException("播放缓存空间不足，已保留现有歌曲");
 internal sealed record SongSaveResult(string Path, bool Existed);
 internal readonly record struct SongCacheUsage(int Count, long Bytes);
 
@@ -19,7 +20,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
     private const string Prefix = "pt1-";
     private const string CacheExtension = ".ptcache";
     private const string PartExtension = ".ptpart";
-    private static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
+    private readonly SemaphoreSlim _singleCommit = new(1, 1);
     private static readonly HashSet<char> BadCharacters = new(Path.GetInvalidFileNameChars());
     private readonly string _cache = Path.Combine(dataDirectory, "AudioCache");
     internal string DefaultFolder { get; } = Path.Combine(dataDirectory, "Downloads");
@@ -111,20 +112,21 @@ internal sealed partial class SongFileStore(string dataDirectory)
     }
 
     // Only files with our generated names in the private cache can be evicted.
-    internal SongCacheUsage Prune(int limitMb)
+    // Turning caching off or lowering its limit must never behave like an explicit clear.
+    internal SongCacheUsage MeasureCache() => ScanCache(clear: false);
+    internal SongCacheUsage ClearCache() => ScanCache(clear: true);
+
+    private SongCacheUsage ScanCache(bool clear)
     {
         if (!Directory.Exists(_cache)) return default;
         CheckFolder(_cache);
         RemoveInterruptedTransfers(_cache);
         CleanOrphanMetadata();
-        long total = 0, limit = Limit(limitMb) * 1024L * 1024L;
+        long total = 0;
         int count = 0;
-        var now = DateTime.UtcNow;
-        foreach (var entry in new DirectoryInfo(_cache).EnumerateFiles(Prefix + "*" + CacheExtension)
-            .Where(Owned).OrderByDescending(f => f.LastWriteTimeUtc))
+        foreach (var entry in new DirectoryInfo(_cache).EnumerateFiles(Prefix + "*" + CacheExtension).Where(Owned))
         {
-            if (entry.Length is <= 1024 or > PublicSongFile.MaxBytes || total + entry.Length > limit ||
-                entry.LastWriteTimeUtc > now.AddMinutes(1) || now - entry.LastWriteTimeUtc >= Lifetime)
+            if (clear)
             {
                 RemoveCachedFile(entry);
                 entry.Refresh();
@@ -134,6 +136,14 @@ internal sealed partial class SongFileStore(string dataDirectory)
             total += entry.Length;
         }
         return new(count, total);
+    }
+
+    private void CheckCapacity(long incoming, int limitMb)
+    {
+        long remaining = Limit(limitMb) * 1048576L - incoming;
+        if (remaining < 0) throw new SongCacheFullException();
+        foreach (var file in new DirectoryInfo(_cache).EnumerateFiles(Prefix + "*" + CacheExtension).Where(Owned))
+            if ((remaining -= file.Length) < 0) throw new SongCacheFullException();
     }
 
     private static async Task<string> DigestAsync(string file, CancellationToken ct)
@@ -153,7 +163,6 @@ internal sealed partial class SongFileStore(string dataDirectory)
         {
             ct.ThrowIfCancellationRequested();
             if (entry.Length is <= 1024 or > PublicSongFile.MaxBytes ||
-                DateTime.UtcNow - entry.LastWriteTimeUtc >= Lifetime || entry.LastWriteTimeUtc > DateTime.UtcNow.AddMinutes(1) ||
                 entry.Name.Substring(prefix.Length, 64) != await DigestAsync(entry.FullName, ct).ConfigureAwait(false))
             {
                 RemoveCachedFile(entry);
@@ -199,7 +208,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
     internal async Task<SongSaveResult> SaveAsync(TrackItem song, PublicSongFile asset, bool cache,
         string? directory, int limitMb, Func<Uri, CancellationToken, Task<HttpResponseMessage>> fetch,
         Func<bool> current, IProgress<int>? progress, CancellationToken ct,
-        string owner = "guest", bool pruneAfterSave = true, SemaphoreSlim? commitGate = null, CacheTransfers? transfers = null)
+        string owner = "guest", SemaphoreSlim? commitGate = null, CacheTransfers? transfers = null)
     {
         void CheckCurrent()
         {
@@ -209,8 +218,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
         CheckCurrent();
         if (!PublicSongFile.Supported(song) || song.Fee != 0 || asset.Address.Scheme != Uri.UriSchemeHttps ||
             asset.Extension is not (".mp3" or ".m4a") || asset.Bytes is <= 1024 or > PublicSongFile.MaxBytes ||
-            !PublicSongFile.Matches(song.DurationMs, asset.DurationMs) ||
-            cache && Limit(limitMb) * 1024L * 1024L < asset.Bytes)
+            !PublicSongFile.Matches(song.DurationMs, asset.DurationMs))
             throw new InvalidDataException("没有取得可保存的完整音频");
         string folder = cache ? _cache : DownloadFolder(directory);
         Directory.CreateDirectory(folder);
@@ -222,6 +230,8 @@ internal sealed partial class SongFileStore(string dataDirectory)
             EnsureMetadata(hit, song);
             return new(hit, true);
         }
+        // A batch has already reserved its budget before fetching. Recheck at commit below.
+        if (cache && commitGate == null) CheckCapacity(asset.Bytes, limitMb);
         if (cache && !RoomForCache(asset.Bytes)) throw new IOException("缓存盘需要保留 1 GB 可用空间");
         string tmp = Path.Combine(folder, Prefix + Guid.NewGuid().ToString("N") + PartExtension);
         bool created = false, commitHeld = false;
@@ -271,6 +281,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
                 throw new InvalidDataException("音频无法读取或时长不完整");
             // Transfer and validation can overlap. Publish the final pair only while
             // pruning/clearing is excluded, then release before the next download.
+            if (cache) commitGate ??= _singleCommit;
             if (commitGate != null)
             {
                 await commitGate.WaitAsync(ct).ConfigureAwait(false);
@@ -297,6 +308,8 @@ internal sealed partial class SongFileStore(string dataDirectory)
                     continue;
                 }
                 CheckCurrent();
+                if (cache) CheckCapacity(asset.Bytes, limitMb);
+                CheckCurrent();
                 File.Move(tmp, output, overwrite: false);
                 created = false;
                 if (cache)
@@ -312,7 +325,6 @@ internal sealed partial class SongFileStore(string dataDirectory)
                         RemoveCachedFile(new FileInfo(output));
                         throw;
                     }
-                    if (pruneAfterSave) Prune(limitMb);
                 }
                 progress?.Report(100);
                 return new(output, false);

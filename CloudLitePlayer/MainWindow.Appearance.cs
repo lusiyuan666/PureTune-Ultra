@@ -47,14 +47,18 @@ public partial class MainWindow
     {
         _settings.GlassIntensity = Look.Glass;
         _settings.LyricsBackgroundStyle = Look.LyricsBackdrop;
-        _settings.ThemePreset = new[] { "RosePaper", "Porcelain", "Carbon", "PureBlack", "Dynamic", "DynamicLight" }
+        _settings.ThemePreset = MatchTheme(Look);
+    }
+
+    // A palette deliberately ignores lyric, font and glass options.
+    private static string MatchTheme(AppearanceProfile look) =>
+        new[] { "RosePaper", "Porcelain", "Carbon", "PureBlack", "Dynamic", "DynamicLight" }
             .FirstOrDefault(k =>
             {
                 var preset = AppearanceProfile.Preset(k);
-                return Look.Mode == preset.Mode && Look.Accent == preset.Accent &&
-                    Look.Graphite == preset.Graphite && Look.Background == preset.Background;
+                return look.Mode == preset.Mode && string.Equals(look.Accent, preset.Accent, StringComparison.OrdinalIgnoreCase) &&
+                    look.Graphite == preset.Graphite && look.Background == preset.Background;
             }) ?? "Custom";
-    }
 
     private void BeginAppearanceSession()
     {
@@ -97,9 +101,8 @@ public partial class MainWindow
             GraphiteOption.IsChecked = p.Graphite;
             GraphiteOption.IsEnabled = p.Mode != "Light";
             GlassAdjust.IsEnabled = p.Glass != "Off";
-            ImageOptions.Visibility = WallpaperRow.Visibility = p.Background == "Image" ? Visibility.Visible : Visibility.Collapsed;
-            ColorOptions.Visibility = p.Background is "Diffuse" or "Flow" or "Artwork" ? Visibility.Visible : Visibility.Collapsed;
-            MotionOptions.Visibility = p.Background is "Flow" or "Diffuse" or "Artwork" ? Visibility.Visible : Visibility.Collapsed;
+            ImageOptions.IsEnabled = WallpaperRow.IsEnabled = p.Background == "Image";
+            ColorOptions.IsEnabled = MotionOptions.IsEnabled = p.Background is "Diffuse" or "Flow" or "Artwork";
             WallpaperLabel.Text = string.IsNullOrWhiteSpace(SkinWallpaper) ? NoPicture : Path.GetFileName(SkinWallpaper);
             TuneSpeed.IsEnabled = p.Motion;
             TuneSpeed.Value = p.Speed;
@@ -122,11 +125,8 @@ public partial class MainWindow
             ReadTransparency.Text = p.Transparency + "%";
             ReadBlur.Text = p.Blur + "%";
             ReadRim.Text = p.Rim + "%";
-            CurrentThemeText.Text = (p.Mode == "System" ? "跟随系统" : IsCurrentThemeLight ? "白色" : p.Graphite ? "石墨深灰" : "黑色") +
-                "  ·  " + (p.Accent == "Cover" ? "强调色随封面" : p.Accent) + "  ·  " +
-                (p.Background switch { "Solid" => "纯色", "Flow" => "流光沉浸", "Diffuse" => "主色弥散", "Artwork" => "封面模糊", _ => "本地图片" });
-            UpdateThemeCardHighlights();
             UpdateGlassIntensityVisuals();
+            if (_isSettingsOpen && !EditingAppearance && PreferenceViewport.IsVisible) UpdatePreferenceScope();
         }
         finally { _syncLook = false; }
     }
@@ -277,8 +277,24 @@ public partial class MainWindow
 
     private void ResetAppearance(object sender, RoutedEventArgs e)
     {
-        SkinWallpaper = "";
-        ChangeLook(DefaultLook);
+        var defaults = DefaultLook;
+        if (_preferenceId is "Background" or "Library") SkinWallpaper = "";
+        ChangeLook(_preferenceId switch
+        {
+            "Theme" => Look with { Mode = defaults.Mode, Accent = defaults.Accent, Graphite = defaults.Graphite },
+            "Background" => Look with
+            {
+                Background = defaults.Background, Strength = defaults.Strength, Saturation = defaults.Saturation,
+                Motion = defaults.Motion, Speed = defaults.Speed, Transition = defaults.Transition,
+                ImageBlur = defaults.ImageBlur, ImageBrightness = defaults.ImageBrightness
+            },
+            "Glass" => Look with { Glass = defaults.Glass, Transparency = defaults.Transparency,
+                Blur = defaults.Blur, Rim = defaults.Rim, Tint = defaults.Tint },
+            "Ink" => Look with { LyricsHighlight = defaults.LyricsHighlight, CustomLyricColor = defaults.CustomLyricColor },
+            "Scene" => Look with { LyricsMode = defaults.LyricsMode, LyricsBackdrop = defaults.LyricsBackdrop },
+            "Library" => defaults,
+            _ => Look
+        });
     }
 
     private string AvailableName(string name)

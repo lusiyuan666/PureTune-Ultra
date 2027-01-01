@@ -422,11 +422,13 @@ func recoverInstall(d string) error {
 	if e := regularTree(w); e != nil {
 		return e
 	}
-	if owner, e := os.ReadFile(join(w, "owner")); e != nil || string(owner) != product {
+	if owner, e := os.ReadFile(join(w, "owner")); os.IsNotExist(e) && missing(join(w, "owner")) {
+		return preserveLegacyProbe(d)
+	} else if e != nil || string(owner) != product {
 		return fail("发现未知的安装恢复目录，请检查 %s", w)
 	}
-	if !exists(join(w, "state.json")) {
-		return os.RemoveAll(w)
+	if missing(join(w, "state.json")) {
+		return discardJournal(w)
 	}
 	var j journal
 	b, e := os.ReadFile(join(w, "state.json"))
@@ -518,7 +520,7 @@ func recoverInstall(d string) error {
 	if e = setRun(string(startup)); e != nil {
 		return e
 	}
-	return os.RemoveAll(w)
+	return discardJournal(w)
 }
 
 // In-place updates have no recovery manifest. Retain the program and

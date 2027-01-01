@@ -14,10 +14,15 @@ internal sealed class LyricFollowMotion
 
     // The departing row starts the wave. Keep the entire visible tail inside
     // the next cue on fast tracks instead of letting several waves pile up.
-    internal static (int Duration, int Delay) LineTiming(int relativeRow, double cueMs)
+    internal static (int Duration, int Delay) LineTiming(int relativeRow, double cueMs, double extraMs = 0)
     {
-        double scale = Math.Clamp((cueMs - 20) / 1150, 0, 1);
+        const int waveMs = 600 + 11 * 50;
+        double available = Math.Max(0, cueMs - 20);
+        double scale = Math.Min(available / waveMs, 1);
         int duration = Math.Max(1, (int)Math.Round(600 * scale));
+        // A wrapped or bilingual cue may travel several times as far. Stretch
+        // only the movement into spare time, never the start or the song clock.
+        duration += (int)Math.Min(Math.Clamp(extraMs, 0, 300), Math.Max(0, available - waveMs));
         int delay = (int)Math.Round(50 * scale * Math.Clamp(relativeRow + 1, 0, 11));
         return (duration, delay);
     }
@@ -35,10 +40,16 @@ internal sealed class LyricFollowMotion
     // stagger. A pending clock has not started yet, a missing one is at rest.
     private AnimationClock? _cueClock;
     internal double CueProgress => _cueClock == null ? 1 : _cueClock.CurrentProgress ?? 0;
+    private int _cueHoldMs;
+    // The opening keyframe holds the row still. Finish handing off the ink
+    // inside that interval, leaving one compositor frame before translation.
+    internal float IncomingStandby => _cueClock == null || _cueHoldMs < 20 ? 0 :
+        (float)Math.Clamp(1 - (_cueClock.CurrentTime?.TotalMilliseconds ?? 0) / (_cueHoldMs - 10), 0, 1);
 
-    private void AnimateCue(TranslateTransform move, DoubleAnimationBase animation)
+    private void AnimateCue(TranslateTransform move, DoubleAnimationBase animation, int holdMs = 0)
     {
         var clock = animation.CreateClock();
+        _cueHoldMs = holdMs;
         _cueClock = clock;
         clock.Completed += CueCompleted;
         move.ApplyAnimationClock(TranslateTransform.YProperty, clock);
@@ -63,7 +74,7 @@ internal sealed class LyricFollowMotion
             items.ItemContainerGenerator.ContainerFromIndex(_anchorIndex) != _anchor) return;
         _corrections--;
         double y = _anchor.TranslatePoint(new Point(), viewer).Y;
-        if (_moving.TryGetValue(_anchor, out var shift)) y -= shift.Y;
+        if (_moving.TryGetValue(_anchor, out var shift) && _anchor.RenderTransform == shift) y -= shift.Y;
         double error = y + _anchor.ActualHeight / 2 - viewer.ViewportHeight * FocusHeight;
         if (Math.Abs(error) > PositionTolerance)
             viewer.ScrollToVerticalOffset(Math.Clamp(viewer.VerticalOffset + error, 0, viewer.ScrollableHeight));
@@ -123,7 +134,7 @@ internal sealed class LyricFollowMotion
 
         double oldOffset = viewer.VerticalOffset;
         double top = anchor.TranslatePoint(new Point(), viewer).Y;
-        if (_moving.TryGetValue(anchor, out var previous))
+        if (_moving.TryGetValue(anchor, out var previous) && anchor.RenderTransform == previous)
             top -= previous.Y;
         double target = Math.Clamp(oldOffset + top + anchor.ActualHeight / 2 -
             viewer.ViewportHeight * FocusHeight, 0, viewer.ScrollableHeight);
@@ -135,10 +146,20 @@ internal sealed class LyricFollowMotion
         // motion still in progress, so the new first frame matches the last.
         bool adjacent = _anchor != null && Math.Abs(index - _anchorIndex) == 1;
         bool forward = adjacent && index > _anchorIndex && delta > 0 && SystemParameters.ClientAreaAnimation;
+        // With layout rounding, WPF scrolls the panel by whole device pixels.
+        // Cancel exactly that displacement on the first frame. The spline and
+        // glyph positions remain fractional throughout the move.
+        if (forward && viewer.UseLayoutRounding)
+        {
+            double scale = VisualTreeHelper.GetDpi(viewer).DpiScaleY;
+            delta = Math.Round(delta * scale) / scale;
+        }
         var offsets = new Dictionary<FrameworkElement, double>(_moving.Count);
         double carry = 0;
         foreach (var (row, transform) in _moving)
         {
+            // Cleared/recycled containers can reappear at a different index.
+            if (row.RenderTransform != transform) continue;
             offsets[row] = transform.Y;
             carry = Math.Max(carry, Math.Abs(transform.Y));
         }
@@ -174,7 +195,10 @@ internal sealed class LyricFollowMotion
         // Spread tall steps over a few more frames. Base the distance on
         // viewport height so the same verse has the same pace in fullscreen.
         double distance = adjacent ? Math.Abs(delta) / viewer.ViewportHeight : 0;
-        double extra = Math.Clamp((distance - 0.12) * 1100, 0, 150);
+        // A wrapped original plus its translation can span over a third of
+        // the viewport. Keep the same easing and cascade, limiting peak speed
+        // only when the gap until the next cue allows it.
+        double extra = Math.Clamp((distance - 0.12) * 1100, 0, 300);
         int durationMs = Math.Min(maxDurationMs, 470 + (int)Math.Round(extra));
 
         bool AnimateRow(int i)
@@ -191,7 +215,7 @@ internal sealed class LyricFollowMotion
             // Page entrance and manual navigation have their own timing.
             int lag = Math.Clamp((i - index) * direction, 0, 5);
             var (travel, delay) = waveMs > 0
-                ? LineTiming(i - index, waveMs)
+                ? LineTiming(i - index, waveMs, extra)
                 : (durationMs, leadInMs + lag * Math.Min(22, durationMs / 22));
             var move = row.RenderTransform as TranslateTransform;
             if (move == null || move.IsFrozen)
@@ -202,7 +226,10 @@ internal sealed class LyricFollowMotion
                 animation.KeyFrames.Add(new LinearDoubleKeyFrame(start, TimeSpan.FromMilliseconds(delay)));
             animation.KeyFrames.Add(new SplineDoubleKeyFrame(0, TimeSpan.FromMilliseconds(travel + delay), waveMs > 0 ? LineTravel : Settle));
             Timeline.SetDesiredFrameRate(animation, fps);
-            if (i == index && leadInMs == 0) AnimateCue(move, animation);
+            if (i == index && leadInMs == 0)
+            {
+                AnimateCue(move, animation, waveMs > 0 ? delay : 0);
+            }
             else move.BeginAnimation(TranslateTransform.YProperty, animation);
             _moving.Add(row, move);
             return true;
@@ -223,7 +250,7 @@ internal sealed class LyricFollowMotion
         double offset = viewer.VerticalOffset;
         if (_seekMotion != null)
             offset = Math.Clamp(offset - _seekMotion.Y, 0, viewer.ScrollableHeight);
-        else if (_anchor != null && _moving.TryGetValue(_anchor, out var anchorMove))
+        else if (_anchor != null && _moving.TryGetValue(_anchor, out var anchorMove) && _anchor.RenderTransform == anchorMove)
             offset = Math.Clamp(offset - anchorMove.Y, 0, viewer.ScrollableHeight);
         Clear();
         if (Math.Abs(offset - viewer.VerticalOffset) > 0.01)

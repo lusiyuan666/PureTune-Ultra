@@ -101,6 +101,9 @@ public class AppSettings
     public bool PinDesktopLyrics { get; set; } = true;
     public bool HideLyricsInGames { get; set; }
     public bool HideLyricsInFullscreen { get; set; } = true;
+    public bool WaitForNextLyric { get; set; }
+    public int LyricSweepPace { get; set; } = 1; // Legacy index, only read until the first adjustment.
+    public double? LyricSweepSpeedPercent { get; set; }
     public bool EstimateLyricSweep { get; set; } = true;
     public bool EnableLyricBlur { get; set; } = true;
     public int LyricBlurStrengthPercent { get; set; } = 100;

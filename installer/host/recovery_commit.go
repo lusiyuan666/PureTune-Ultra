@@ -173,12 +173,7 @@ func finishCommitted(d string, j journal) error {
 	if !j.InPlace && !j.Managed {
 		remove(join(j.DestData, ".PureTune-copy-"+j.Stamp))
 	}
-	// Invalidate rollback before recursive cleanup so a crash cannot remove
-	// done first and re-activate an old, already committed transaction.
-	if e := remove(join(work, "state.json")); e != nil {
-		return e
-	}
-	if err := os.RemoveAll(work); err != nil {
+	if err := discardJournal(work); err != nil {
 		return err
 	}
 	if j.Managed && (j.Point != nil || j.Fresh && !j.Keep) {
@@ -238,5 +233,7 @@ func probePlayer(d string) error {
 	if c.ProcessState == nil || c.ProcessState.ExitCode() != 73 {
 		return fail("播放器启动自检失败，已停止升级：%v", err)
 	}
-	return os.RemoveAll(tmp)
+	// A successful self-check is independent of Windows releasing its image.
+	// The owning journal disposes of tmp after commit or completed rollback.
+	return nil
 }

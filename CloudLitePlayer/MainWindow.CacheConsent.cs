@@ -108,8 +108,8 @@ public partial class MainWindow
         CacheInviteHeading.Text = $"为{platform}开启自动缓存？";
         bool playback = _settings.SongCacheLimitMb != 0;
         CacheInviteDetails.Text = playback
-            ? "自动保存当前和接下来可缓存的歌曲。免费听生效后，还会缓存待播清单和歌单。"
-            : "普通播放缓存已关闭。开启后，仅在免费听生效时自动缓存待播清单和歌单。";
+            ? "自动缓存当前和接下来的歌曲。免费听生效时，还会为待播清单和歌单中支持的歌曲保存快照。只要快照还在，免费时长结束后也能听。"
+            : "普通播放缓存已关闭。开启后，免费听生效时会为待播清单和歌单中支持的歌曲保存快照。只要快照还在，免费时长结束后也能听。";
         string size = (_settings.SnapshotLimit(prompt.Source) / 1024m).ToString("0.###");
         CacheInviteFootnote.Text = $"仅限当前账号 · 快照上限 {size} GB · 可在设置中调整";
         CacheInviteCard.Visibility = Visibility.Visible;

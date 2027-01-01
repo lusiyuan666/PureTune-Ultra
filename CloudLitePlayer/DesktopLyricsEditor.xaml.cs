@@ -22,6 +22,7 @@ public partial class DesktopLyricsEditor : UserControl
         _changed = changed;
         _embedded = embedded;
         InitializeComponent();
+        if (embedded) Sections.Visibility = Visibility.Collapsed;
         _pages = [LayoutPage, MotionPage, FontPage, ColorPage, VisibilityPage];
         string[] names = ["布局", "动效", "字体", "色彩", "显隐"];
         for (int i = 0; i < names.Length; i++)
@@ -56,7 +57,11 @@ public partial class DesktopLyricsEditor : UserControl
             if (page.Children.Count == 0) BuildMotion();
             bool game = _options.Layout == "Game";
             foreach (UIElement child in MotionPage.Children)
-                child.Visibility = ReferenceEquals(child, _staticHint) == game ? Visibility.Visible : Visibility.Collapsed;
+            {
+                if (ReferenceEquals(child, _staticHint)) child.Visibility = game ? Visibility.Visible : Visibility.Collapsed;
+                else if (_embedded) child.IsEnabled = !game;
+                else child.Visibility = game ? Visibility.Collapsed : Visibility.Visible;
+            }
         }
     }
 
@@ -188,10 +193,10 @@ public partial class DesktopLyricsEditor : UserControl
             if (o.Layout == "Game")
             {
                 var game = Card(detail, "游戏静态");
-                Hint(game, "单行原位换句，长句自动缩小。暂停逐字、滚动和桌面 HDR，切换布局后恢复。");
-                Hint(game, "外部应用全屏或指定游戏在前台时，临时置顶并穿透鼠标，忽略游戏和全屏隐藏选项。独占全屏可能挡住歌词，建议使用无边框全屏。");
+                Hint(game, "原位换句，长句缩小。暂停逐字、滚动和桌面 HDR，切换布局后恢复。");
+                Hint(game, "游戏和全屏时临时置顶并穿透鼠标，忽略这两项隐藏规则。独占全屏建议改用无边框。");
             }
-            else Hint(detail, "游戏中看不到歌词？在「显隐」中设置游戏和其他全屏窗口的显示方式。");
+            else if (!_embedded) Hint(detail, "可在「显隐」中设置游戏和全屏时的显示方式。");
             var align = Card(detail, "文字对齐");
             (string, string)[] positions = [("Left", "左对齐"), ("Center", "居中"), ("Right", "右对齐")];
             if (o.Layout == "Alternate") positions = [.. positions, ("Alternate", "左右交替")];
@@ -307,7 +312,7 @@ public partial class DesktopLyricsEditor : UserControl
         var ink = Card(FontPage, "文字效果");
         Adjust(ink, "描边", o.Outline, 0, 4, .1, v => { o.Outline = v; _changed(); });
         Adjust(ink, "阴影", o.Shadow, 0, 1, .01, v => { o.Shadow = v; _changed(); }, Percent);
-        Adjust(ink, "不透明度", o.Opacity, .2, 1, .01, v => { o.Opacity = v; _changed(); }, Percent);
+        Adjust(ink, "整体不透明度", o.Opacity, .2, 1, .01, v => { o.Opacity = v; _changed(); }, Percent);
 
         try
         {
@@ -358,7 +363,7 @@ public partial class DesktopLyricsEditor : UserControl
             v => o.AlternateScreenOnFullscreen = v);
         Hint(full, "独占全屏可绕过桌面合成，置顶也可能看不到歌词。单屏请在游戏中选无边框全屏。双屏可开启临时移屏，切回桌面后自动归位。仅在允许显示歌词时生效。");
         var hide = Card(VisibilityPage, "自动隐藏");
-        Switch(hide, "打开播放页时隐藏", o.HideOnLyricsPage, v => o.HideOnLyricsPage = v);
+        Switch(hide, "打开主歌词页时隐藏", o.HideOnLyricsPage, v => o.HideOnLyricsPage = v);
         Switch(hide, "没有歌词时隐藏", o.HideWithoutLyrics, v => o.HideWithoutLyrics = v);
         var pause = Card(VisibilityPage, "暂停播放");
         Switch(pause, "暂停时调暗", o.DimOnPause, v => o.DimOnPause = v);
@@ -408,7 +413,7 @@ public partial class DesktopLyricsEditor : UserControl
             chip.Click += (_, _) => ApplyColor(Color.FromArgb(CurrentColor().A, color.R, color.G, color.B));
             Swatches.Children.Add(chip);
         }
-        string[] channels = ["红", "绿", "蓝", "不透明度"];
+        string[] channels = ["红", "绿", "蓝", "颜色不透明度"];
         for (int i = 0; i < channels.Length; i++)
         {
             int index = i;
@@ -428,14 +433,14 @@ public partial class DesktopLyricsEditor : UserControl
         }
         ShowColor();
 
-        var theme = Card(ColorPage, "歌词背景");
+        var theme = Card(ColorPage, "歌词底板");
         var background = new StackPanel();
         var hint = new TextBlock { Style = (Style)FindResource("Hint") };
         Choices(theme, o.Theme, v => { o.Theme = v; BackgroundControls(); },
             ("Clear", "透明"), ("Glass", "玻璃"), ("Album", "专辑色"), ("Contrast", "高对比"));
         theme.Children.Add(hint);
         theme.Children.Add(background);
-        Adjust(background, "背景不透明度", o.BackgroundOpacity, 0, 1, .01, v => { o.BackgroundOpacity = v; _changed(); }, Percent);
+        Adjust(background, "底板不透明度", o.BackgroundOpacity, 0, 1, .01, v => { o.BackgroundOpacity = v; _changed(); }, Percent);
         Adjust(background, "圆角", o.Radius, 0, 40, 1, v => { o.Radius = v; _changed(); });
         BackgroundControls();
 
@@ -444,8 +449,8 @@ public partial class DesktopLyricsEditor : UserControl
             background.Visibility = o.Theme == "Clear" ? Visibility.Collapsed : Visibility.Visible;
             hint.Text = o.Theme switch
             {
-                "Album" => "有封面配色时，已唱文字跟随封面，背景不透明度至少为 56%。",
-                "Contrast" => "已唱文字和译文使用白色，背景不透明度至少为 80%。切回透明或玻璃可恢复自选颜色。",
+                "Album" => "有封面配色时，已唱文字跟随封面，底板不透明度至少为 56%。",
+                "Contrast" => "已唱文字和译文使用白色，底板不透明度至少为 80%。切回透明或玻璃可恢复自选颜色。",
                 _ => ""
             };
             hint.Visibility = hint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;

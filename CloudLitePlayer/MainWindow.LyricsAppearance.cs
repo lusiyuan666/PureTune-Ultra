@@ -151,8 +151,7 @@ public partial class MainWindow
     private void ApplyLyricDepth(int first, int last, bool animate = false)
     {
         int focus = Math.Max(0, _activeLyricIndex);
-        double cueMs = focus + 1 < _lyrics.Count
-            ? (_lyrics[focus + 1].Time - _lyrics[focus].Time).TotalMilliseconds : double.PositiveInfinity;
+        double cueMs = LyricFocusSpanMs(focus);
         double blurScale = _settings.EnableLyricBlur && !_settings.UltraLowMemoryMode
             ? _lyricsTypeScale * (_settings.LyricBlurStrengthPercent / 100d) : 0;
         for (int i = Math.Max(0, first); i <= Math.Min(last, _lyrics.Count - 1); i++)

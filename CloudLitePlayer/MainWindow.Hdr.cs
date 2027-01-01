@@ -246,7 +246,8 @@ public partial class MainWindow
                 Math.Abs(BigCoverNextScale.ScaleX - 1) < .001 && Math.Abs(BigCoverNextTranslate.Y) < .1 &&
                 !HdrOccluded(BigCoverContainer);
             KaraokeText? active = null;
-            bool returning = false;
+            bool warmNext = false;
+            float standby = 0;
             float baseOpacity = 1;
             float rowLight = 1;
             if (!_isCoverFocusMode && !_browsingLyrics && LyricsItemsControl.IsVisible &&
@@ -280,11 +281,24 @@ public partial class MainWindow
                         // Let WPF warm the departing row behind the opaque base
                         // while it is still stationary. Removing the native surface
                         // at the cue must not uncover an empty previous WPF frame.
-                        returning = msLeft <= 250 && progress >= 1 && fade >= .999f;
+                        warmNext = progress >= 1 && fade >= .999f && msLeft > 80;
+                        // For an early move through a long rest there is no light
+                        // yet. Leave the waiting row in its existing blur until
+                        // it has focused, and finish the transfer before onset.
+                        var current = _lyrics[_activeLyricIndex];
+                        double untilVoice = (current.VocalStart?.TotalMilliseconds ?? 0) - text.HighlightPosition;
+                        if (current.Words.Count > 0 && untilVoice > 0 && current.VocalStart is { } first &&
+                            (first + _lyricOffset - LyricCueTime(_activeLyricIndex)).TotalMilliseconds >=
+                                current.FocusDelayMs + current.FocusDurationMs + 120)
+                            standby = (float)Math.Clamp((untilVoice - 40) / 80, 0, 1);
+                        else if (progress >= 1 && fade >= .999f)
+                            standby = (float)Math.Clamp((250 - msLeft) / 100, 0, 1);
+                        else if (progress < 1 && text.FocusProgress == 0)
+                            standby = _lyricFollow.IncomingStandby;
                         baseOpacity = fade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity;
-                        rowLight *= _lyrics[_activeLyricIndex].Words.Count == 0
-                            ? HdrHighlights.LineLight(msLeft, progress)
-                            : HdrHighlights.TimedLight(msLeft);
+                        rowLight *= current.Words.Count == 0
+                            ? HdrHighlights.LineLight(msLeft, text.LineLevel)
+                            : HdrHighlights.TimedLight(text.HighlightPosition, current.VocalEnd);
                         active = text;
                     }
                 }
@@ -292,7 +306,16 @@ public partial class MainWindow
             // The glyphs and their light share one HWND-local transform and
             // opacity. Native movement of that HWND needs no screen offset.
             _hdrRenderer.Render(BigCoverContainer, artReady ? BigCoverImage.Source : null,
-                BigCoverClip.RadiusX, active, fade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity, fade, baseOpacity, returning);
+                BigCoverClip.RadiusX, active, fade * rowLight * (float)ImmersiveRightLyricsColumn.Opacity, fade, baseOpacity, standby);
+            if (warmNext)
+            {
+                try { _hdrRenderer.WarmNext(_wordClock.Next, ((RenderingEventArgs)args).RenderingTime); }
+                catch (Exception error)
+                {
+                    _hdrRenderer.PrepareNext(null);
+                    DiagnosticLogger.Warn("HDR", $"Skipping next mask: {error.GetType().Name}");
+                }
+            }
         }
         catch (Exception error) { FailHdr(error); }
     }

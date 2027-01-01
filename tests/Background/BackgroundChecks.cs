@@ -755,6 +755,7 @@ public partial class MainWindow
 
         Click(SettingsBtn);
         Pump(320);
+        GoToPreference("Storage"); Pump(85);
         bool hadCache = _preferenceCache != null;
         AddWheelScroll(SettingsScroll, 200, false);
         Pump(55);

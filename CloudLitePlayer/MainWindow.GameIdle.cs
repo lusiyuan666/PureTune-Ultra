@@ -112,10 +112,6 @@ public partial class MainWindow
     private void DesktopPreference_Click(object sender, RoutedEventArgs e)
     {
         _settings.PinDesktopLyrics = PinLyricsBox.IsChecked == true;
-        _settings.HideLyricsInGames = ShowGameLyricsBox.IsChecked != true;
-        _settings.HideLyricsInFullscreen = ShowFullLyricsBox.IsChecked != true;
-        _settings.DesktopLyrics.HideOnGame = _settings.HideLyricsInGames;
-        _settings.DesktopLyrics.HideOnFullscreen = _settings.HideLyricsInFullscreen;
         _desktopLyricsWindow?.ApplyPin(_settings.PinDesktopLyrics);
         CheckDesktopVisibility();
         AppSettingsService.SaveAsync(_settings);

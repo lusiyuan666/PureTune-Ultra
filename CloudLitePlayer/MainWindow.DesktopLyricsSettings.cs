@@ -20,14 +20,14 @@ public partial class MainWindow
         AutomationProperties.SetName(MiniDesktopLyricsButton, action);
         AutomationProperties.SetItemStatus(MiniDesktopLyricsButton, (on ? "已开启" : "已关闭") + suffix);
         AutomationProperties.SetHelpText(MiniDesktopLyricsButton, "右键打开桌面歌词设置");
-        DesktopEnabled.IsChecked = DesktopLyricsSwitch.IsChecked = on;
+        DesktopEnabled.IsChecked = on;
         DesktopLocked.IsChecked = locked;
         DesktopPassThrough.IsChecked = locked || pass;
         DesktopPassThrough.IsEnabled = !locked;
         DesktopPassThrough.Opacity = locked ? .55 : 1;
         DesktopPassThrough.ToolTip = locked ? "锁定时自动穿透，解锁后恢复原设置" : "将鼠标操作交给歌词下方的窗口";
         string layout = _settings.DesktopLyrics.Layout;
-        DesktopSettingsSummary.Text = DesktopLyricsWindow.LayoutName(
+        DesktopSettingsSummary.Text = (on ? "已开启 · " : "已关闭 · ") + DesktopLyricsWindow.LayoutName(
             string.IsNullOrEmpty(layout) ? _settings.DesktopLyricsStyle : layout) + suffix;
         if (DesktopEditorHost.Content != null)
             PanelSubtitle.Text = locked ? "已锁定，鼠标自动穿透，悬停和右键不再弹出菜单"
@@ -65,29 +65,13 @@ public partial class MainWindow
     private void DesktopSettingsEntry_Click(object sender, RoutedEventArgs e)
     {
         if (!_isSettingsOpen) SettingsBtn_Click(SettingsBtn, e);
-        if (_skinDraft != null || DesktopEditorHost.Content != null) return;
-        CancelHotkeyRecording();
-        CancelWheelScroll(SettingsScroll);
-        OutputDevicePopup.IsOpen = false;
-        CloseQualityMenu();
-        var window = EnsureDesktopLyricsWindow();
-        window.ClosePreferences();
-        window.FocusEmbeddedPreferences = FocusDesktopEditor;
-        SettingsScroll.Visibility = Visibility.Collapsed;
-        DesktopSettingsBody.Visibility = DesktopSettingsBack.Visibility = Visibility.Visible;
-        SettingsHeading.Margin = new Thickness(42, 0, 42, 0);
-        SettingsCard.VerticalAlignment = VerticalAlignment.Stretch;
-        PanelTitle.Text = "桌面歌词";
-        LoadDesktopEditor(0);
-        UpdateDesktopLyricsToggleVisual();
-        SyncUsageMeter();
-        DesktopSettingsBack.Focus();
+        if (GoToPreference(sender == DesktopSettingsEntry ? "Visibility" : "Layout")) DesktopSettingsBack.Focus();
     }
 
     private void FocusDesktopEditor()
     {
         if (PlaybackVisualsSuspended) RestoreFromTray();
-        if (!_isSettingsOpen) DesktopSettingsEntry_Click(DesktopSettingsEntry, new RoutedEventArgs());
+        if (!_isSettingsOpen) DesktopSettingsEntry_Click(MiniDesktopLyricsButton, new RoutedEventArgs());
         Activate();
         DesktopSettingsBack.Focus();
     }
@@ -111,9 +95,7 @@ public partial class MainWindow
 
     private void DesktopSettingsBack_Click(object sender, RoutedEventArgs e)
     {
-        LeaveDesktopEditor();
-        SyncUsageMeter();
-        DesktopSettingsEntry.Focus();
+        if (GoToPreference(_desktopReturn)) FocusPreference();
     }
 
     private void LeaveDesktopEditor()
@@ -123,7 +105,5 @@ public partial class MainWindow
         CancelWheelScroll(editor.Scroller);
         DesktopEditorHost.Content = null;
         DesktopSettingsBody.Visibility = DesktopSettingsBack.Visibility = Visibility.Collapsed;
-        SettingsHeading.Margin = new Thickness(0, 0, 42, 0);
-        BeginPanel(false);
     }
 }

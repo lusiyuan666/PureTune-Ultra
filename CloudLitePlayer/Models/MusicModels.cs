@@ -420,7 +420,30 @@ public class LyricLine : INotifyPropertyChanged
 {
     public TimeSpan Time { get; set; }
     public string Text { get; set; } = string.Empty;
-    public IReadOnlyList<LyricWord> Words { get; init; } = [];
+    // Keep the vocal boundary even when the user disables word-by-word painting.
+    // Overlapping tokens can finish out of order. Compute this once per row.
+    internal TimeSpan? VocalStart { get; init; }
+    internal TimeSpan? VocalEnd { get; init; }
+    public IReadOnlyList<LyricWord> Words
+    {
+        get;
+        init
+        {
+            field = value;
+            if (value == null) return;
+            int start = int.MaxValue;
+            long end = long.MinValue;
+            foreach (var word in value)
+            {
+                if (word.DurationMs <= 0) continue;
+                start = Math.Min(start, word.StartMs);
+                end = Math.Max(end, (long)word.StartMs + word.DurationMs);
+            }
+            if (end == long.MinValue) return;
+            VocalStart = TimeSpan.FromMilliseconds(start);
+            VocalEnd = TimeSpan.FromMilliseconds(end);
+        }
+    } = [];
     internal bool IsCredit { get; init; }
     public string Translation { get; set; } = string.Empty;
     public bool HasTranslation => !string.IsNullOrWhiteSpace(Translation);
@@ -460,6 +483,18 @@ public class LyricLine : INotifyPropertyChanged
     public bool DisplayTranslation => _showTranslation && HasTranslation;
 
     private bool _isActive;
+    // Focus drives scale, blur and scrolling. Whole-line colour waits for the cue.
+    private bool _waitingForStart;
+    internal double FadeInMs { get; set; } = 260;
+    internal TimeSpan SingingStart => VocalStart is { } first && first > Time ? first : Time;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsSinging => IsActive && !_waitingForStart;
+    internal void WaitForStart(bool waiting)
+    {
+        if (_waitingForStart == waiting) return;
+        _waitingForStart = waiting;
+        if (IsActive) OnPropertyChanged(nameof(IsSinging));
+    }
     public bool IsActive
     {
         get => _isActive;
@@ -469,6 +504,7 @@ public class LyricLine : INotifyPropertyChanged
             {
                 _isActive = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(IsSinging));
             }
         }
     }

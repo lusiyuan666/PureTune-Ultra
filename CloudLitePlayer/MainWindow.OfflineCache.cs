@@ -190,7 +190,7 @@ public partial class MainWindow
         long remaining;
         try
         {
-            var usage = await Task.Run(() => _songFiles.Prune(limit), token);
+            var usage = await Task.Run(() => _songFiles.MeasureCache(), token);
             remaining = limit * 1048576L - usage.Bytes;
         }
         finally { _cacheMaintenance.Release(); }
@@ -241,13 +241,14 @@ public partial class MainWindow
                     _cacheTransfers.FetchAsync(track.Source, () => qq
                     ? BackgroundAudioBuffer.OpenQqAsync(address, stop) : _api.OpenAudioResponseAsync(address, stop), stop);
                 var saved = await Task.Run(() => _songFiles.SaveAsync(track, asset, true, null, limit,
-                    Fetch, Current, null, item, owner, pruneAfterSave: false, commitGate: _cacheMaintenance, transfers: _cacheTransfers), item);
+                    Fetch, Current, null, item, owner, commitGate: _cacheMaintenance, transfers: _cacheTransfers), item);
                 if (saved.Existed) return SongCacheResult.Existing;
                 added = true;
                 _hasSongCache = true;
                 _cacheTransfers.Saved(progress, asset.Bytes);
                 return SongCacheResult.Added;
             }
+            catch (SongCacheFullException) { return SongCacheResult.Full; }
             finally
             {
                 _cacheTransfers.ReleaseDisk(asset.Bytes);

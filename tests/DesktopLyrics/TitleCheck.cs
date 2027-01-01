@@ -33,9 +33,9 @@ public partial class MainWindow
         ]);
         void Preferences(bool hideGame)
         {
-            ShowGameLyricsBox.IsChecked = !hideGame;
-            ShowFullLyricsBox.IsChecked = false;
-            ShowGameLyricsBox.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            options.HideOnGame = hideGame;
+            options.HideOnFullscreen = true;
+            DesktopLyricsOptionsChanged();
         }
         Preferences(true);
         MiniDesktopLyricsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

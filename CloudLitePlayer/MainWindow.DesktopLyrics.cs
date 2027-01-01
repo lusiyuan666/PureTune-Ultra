@@ -83,16 +83,10 @@ public partial class MainWindow
         if (!_applyingDesktopEditor && DesktopEditorHost.Content is DesktopLyricsEditor editor)
             LoadDesktopEditor(editor.Section);
         var options = _settings.DesktopLyrics;
-        if (_settings.HideLyricsInGames != options.HideOnGame)
-        {
-            _settings.HideLyricsInGames = options.HideOnGame;
-            ShowGameLyricsBox.IsChecked = !options.HideOnGame;
-        }
-        if (_settings.HideLyricsInFullscreen != options.HideOnFullscreen)
-        {
-            _settings.HideLyricsInFullscreen = options.HideOnFullscreen;
-            ShowFullLyricsBox.IsChecked = !options.HideOnFullscreen;
-        }
+        // The embedded and floating editors use the same options. Mirror the
+        // two legacy settings for game detection and older installations.
+        _settings.HideLyricsInGames = options.HideOnGame;
+        _settings.HideLyricsInFullscreen = options.HideOnFullscreen;
         ScheduleDesktopSettingsSave();
         CheckDesktopVisibility();
         if (_desktopAlbumTheme != (options.Theme == "Album"))

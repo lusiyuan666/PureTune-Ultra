@@ -852,12 +852,14 @@ public partial class MainWindow
         PresentationMode.IsDropDownOpen = true;
         AssertLook(!Press(Key.Escape, PresentationMode).Handled && _isSettingsOpen, "combo Escape closed settings");
         PresentationMode.IsDropDownOpen = false;
+        GoToPreference("Output");
         OutputDevicePopup.IsOpen = true;
         AssertLook(Press(Key.Escape, OutputDeviceButton).Handled && !OutputDevicePopup.IsOpen && _isSettingsOpen,
             "device Escape closed settings");
         var oldEnabled = _settings.EnableGlobalHotkeys;
         _settings.EnableGlobalHotkeys = true;
         UpdateGlobalHotkeyVisuals();
+        GoToPreference("Keys");
         click(HotkeyBtnPlayPause);
         AssertLook(_recordingHotkeyAction == HotkeyAction.PlayPause && Press(Key.Escape, HotkeyBtnPlayPause).Handled &&
             _recordingHotkeyAction == null && _isSettingsOpen, "Escape did not cancel hotkey capture alone");
@@ -1301,17 +1303,27 @@ public partial class MainWindow
         UpdateQualityBadgeTexts();
         click(SettingsBtn);
         pump(70);
+        GoToPreference("Fonts"); pump(80);
         AssertLook(SettingsContent.CacheMode == null && SettingsScroll.Content is
                    Helpers.PanningScrollPresenter { Child: StackPanel groups } &&
-                   groups.Children.OfType<Border>().Count(c => c.CacheMode is BitmapCache { RenderAtScale: 1 }) >= 7,
+                   groups.Children.OfType<StackPanel>().All(page => page.CacheMode == null) &&
+            groups.Children.OfType<StackPanel>().SelectMany(page => page.Children.OfType<Border>())
+                .Count(c => c.CacheMode is BitmapCache { RenderAtScale: 1 }) >= 7,
                    "settings must cache individual cards, not the whole scroll viewport");
         CheckPreferenceCache(true);
+        GoToPreference("Accounts"); pump(80);
         CheckAccountIsolation();
         CheckAccountCaption();
+        GoToPreference("Fonts"); pump(80);
         CheckSidebarChoices(pump,shot);
+        GoToPreference("Storage"); pump(80);
+        var previousHeight = Height;
+        Height = 600; pump(160);
         CheckPanelScroll(SettingsScroll,pump);
+        Height = previousHeight; pump(160);
         if (Account(MusicSource.Netease).Length == 0 && Account(MusicSource.QQ).Length == 0)
         {
+            GoToPreference("Playlists"); pump(80);
             SettingsScroll.ScrollToTop();
             pump(60);
             ExportCrossButton.BringIntoView();
@@ -1323,6 +1335,7 @@ public partial class MainWindow
                 resultBottom > 0 && resultBottom <= SettingsScroll.ActualHeight + 1,
                 "backup status outside visible settings area");
         }
+        GoToPreference("Output"); pump(80);
         SettingsQQQualityBtn.BringIntoView();
         pump(130);
         var savedNe = _settings.Quality;
@@ -1353,6 +1366,7 @@ public partial class MainWindow
             QualTitleLossless.Text == "无损品质", "settings quality theme or duplicate QQ labels");
         CloseQualityMenu();
         pump(230);
+        GoToPreference("Render"); pump(80);
         AssertLook(AdaptiveCard.IsChecked == true && _settings.Profile == PowerProfile.Adaptive, "adaptive default");
         var glass = _settings.GlassIntensity;
         var visualMotion = _settings.EnableAmbientMotion;
@@ -1370,6 +1384,7 @@ public partial class MainWindow
         }
         foreach (var toggle in new[]{ DetectGames, AutoGame, RestoreGame, ShowUsage })
         {
+            GoToPreference(toggle == ShowUsage ? "Usage" : "Games"); pump(55);
             toggle.IsChecked = false;
             toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             AssertLook(toggle == DetectGames ? !_settings.DetectFullscreenGames :
@@ -1381,9 +1396,11 @@ public partial class MainWindow
         }
         AssertLook(_usageTimer?.IsEnabled == true, "no live usage");
         _gameHeld = true;
+        GoToPreference("Render"); pump(80);
         AdaptiveCard.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         AssertLook(!_gameHeld && FastForeground, "manual reset");
         Console.WriteLine("PASS four performance cards, appearance retained, toggles, usage timer and manual reset");
+        GoToPreference("Play"); pump(80);
         var oldFade=_settings.PauseFadeMs;
         foreach (var opt in new[]{FadeOpt400,FadeOpt0,FadeOpt650,FadeOpt1000})
         {
@@ -1393,25 +1410,30 @@ public partial class MainWindow
         }
         _settings.PauseFadeMs=_player.PauseFadeMs=oldFade;
         shot("preferences");
+        GoToPreference("Render"); pump(80);
         var yCard=ExtremeCard.TranslatePoint(new Point(), SettingsScroll).Y;
         SettingsScroll.ScrollToVerticalOffset(SettingsScroll.VerticalOffset + yCard - 37);
         pump(300);
         AssertLook(ExtremeCard.ActualWidth>155 && GameCard.ActualWidth==ExtremeCard.ActualWidth, "profile card widths");
         shot("performance");
+        GoToPreference("Games"); pump(80);
         SaveGameList(["demo.exe"]);
         AssertLook(GameList.Items.Count==1 && _settings.GamePrograms.Single()=="demo.exe", "game added");
         RemoveGame_Click(new Button{Tag="demo.exe"}, new RoutedEventArgs());
         AssertLook(GameList.Items.Count==0 && _settings.GamePrograms.Length==0,"game removed");
+        GoToPreference("Render"); pump(80);
         CheckPopupInput(song, click);
         AssertLook(_usageTimer?.IsEnabled == false, "usage timer left running");
         pump(300);
         CheckPreferenceCache(false);
         // Reopen mid-fade. A stale completion must not release the new surfaces.
         click(SettingsBtn); pump(80);
+        GoToPreference("Storage"); pump(80);
         AssertLook(SettingsCard.IsHitTestVisible, "reopened settings do not accept input");
         AddWheelScroll(SettingsScroll, 120, false);
         CloseSettingsPanel(); pump(45);
-        click(SkinBtn); pump(280);
+        click(SettingsBtn); pump(280);
+        click(_preferenceButtons[PreferenceGroups[0]]); click(_tabButtons["Library"]); pump(90);
         CheckPreferenceCache(true, true);
         AssertLook(!_globalSmoothScrolls.ContainsKey(SettingsScroll) && SkinBody.IsVisible, "stale settings scroll");
         CloseSettingsPanel(); pump(220);
@@ -1452,19 +1474,16 @@ public partial class MainWindow
         AssertLook(ColorExtractor.Extract(Sample((_,_)=>Colors.Transparent)).ArtworkColor==null,"empty image");
         Console.WriteLine("PASS artwork source pixels x8, dominant area, transparent edges, empty image");
         var before=Look;
-        click(SkinBtn);pump(350);
+        click(SettingsBtn);pump(350);
+        click(_preferenceButtons[PreferenceGroups[0]]); click(_tabButtons["Library"]); pump(90);
         AssertLook(SkinBody.IsVisible && !SettingsScroll.IsVisible && PresetTiles.IsVisible && PresetTiles.Children.Count == 6, "preset entry");
             shot("presets");
-            click(SkinHomeTab);pump(90);
+            GoToPreference("Background");pump(90);
             AssertLook(SkinHomeOptions.IsVisible, "advanced controls");
         var size=SettingsCard.RenderSize;
-        var expander=FindDescendant<Expander>(SkinHomeOptions)!;
-        AssertLook(expander.IsExpanded,"home initially expanded");
-        expander.IsExpanded=false;
-        pump(80);
-        AssertLook(SettingsCard.RenderSize==size,"panel shrank after collapse");
-        expander.IsExpanded=true;
-        pump(80);
+        GoToPreference("Glass"); pump(80);
+        AssertLook(SettingsCard.RenderSize==size,"panel shrank after changing section");
+        GoToPreference("Background"); pump(80);
         CheckPreferenceCache(true, true);
         CheckPanelScroll(SkinScroll,pump);
         var slider = new[] { TuneStrength, TuneSaturation, TuneBrightness, TuneTransition, TuneR, TuneImageBlur }
@@ -1478,45 +1497,45 @@ public partial class MainWindow
                    "scroll above appearance slider");
         SkinScroll.ScrollToTop();
         pump(45);
-        foreach(Button tab in SkinTabs.Children)
+        foreach(string tab in new[] { "Theme", "Background", "Glass", "Library", "Ink", "Scene" })
         {
-            click(tab);pump(65);
-            AssertLook(SettingsCard.RenderSize==size,"skin tab height "+tab.Tag);
+            GoToPreference(tab);pump(65);
+            AssertLook(SettingsCard.RenderSize==size,"skin tab height "+tab);
         }
-        click(SkinHomeTab);pump(90);
+        GoToPreference("Background");pump(90);
         shot("settings");
-        click(SkinLyricsTab);pump(80);
+        GoToPreference("Scene");pump(80);
         click(ClassicLyricsButton);pump(80);
         AssertLook(Ink()==Colors.White && !LyricsAreLight && Look.LyricsBackdrop=="Classic" &&
                 Look.Valid() && Look.Background==before.Background && Look.Mode==before.Mode, "classic");
             AssertLook(ClassicLyricsButton.ActualWidth>0 && ClassicLyricsButton.IsVisible,"classic choice visible");
         AssertLook(SettingsGlassClip.Rect.Size==SettingsGlassClipHost.RenderSize,"resize after tab switch");
         shot("skin-lyrics");
-        click(LyricsLightChoice);click(LyricsFlowChoice);click(BlackLyricInk);pump(80);
+        GoToPreference("Scene");click(LyricsLightChoice);GoToPreference("Scene");click(LyricsFlowChoice);GoToPreference("Ink");click(BlackLyricInk);pump(80);
         AssertLook(Look.LyricsBackdrop=="DominantBlur" && LyricsAreLight && Ink()==Colors.Black &&
             Look.Background==before.Background && Look.Mode==before.Mode,"black on independent light flow");
-        click(WhiteLyricInk);
+        GoToPreference("Ink");click(WhiteLyricInk);
         AssertLook(Ink()==Colors.White && TryFindResource("LyricContrastPlate")==null,"white on light");
-        click(LyricsDarkChoice);click(BlackLyricInk);
+        GoToPreference("Scene");click(LyricsDarkChoice);GoToPreference("Ink");click(BlackLyricInk);
         AssertLook(Ink()==Colors.Black && TryFindResource("LyricContrastPlate")==null,"black on dark");
-        click(CustomLyricInk);pump(60);
+        GoToPreference("Ink");click(CustomLyricInk);pump(60);
         click((Button)LyricSwatches.Children[0]);
         AssertLook(Ink()==FromHex("#FF769E"),"swatch");
         LyricHex.Text="#garbag";click(ApplySkinButton);
         AssertLook(_skinDraft!=null && Ink()==FromHex("#FF769E") && _settings.Appearance==before,"invalid ink blocked");
-        LyricHex.Text="#123ABC";click(SkinHomeTab);click(SkinLyricsTab);
+        LyricHex.Text="#123ABC";GoToPreference("Background");GoToPreference("Ink");
         AssertLook(Ink()==FromHex("#123ABC"),"typed colour retained across tabs");
         LyricHex.Text="#10365A";click(ApplyLyricHex);pump(60);
         AssertLook(Ink()==FromHex("#10365A") && Look.Accent==before.Accent,"hex without tint");
         shot("skin-custom");
-        click(CoverLyricInk);
+        GoToPreference("Ink");click(CoverLyricInk);
         var old = UseCoverPaletteAsync(Sample((_,_)=>Colors.Purple), ++_artworkGeneration, false, default);
         var current = UseCoverPaletteAsync(mixed, ++_artworkGeneration, false, default);
         for(int i=0;i<160 && !(old.IsCompleted && current.IsCompleted);i++) pump(25);
         AssertLook(old.IsCompletedSuccessfully && current.IsCompletedSuccessfully &&
             Ink()==primary && LyricColorStatus.Text.Contains("#2076AF") &&
             ReferenceEquals(_lastCoverSourceForGlass,mixed),"stale artwork rejected");
-        click(LyricsLightChoice);
+        GoToPreference("Scene");click(LyricsLightChoice);
         pump(140);
         AssertLook(Ink()==primary && SettingsGlassClip.Rect.Size==SettingsGlassClipHost.RenderSize,"light cover ink");
         shot("skin-cover");
@@ -1529,15 +1548,15 @@ public partial class MainWindow
         for(int i=0;i<120 && !late.IsCompleted;i++) pump(20);
         AssertLook(late.IsCompletedSuccessfully && Ink()==Colors.DeepPink,"late album ignored");
         BigCoverImage.Source=null;
-        click(LyricsArtworkChoice);pump(70);
+        GoToPreference("Scene");click(LyricsArtworkChoice);pump(70);
         var originalTexture=SelectedBackdrop;
         AssertLook(originalTexture!=null && Look.LyricsBackdrop=="Artwork" &&
             LyricsArtworkChoice.FontWeight==FontWeights.Bold,"artwork blur option");
-        click(LyricsBlurChoice);pump(70);
+        GoToPreference("Scene");click(LyricsBlurChoice);pump(70);
         AssertLook(IsCoverBlurBackdrop && SelectedBackdrop!=null && SelectedBackdrop!=originalTexture &&
             Ink()==Colors.DeepPink,"soft focus distinct and preserves album ink");
-        click(LyricsFlowChoice);
-        click(LyricsDarkChoice);
+        GoToPreference("Scene");click(LyricsFlowChoice);
+        GoToPreference("Scene");click(LyricsDarkChoice);
         var next = UseCoverPaletteAsync(Sample((x,y)=>Colors.Orange), ++_artworkGeneration, false, default);
         for(int i=0;i<160 && !next.IsCompleted;i++) pump(25);
         AssertLook(next.IsCompletedSuccessfully,"new track completed");
@@ -1547,15 +1566,16 @@ public partial class MainWindow
         AssertLook(missing.IsCompletedSuccessfully && Ink()==Colors.White,"ignore local placeholder");
         ClearArtworkPalette();
         AssertLook(Ink()==Colors.White,"no stale colour");
-        click(LyricsLightChoice);
+        GoToPreference("Scene");click(LyricsLightChoice);
         AssertLook(Ink()==Colors.Black,"light fallback");
-        click(LyricsDarkChoice);
+        GoToPreference("Scene");click(LyricsDarkChoice);
         Console.WriteLine("PASS cover colour, rapid track changes, placeholder, fallback, glass clipping");
-        click(CustomLyricInk);
+        GoToPreference("Ink");click(CustomLyricInk);
         AssertLook(Ink()==FromHex("#10365A"),"remember custom");
-        click(SkinGlassTab);pump(80);shot("skin-glass");
-        click(SkinHomeTab);
+        GoToPreference("Glass");pump(80);shot("skin-glass");
+        GoToPreference("Background");
         click(ChoiceBackground.Children.OfType<Button>().Single(b=>Equals(b.Tag,"Background:Artwork")));
+        GoToPreference("Theme"); pump(80);
         click(ChoiceMode.Children.OfType<Button>().Single(b=>Equals(b.Tag,"Mode:Dark")));pump(90);
         AssertLook(Look.Background=="Artwork" && Look.LyricsBackdrop=="DominantBlur","two backdrops");
         click(CompareSkinButton);
@@ -1563,7 +1583,7 @@ public partial class MainWindow
         click(CancelSkinButton);pump(260);
         AssertLook(Look==before && _skinDraft==null && !SkinBody.IsVisible,"cancel");
         CheckPreferenceCache(false);
-        click(SkinBtn);pump(290);click(SkinLyricsTab);click(CoverLyricInk);click(LyricsLightChoice);click(ApplySkinButton);pump(240);
+        click(SettingsBtn);pump(290);GoToPreference("Scene");GoToPreference("Ink");click(CoverLyricInk);GoToPreference("Scene");click(LyricsLightChoice);click(ApplySkinButton);pump(240);
         AssertLook(Look.LyricsHighlight=="Cover" && LyricsAreLight && _settings.Appearance==Look,"commit");
         var migrated=(before with { Mode="Light",LyricsMode="Follow",LyricsBackdrop="Follow",LyricsHighlight="Auto" }).Independent(false);
         AssertLook(migrated.LyricsMode=="Light" && migrated.LyricsHighlight=="Black" &&
@@ -1686,6 +1706,12 @@ public partial class MainWindow
             AssertLook(travel==600 && delay==(i+1)*50,"line order or stagger");
             var fast=Helpers.LyricFollowMotion.LineTiming(i,360);
             AssertLook(fast.Duration>0 && fast.Duration+fast.Delay<360,"fast cue overrun");
+            AssertLook(Helpers.LyricFollowMotion.LineTiming(i,360,150)==fast,"wrapped fast cue overrun");
+            AssertLook(Helpers.LyricFollowMotion.LineTiming(i,1170,150)==(600,delay),"no time for extra travel");
+            AssertLook(Helpers.LyricFollowMotion.LineTiming(i,1240,150)==(670,delay),"wrapped cue ignored remaining time");
+            AssertLook(Helpers.LyricFollowMotion.LineTiming(i,2000,150)==(750,delay),"wrapped cue travel or stagger");
+            AssertLook(Helpers.LyricFollowMotion.LineTiming(i,1800,500)==(900,delay),"long translation travel cap");
+            AssertLook(Helpers.LyricFollowMotion.LineTiming(i,1330,300)==(760,delay),"long translation next cue limit");
         }
         double[] reference=[0,.058,.230,.426,.597,.731,.830,.898,.940,.967,.984,.993,1];
         double error=reference.Select((x,i)=>Math.Abs(x-Helpers.LyricFollowMotion.LineTravel.GetSplineProgress(i/12d))).Max();
@@ -2124,6 +2150,7 @@ public partial class MainWindow
             RefreshLyricDepth();
             Pump(90);
             double oldRadius=RowInk(2).FocusRadius;
+            double farRadius=RowInk(3).FocusRadius;
             _activeLyricIndex=2;
             _wordClock.Sync(4000,false);
             RefreshLyricDepth(1);
@@ -2131,10 +2158,13 @@ public partial class MainWindow
             double incoming=RowInk(2).FocusRadius, outgoing=RowInk(1).FocusRadius;
             Pump(115);
             double later=RowInk(2).FocusRadius;
+            AssertLook(RowInk(3).FocusRadius < farRadius && RowInk(3).FocusRadius > _lyrics[3].BlurRadius,
+                "blurred rows must still interpolate during the wave");
             AssertLook(oldRadius>incoming && incoming>later && later>0 && outgoing>0 &&
                 RowInk(1).FocusRadius>outgoing,"missing continuous focus");
             Pump(290);
-            AssertLook(RowInk(2).FocusRadius==0 && RowInk(1).FocusRadius==_lyrics[1].BlurRadius,"focus not settled");
+            AssertLook(RowInk(2).FocusRadius==0 && RowInk(1).FocusRadius==_lyrics[1].BlurRadius &&
+                RowInk(3).FocusRadius==_lyrics[3].BlurRadius,"focus not settled");
             Console.WriteLine($"PASS smooth focus {oldRadius:F2} -> {incoming:F2} -> {later:F2} -> 0, outgoing={outgoing:F2}");
             _activeLyricIndex=3;
             RefreshLyricDepth(2);
@@ -2143,6 +2173,13 @@ public partial class MainWindow
             RefreshLyricDepth();
             Pump(20);
             AssertLook(RowInk(1).FocusRadius==0 && RowInk(3).FocusRadius==_lyrics[3].BlurRadius,"focus held after seek");
+            _activeLyricIndex=2;
+            RefreshLyricDepth(1);
+            Pump(15);
+            _activeLyricIndex=3;
+            RefreshLyricDepth();
+            Pump(200);
+            AssertLook(RowInk(3).FocusRadius==0, "late background focus overrode seek");
         }
         void CheckRelease(int i, string color, string mode)
         {
@@ -2692,7 +2729,8 @@ public partial class MainWindow
         _pendingResumeTrack = null;
         _pendingResumeSeconds = 0;
         Console.WriteLine("PASS initial placement on resume, reversed close, late lyrics and subsequent motion");
-        foreach (int index in new[]{62,292,0,349,148,5})
+        // Recycled containers at both ends have different heights and padding.
+        foreach (int index in new[]{62,292,0,349,148,5,349,0,349,75,0,349})
         {
             _activeLyricIndex=index;
             RefreshLyricDepth();
@@ -2713,6 +2751,7 @@ public partial class MainWindow
         AssertLook(LyricsItemsControl.ItemsSource==null,"closing releases virtualized cues");
         Console.WriteLine("PASS 350 variable-height lyric lines, first/last, seeks and manual scrolling");
         SettingsBtn_Click(SettingsBtn,new RoutedEventArgs()); Pump(480);
+        GoToPreference("Speed"); Pump(80);
         AssertLook(CacheModePicker.SelectedIndex == 2 && _cacheTransfers.Limits.Total == 8, "adaptive cache default");
         CacheModePicker.SelectedIndex = 4;
         CacheTotalPicker.SelectedItem = 32;
@@ -2734,6 +2773,7 @@ public partial class MainWindow
         CacheModePicker.SelectedIndex = 2;
         AssertLook(_cacheTransfers.Limits.Total == 8 && _settings.CacheMode == "Adaptive", "return to adaptive");
         Console.WriteLine("PASS adaptive cache, 16/32 confirmation, cancel and restore");
+        GoToPreference("Storage"); Pump(80);
         var progressFixture = new CacheRun();
         progressFixture.Finish(new TrackItem { Source = MusicSource.QQ, Id = 1 }, SongCacheResult.Existing);
         _publicReports[MusicSource.QQ] = CacheReport.Public(MusicSource.QQ, 1, progressFixture, false);
@@ -2747,6 +2787,7 @@ public partial class MainWindow
         RenderCacheStrip();
         SettingsBtn_Click(SettingsBtn,new RoutedEventArgs()); Pump(480);
         Console.WriteLine("PASS opening cache progress from settings and dismissing it");
+        GoToPreference("Render"); Pump(80);
         var originalPresentation = PresentationMode.SelectedIndex;
         PresentationMode.SelectedIndex = 2;
         AssertLook(_settings.WindowPresentation == "Layered" &&
@@ -2757,6 +2798,7 @@ public partial class MainWindow
         PresentationMode.SelectedIndex = originalPresentation;
         foreach(var picker in new[]{PresentationMode,LaunchChoice,SweepMode})
         {
+            GoToPreference(picker == PresentationMode ? "Render" : picker == LaunchChoice ? "Startup" : "Sweep"); Pump(80);
             picker.BringIntoView(); Pump(60);
             var popup=picker.Template.FindName("PART_Popup",picker) as Popup;
             AssertLook(popup!=null && picker.Style==FindResource("PreferencePicker"),picker.Name+" template");
@@ -2765,6 +2807,7 @@ public partial class MainWindow
             AssertLook(popup!.IsOpen && picker.Items.Count==3,picker.Name+" menu");
             picker.IsDropDownOpen=false; Pump(80);
         }
+        GoToPreference("Network"); Pump(80);
         foreach(var toggle in new[]{ResumeLogin,AllowDirectBox,DirectOnce})
             AssertLook(toggle.Template.FindName("Caption",toggle) is TextBlock label && label.Text==(string)toggle.Content &&
                        toggle.Template.FindName("Track",toggle) is Border, toggle.Name+" labeled switch");

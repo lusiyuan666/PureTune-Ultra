@@ -203,9 +203,9 @@ internal static class SongFileChecks
                 {
                     token.ThrowIfCancellationRequested();
                     await parallelStore.SaveAsync(track, asset, true, null, 256, Delayed, () => true,
-                        null, token, pruneAfterSave: false, commitGate: gate);
+                        null, token, commitGate: gate);
                 }, default);
-                Require(overlap == 1 && gate.CurrentCount == 1 && parallelStore.Prune(256).Count == tracks.Count,
+                Require(overlap == 1 && gate.CurrentCount == 1 && parallelStore.MeasureCache().Count == tracks.Count,
                     "real store overlaps responses and serializes final metadata");
                 foreach (var track in tracks)
                     Require(await parallelStore.FindAsync(track, default) != null, "concurrent public cache integrity");
@@ -323,7 +323,7 @@ internal static class SongFileChecks
                 await reopened.FindAsync(other, default, qqOwner.Qq) == qqSaved.Path &&
                 await reopened.FindAsync(other, default, "guest") == null, "signed QQ ids survive restart with account isolation");
             File.Delete(qqSaved.Path);
-            files.Prune(256);
+            files.MeasureCache();
             var meta = Path.ChangeExtension(special.Path, ".ptmeta");
             var detail = File.ReadAllText(meta);
             Require(!detail.Contains("http") && !detail.Contains("private-A") && !detail.Contains(privateOwner.Netease) &&
@@ -333,19 +333,38 @@ internal static class SongFileChecks
             File.WriteAllText(meta, "{");
             Require(files.ListOffline(privateOwner).Count == 0, "malformed sidecar does not break library");
             File.Delete(special.Path);
-            Require(files.Prune(512).Count == 1 && !File.Exists(meta), "remove orphaned owned metadata");
+            Require(files.MeasureCache().Count == 1 && !File.Exists(meta), "remove orphaned owned metadata");
             song.Fee = 1;
             Require(await files.FindAsync(song, default) == null, "no reuse after changed permission");
             song.Fee = 0;
             string keep = Path.Combine(cacheDir, "my-audio.ptcache");
             File.WriteAllText(keep, "untouched");
             File.SetLastWriteTimeUtc(cached.Path, DateTime.UtcNow.AddDays(-2));
-            Require(await files.FindAsync(song, default) == null && !File.Exists(cached.Path), "cache expiry");
+            Require(files.MeasureCache().Count == 1 && await reopened.FindAsync(song, default) == cached.Path &&
+                reopened.ListOffline(guest).Count == 1, "old audio remains readable and listed across restart");
+            var original = File.ReadAllBytes(cached.Path);
+            var stamp = File.GetLastWriteTimeUtc(cached.Path);
+            var filler = Path.Combine(cacheDir, "pt1-" + new string('A', 64) + "-" + new string('B', 64) + ".ptcache");
+            using (var file = File.Create(filler)) file.SetLength(256L * 1048576 - original.Length);
+            foreach (int cap in new[] { 0, 256 })
+            {
+                try
+                {
+                    await files.SaveAsync(song, asset, true, null, cap,
+                        (_, _) => throw new Exception("full cache fetched audio"), () => true, null, default, privateOwner.Netease);
+                    Require(false, "unexpected write beyond limit");
+                }
+                catch (SongCacheFullException) { }
+                Require(files.MeasureCache().Count == 2 && File.ReadAllBytes(cached.Path).SequenceEqual(original) &&
+                    File.GetLastWriteTimeUtc(cached.Path) == stamp && File.Exists(filler), "full or disabled preserves originals");
+            }
+            File.Delete(filler);
+            Console.WriteLine("PASS 48h-old public cache, offline listing, full and disabled preserve bytes and write time");
             _ = await Save(true);
             File.WriteAllBytes(cached.Path, new byte[bytes.Length]);
             Require(await files.FindAsync(song, default) == null && !File.Exists(cached.Path), "corruption detection");
             _ = await Save(true);
-            Require(files.Prune(256).Count == 1 && files.Prune(0).Count == 0 && File.Exists(saved.Path) &&
+            Require(files.MeasureCache().Count == 1 && files.ClearCache().Count == 0 && File.Exists(saved.Path) &&
                 File.ReadAllText(keep) == "untouched" && File.Exists(occupied), "cache clear preserves user data");
             Require(!Directory.EnumerateFiles(cacheDir, "*.ptmeta").Any(), "no stale metadata after clear");
             Require(SongFileStore.Limit(-1) == 512 && SongFileStore.Limit(1024) == 1024, "limit validation");

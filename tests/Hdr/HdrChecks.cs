@@ -17,7 +17,16 @@ namespace CloudLitePlayer;
 internal static class HdrChecks
 {
     // Skip the player mutex, setup, launcher, sign-in, and application-level startup.
-    private sealed class TestApp : App { protected override void OnStartup(StartupEventArgs e) { } }
+    private sealed class TestApp : App
+    {
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            if (e.Args.Contains("--measure-lyrics"))
+                System.Windows.Media.Animation.Timeline.DesiredFrameRateProperty.OverrideMetadata(
+                    typeof(System.Windows.Media.Animation.Timeline),
+                    new FrameworkPropertyMetadata { DefaultValue = AppSettingsService.GetMonitorRefreshRate() });
+        }
+    }
 
     // Fail the isolated process before a managed network operation can leave the machine.
     private sealed class Offline : EventListener
@@ -153,6 +162,7 @@ public partial class MainWindow
                 ChkHdrHighlights.IsChecked = !ChkHdrHighlights.IsChecked;
         };
 
+        CheckSdrSweep();
         var reference = new HdrDisplay(true, 400, 1000, "");
         Check(HdrHighlights.Extra(reference with { Enabled = false }, 100) == 0 &&
               HdrHighlights.Extra(reference with { Peak = 400 }, 150) == 0 &&
@@ -218,14 +228,51 @@ public partial class MainWindow
         for (int p = 1; p <= 150; ++p)
             Check(HdrHighlights.Extra(reference, p) > HdrHighlights.Extra(reference, p - 1),
                 $"Cover slider stopped responding at {p}%");
-        Check(HdrHighlights.TimedLight(0) == 0 && HdrHighlights.TimedLight(50) == .5f &&
-            HdrHighlights.TimedLight(100) == 1 && HdrHighlights.TimedLight(double.PositiveInfinity) == 1,
-            "Timed lyrics only fade at handoff, independently of scroll distance");
+        var endOfNote = TimeSpan.FromMilliseconds(2323);
+        foreach (var (ms, expected) in new[] { (2223,1f), (2273,1f), (2322,1f), (2323,1f),
+            (2348,.84375f), (2373,.5f), (2423,0f), (2500,0f), (2300,1f) })
+            Check(HdrHighlights.TimedLight(ms, endOfNote) == expected, $"Timed tail at {ms}");
+        Check(HdrHighlights.TimedLight(2380, null) == 1, "Missing end must not dim the row");
         Check(HdrHighlights.LineLight(900, 0) == 0 && HdrHighlights.LineLight(900, .1) is > 0 and < .2f &&
-            HdrHighlights.LineLight(900, .25) == .5f && HdrHighlights.LineLight(900, .5) == 1 &&
+            HdrHighlights.LineLight(900, .25) == .25f && HdrHighlights.LineLight(900, .5) == .5f &&
             HdrHighlights.LineLight(double.PositiveInfinity, 1) == 1 &&
             HdrHighlights.LineLight(80, 1) == .5f && HdrHighlights.LineLight(0, 1) == 0,
             "Plain lyrics must light during travel and fade before handoff");
+        foreach (var (index, percent) in new[] { (0, 80), (1, 100), (2, 124), (3, 168), (-1, 100), (4, 100) })
+            Check(LyricWordClock.ResolveSpeed(null, index) == percent, "Old sweep speed lost");
+        Check(LyricWordClock.ResolveSpeed(38.25, 3) == 38.25 && LyricWordClock.ResolveSpeed(double.NaN, 1) == 100,
+            "Invalid or fractional speed");
+        foreach (double speed in new[] { 20, 38.25, 38.5, 65, 79.9, 80, 100, 124, 168, 170 })
+        foreach (double width in new[] { .24, .5, .84, 1, 3.8 })
+        {
+            double previous = -2, previousTail = -2, previousLight = 0;
+            for (int step = 0; step <= 400; step++)
+            {
+                double t = step / 400d;
+                var (front, size) = KaraokeText.Slice.Sweep(t, 1, width, speed);
+                double fractionLit = Math.Clamp((front - width / 2) / size, 0, 1);
+                Check(front >= previous - 1e-8 && front - size >= previousTail - 1e-8 && size > 0, "Reversing feather");
+                Check(fractionLit >= previousLight - 1e-8 && fractionLit - previousLight < .035, "Step in ink");
+                Check(step != 0 || front == 0, "Early word");
+                Check(step != 400 || Math.Abs(front - size - width) < .00001, "Incomplete word");
+                if (speed == 20 && step > 0 && step < 400)
+                    Check(Math.Abs((front - size/2) / width - t) < 1e-7, "Nonlinear slow sweep");
+                previous = front;
+                previousTail = front - size;
+                previousLight = fractionLit;
+            }
+        }
+        foreach (var (speed, middle) in new[] { (20d,.50), (38.25,.53421875), (80,.6125), (100,.65), (170,.725) })
+        {
+            var (front, size) = KaraokeText.Slice.Sweep(.5, 1, 1, speed);
+            Check(Math.Abs(front - size/2 - middle) < .000001, "Sweep position " + speed);
+            Check(size is >= .54 and <= .841, "Feather disappeared or spilled");
+        }
+        Check(KaraokeText.FadeLevel(-1,260) == 0 && KaraokeText.FadeLevel(0,260) == 0 &&
+            KaraokeText.FadeLevel(65,260) == .15625f && KaraokeText.FadeLevel(130,260) == .5f &&
+            KaraokeText.FadeLevel(195,260) == .84375f && KaraokeText.FadeLevel(260,260) == 1,
+            "Whole line onset and midpoints");
+        Console.WriteLine("PASS 4 legacy paces, continuous speed and wide ramp, short and long fragments, whole-line ramp");
         foreach (float y in new[] {90f, 84f, 84f, 78f, 40f, 100f, -20f})
         {
             var row = System.Numerics.Matrix3x2.CreateScale(.92f) *
@@ -260,6 +307,33 @@ public partial class MainWindow
                     new(7, 6, i * period + 1180, 2000)] :
                 text.Select((_, j) => new LyricWord(j, 1, i * period + j * 360, 360)).ToList()
         }).ToList();
+        bool measureLyrics = pacing && Environment.GetCommandLineArgs().Contains("--measure-lyrics");
+        if (measureLyrics)
+        {
+            bool heavy = Environment.GetCommandLineArgs().Contains("--stress-lyrics");
+            _lyrics = Enumerable.Range(0, 96).Select(i =>
+            {
+                string sample = heavy ? "Measuring the motion of a longer mixed line 逐字动画与长句折行 " + i
+                    : i % 3 == 0 ? "Quick timing check with a longer line for wrapping" : "窗口全屏换行测试与逐字进度校验";
+                // Exact integer intervals for the live clock comparison below.
+                // Keep the long wrapping stress sequence at cues 24-28 intact.
+                if (heavy) sample = i switch
+                {
+                    5 => "逐字对照",
+                    6 => "连续逐字速度对照测试",
+                    7 => "长音节",
+                    _ => sample
+                };
+                return new LyricLine
+                {
+                    Time = TimeSpan.FromMilliseconds(i * period), Text = sample,
+                    Translation = heavy || i % 4 == 0 ? "这是一条用于测量自动折行与行高变化的双语测试字幕。请观察下一行的移动。" : "双语字幕渲染测试",
+                    Words = sample.Select((_, j) => heavy && i == 5
+                        ? new LyricWord(j, 1, i * period + j * 448, 448)
+                        : new LyricWord(j, 1, i * period + j * period / sample.Length, period / sample.Length)).ToList()
+                };
+            }).ToList();
+        }
         _lyricsBound = false;
         OpenLyricsView_Click(this, new RoutedEventArgs());
         BigTitleText.Text = "月亮停在水面上";
@@ -273,7 +347,14 @@ public partial class MainWindow
         await Task.Delay(550);
         if (pacing)
         {
-            await MeasurePacingAsync(period, phrases.Length, requireHdr);
+            if (measureLyrics && Environment.GetCommandLineArgs().Contains("--stress-lyrics"))
+            {
+                SweepPace.Value = 20;
+                Check(_wordClock.SweepPace == 20, "Speed did not reach the playback clock");
+                Console.WriteLine("PASS stress playback at 20%");
+            }
+            if (measureLyrics) await MeasureLyricPlaybackAsync(period, requireHdr);
+            else await MeasurePacingAsync(period, phrases.Length, requireHdr);
             return;
         }
         Frame(2 * period + 1900);
@@ -376,6 +457,138 @@ public partial class MainWindow
         Console.WriteLine("PASS HDR preserves lyric weight, font size, measured bounds and hinting");
         // The light fades out with the page. The device stays warm for re-entry.
         var warm = _hdrRenderer;
+        // Freeze halfway through a non-opening CJK character. Exercise the
+        // real brush and upload rather than recomputing the width in a test.
+        Frame(2 * period + 1980);
+        await Task.Delay(120);
+        var textAtHalf = CueText(2);
+        var parts = textAtHalf.HighlightRuns!.Parts;
+        var (glyph, part) = parts[5];
+        // Compare each glyph against its OWN final FP16 energy. Summing the
+        // whole line hides a flash in a single letter behind all the lit ones.
+        if (hdr)
+        {
+            var oldPeak = HdrLyricPeaks.Children.OfType<RadioButton>().Single(x => x.IsChecked == true);
+            HdrLyricPeaks.Children.OfType<RadioButton>().Single(x => x.Tag.ToString() == "3000").IsChecked = true;
+            await Verify(100, 65);
+            var targets = parts.Skip(3).Take(3).Select(p => p.Part).ToArray();
+            int[] slow = new int[targets.Length];
+            bool distinct = true;
+            foreach (int rate in new[] { 20, 100 })
+            {
+                SweepPace.Value = rate;
+                var trace = targets.Select(_ => new List<double>()).ToArray();
+                for (int ms = -120; ms <= 1416; ms += 12)
+                {
+                    Frame(2 * period + 1080 + ms);
+                    await Task.Delay(24);
+                    for (int j = 0; j < targets.Length; ++j)
+                        trace[j].Add(warm!.GlyphEnergy(targets[j]));
+                }
+                for (int j = 0; j < targets.Length; ++j)
+                {
+                    double peak = trace[j].Max();
+                    Check(peak > 0, "No light uploaded for timed glyph");
+                    int At(double ratio) => trace[j].FindIndex(v => v >= ratio * peak) * 12 - 120 - 360 * j;
+                    int duration = At(.9) - At(.1);
+                    double jump = trace[j].Zip(trace[j].Skip(1), (a,b) => (b-a)/peak).Max();
+                    Console.WriteLine($"GLYPH FP16 speed={rate} index={j} t10={At(.1)} t50={At(.5)} t90={At(.9)} rise={duration}ms max12ms={jump:P1}");
+                if (rate == 20)
+                {
+                    slow[j] = At(.5);
+                    Check(At(.1) >= 0 && At(.5) is >= 132 and <= 228 && At(.9) <= 360, "FP16 out of time");
+                }
+                else distinct &= slow[j] - At(.5) >= 24;
+                    Check(jump < .15, "Abruptly lit glyph");
+                }
+            }
+            Check(distinct, "20% and 100% have nearly identical half-light timestamps in FP16 lyrics");
+            oldPeak.IsChecked = true;
+            await Verify(45, 65);
+            Frame(2 * period + 1980);
+            await Task.Delay(100);
+        }
+        var box = KaraokeText.StrokeBounds(glyph);
+        double origin = glyph.BaselineOrigin.X + box.Left;
+        foreach (int duration in new[] { 75, 240, 360, 448, 1870 })
+        {
+            var focus = new KaraokeText.Slice(glyph, new LyricWord(0,1,0,duration),
+                glyph.AdvanceWidths.Sum(), 0, glyph.AdvanceWidths.Sum(), textAtHalf.FontSize, box.Left, box.Right);
+            var earlier = new double[duration+1];
+            foreach (double speed in new[] { 20d, 40, 65, 79.9, 80, 100, 124, 168, 170 })
+            {
+                double previous = 0, previousTail = 0;
+                int mid = -1;
+                for (int i = 0; i <= duration; i++)
+                {
+                    focus.Update(i, speed);
+                    double a = (focus.Ink.StartPoint.X - origin) / box.Width;
+                    double b = (focus.Ink.EndPoint.X - origin) / box.Width;
+                    double x = Math.Clamp((a+b)/2, 0, 1);
+                    if (speed == 20) Check(Math.Abs(x-i/(double)duration) < 1e-6, "20% must traverse actual ink linearly");
+                    Check(x >= earlier[i] - 1e-6, "Slower sweep overtook faster pace");
+                    earlier[i] = x;
+                    if (mid < 0 && x >= .5) mid = i;
+                    Check(i == 0 || (a >= previousTail - 1e-6 && b >= previous - 1e-6), "Ink receded");
+                    previousTail = a; previous = b;
+                    Check(i != 0 || b <= 0, "Early word");
+                    Check(i != duration || a >= 1, "Unfinished word");
+                    if (i > 0 && i < duration) Check(x > 0 && x < 1, "Sweep finished early and waited");
+                }
+                if (speed == 100) Check(mid < .41 * duration, "Slider insensitive");
+                if (speed == 170) Check(mid < .36 * duration, "Fast sweep insensitive");
+            }
+        }
+        Console.WriteLine("PASS full stroke duration, ink position and exposure order at 9 speeds / 5 durations");
+        double softWidth = (part.Ink.EndPoint.X - part.Ink.StartPoint.X) / box.Width;
+        double centre = (part.Ink.StartPoint.X + part.Ink.EndPoint.X) / 2 - origin;
+        int intermediate = warm?.SoftColumns() ?? 0;
+        Check(softWidth is > .60 and <= .85 && Math.Abs(centre / box.Width - .65) < .01 &&
+            parts[4].Part.IsLit && parts[6].Part.IsUnsung(1980 + 2 * period) &&
+            (!hdr || intermediate >= 5), $"Hard edge or mistimed sweep width={softWidth:F2}, columns={intermediate}");
+        Console.WriteLine($"PASS soft sweep width={softWidth:F2} of ink FP16 intermediate columns={intermediate}");
+        foreach (var dt in new[] { -120, -30, 0, 30, 120, 0, -120 })
+        {
+            Frame(2 * period + 1800 + dt);
+            await Task.Delay(60);
+            var l = parts[4].Part;
+            var r = parts[5].Part;
+            if (dt <= 0) Check(r.IsUnsung(textAtHalf.HighlightPosition), "Early neighbour");
+            if (dt >= 0) Check(l.IsLit, "Neighbour tail persisted");
+            if (dt > 0) Check(!r.IsUnsung(textAtHalf.HighlightPosition), "Late neighbour");
+        }
+        Console.WriteLine("PASS no neighbouring spill, no wait and reverse seek");
+        foreach (double speed in new[] { 20d, 40, 76.25, 170, 100 })
+        {
+            SweepPace.Value = speed;
+            Frame(2 * period + 1980);
+            await Task.Delay(80);
+            double band = (part.Ink.EndPoint.X - part.Ink.StartPoint.X) / box.Width;
+            int count = warm?.SoftColumns() ?? 0;
+            Check(band is >= .53 and <= .85 && (!hdr || count >= 5), "Live gradient " + speed);
+            Console.WriteLine($"PASS live sweep {speed}% width={band:P1} of ink FP16 intermediate columns={count}");
+        }
+        // Compare the same timestamps after the real slider passes through
+        // the word clock and the FP16 upload. Check both directions while paused.
+        foreach (int offset in new[] { 90, 180, 270 })
+        {
+            double lastPosition = -1, lastSignal = -1;
+            foreach (double speed in new[] { 20d, 40, 100, 170 })
+            {
+                SweepPace.Value = speed;
+                Frame(2 * period + 1800 + offset);
+                await Task.Delay(85);
+                double position = (part.Ink.EndPoint.X + part.Ink.StartPoint.X) / 2 - glyph.BaselineOrigin.X;
+                double signal = hdr ? warm!.HighlightEnergy() : 0;
+                Console.WriteLine($"SAMPLE {offset}ms speed={speed} position={position:F3} HDR={signal:F2}");
+                Check(position > lastPosition && (!hdr || signal > lastSignal), "Live sweep inversion or stale highlight");
+                lastPosition = position;
+                lastSignal = signal;
+            }
+        }
+        SweepPace.Value = 100;
+        Frame(2 * period + 1900);
+        await Task.Delay(100);
         if (hdr)
         {
             Check(CueText(2).FallbackHost?.Opacity == 0, "WPF doubled active native ink");
@@ -451,15 +664,23 @@ public partial class MainWindow
             await Task.Delay(750);
             var plain = CueText(1);
             var samples = new List<(double Progress, double Travel, float Light)>();
+            var transfer = new List<(double Progress, double Backing)>();
             warm!.LyricSample = (row, opacity) =>
             {
+                if (ReferenceEquals(row, plain)) transfer.Add((plain.FocusProgress, plain.FallbackHost!.Opacity));
                 if (ReferenceEquals(row, plain))
                     samples.Add((_lyricFollow.CueProgress, _lyricFollow.RemainingCueTravel, opacity));
             };
             try
             {
-                Frame(period - 100);
-                await Task.Delay(780);
+                // Time jumps to the start of the next vocal. In a real rest the
+                // row can already have settled; this covers onset during travel.
+                var play = Stopwatch.StartNew();
+                while (play.ElapsedMilliseconds < 780)
+                {
+                    Frame(period + play.ElapsedMilliseconds);
+                    await Task.Delay(10);
+                }
             }
             finally { warm.LyricSample = null; }
             Check(_lyrics[1].Words.Count == 0 && _activeLyricIndex == 1 && samples.Count > 0 &&
@@ -467,7 +688,12 @@ public partial class MainWindow
                 samples[^1].Light > .99f && samples[^1].Progress == 1 &&
                 samples.Zip(samples.Skip(1)).All(pair => pair.First.Light <= pair.Second.Light + .001f),
                 "Plain lyric stayed dark while moving, pulsed on arrival or failed to settle");
-            Console.WriteLine($"PASS early whole-line HDR on moving lyrics ({samples.Count} samples)");
+            if (_settings.EnableLyricBlur && SystemParameters.ClientAreaAnimation)
+                Check(transfer.Any(v => v.Progress < .1) &&
+                      transfer.Any(v => v.Progress is > .1 and < .9) &&
+                      transfer.All(v => v.Progress == 0 || v.Backing == 0),
+                    "Moving whole-line HDR has a second WPF drawing or skipped focus");
+            Console.WriteLine($"PASS early whole-line HDR on moving lyrics, no second moving base ({samples.Count} samples)");
             Frame(2 * period + 1900);
             await Task.Delay(720);
             // Focus moves before the word begins. Freeze the word clock
@@ -504,7 +730,8 @@ public partial class MainWindow
             await Task.Delay(720);
             // A 141 ms dispatcher stall can jump over a 105 ms handoff.
             // Check the host, since rendering its child alone ignores parent opacity.
-            Frame(3 * period - 255);
+            // The 7-token line ends 1080 ms before the next vocal.
+            Frame(2 * period + 7 * 360 - 135);
             await Task.Delay(180);
             Check(_activeLyricIndex == 2 && warm.Lights(CueText(2)) &&
                   CueText(2).FallbackHost?.Opacity == 1,
