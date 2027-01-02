@@ -2,11 +2,21 @@
 
 ### 测试输出与磁盘空间
 
-- 在仓库根目录运行 `.\tests\Test-RunCleanup.ps1`，检查成功、异常、提前返回、目录链接、手动改动和保留策略。该检查使用独立的临时文件夹。
-- 偏好设置、外观、字体、QQ 模拟界面、后台、桌面歌词、HDR、歌单备份及安装包验收中的播放器回归共用 `tests/Invoke-TestRun.ps1`。本地输出盘可用空间低于 2 GiB 时会在构建前停止。每次测试单独编译，沿用本机 NuGet 缓存，避免不同 WPF 测试入口混用程序集。
-- 正常返回或抛错后回收本次编译目录，保留预览、采样和诊断数据。失败时 `test-failure.log` 记录末尾 200 行输出和异常。每个输出位置的同类测试，成功与失败各保留最近两次。若同类同结果两次合计超过 128 MiB，则只留最新一次。
-- 要调试完整现场，可在上述测试或 `installer/verify.ps1` 后加 `-KeepArtifacts`，例如 `.\tests\Appearance\Test-Appearance.ps1 -KeepArtifacts`。这类目录需手动管理。解码器样本生成脚本也保留其明确输出的音频样本。
-- 只有同路径、同测试且带完成标记的输出参与轮换。新建或修改过文件、存在链接、未写入完成标记的目录会跳过。强制终止 PowerShell 时可能留下未完成的现场。不会定时扫描整盘或清除历史工作区。
+- 在仓库根目录运行 `.\tests\Test-RunCleanup.ps1`。测试使用隔离目录，覆盖成功、抛错、提前返回、并行运行、文件占用、目录链接、手动改动和安装暂存文件归属。
+- 外观、偏好、字体、QQ 模拟、后台、桌面歌词、HDR、歌单、解码器、打包和验收共用 `tests/Invoke-TestRun.ps1`。每次运行独占一个随机目录，低于 2 GiB 可用空间时停止构建。编译和临时文件写进本次的 `work` 子目录，NuGet 依赖和 Go 模块仍可复用。
+- 结束时立即回收 `work`，包括 bin、obj、临时播放器、模拟资料、合成音频、截图、帧采样、字体副本及 Go、Zig、Node 编译缓存。抛错也会执行回收。每种测试在同一输出位置保留最近两次成功和两次失败的摘要。失败时 `test-failure.log` 额外保留末尾 200 行和异常。原有完成记录继续按原来的数量和大小规则轮换。
+- 要查看完整现场，在测试命令后加 `-KeepArtifacts`，例如 `.\tests\Appearance\Test-Appearance.ps1 -KeepArtifacts`。解码器指定 `-Folder` 时视为显式导出，保留生成的样本供 `PURETUNE_FIXTURES` 使用。这些目录由调用方管理。
+- 强制结束 PowerShell 或文件暂时占用时，下次在原输出位置启动同类测试会重试清理。只认本脚本创建的路径匹配标记，跳过正在运行、无标记、标记异常或包含链接的目录。请勿把正式文件或手工记录放进 `work`。正常退出后只对仍与清单一致的摘要目录轮换。
+- 打包暂存程序需等 `installer/verify.ps1` 通过后再回收。只回收本次打包记录且校验一致的程序。保留 `dist`、外部指定的播放器、正式安装文件和回滚备份。需复验同一包时从第一次验收起使用 `-KeepArtifacts`，最后一次正常验收再清理。
+- 临时性能检查、录屏或尚未接入的专用工具也可以用下面的入口。把输出写入传入目录，并等待子进程完成。默认把 .NET 8+ 的 `ArtifactsPath` 指向其中的 `build`。自行指定其他输出目录或绕过入口的构建不在回收范围内。脚本不会扫描整盘、全局缓存或其他项目。
+
+~~~powershell
+.\tests\Invoke-TestRun.ps1 -Suite PureTune-Lab -Action {
+    param($run)
+    dotnet run --project .\tests\QueueChecks\QueueChecks.csproj -c Release --artifacts-path "$run\build" -p:NuGetAudit=false -- --data-dir "$run\data"
+    if ($LASTEXITCODE) { throw "QueueChecks failed ($LASTEXITCODE)" }
+}
+~~~
 
 ### 12.7.6 导航与迷你播放栏
 

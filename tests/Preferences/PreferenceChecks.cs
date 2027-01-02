@@ -90,17 +90,12 @@ public partial class MainWindow
         Pump(220);
         Require(FindName("SkinBtn") == null && SettingsBtn.IsVisible, "title bar settings entry");
         Require(SettingsBtn.TranslatePoint(new Point(), TopRightControlsBorder).X < 10, "empty title bar slot");
-        Require(CompactPlayer.IsVisible && CompactPlayer.TranslatePoint(new Point(),TopRightControlsBorder).X >= SettingsBtn.ActualWidth, "compact beside settings");
-        for(int n=0;n<3;n++)
-        {
-            _lyrics=[new() { Text="测试样本",Time=TimeSpan.Zero,Words=[new(0,2,0,230),new(2,2,230,500)] }];
-            Click(CompactPlayer,130);
-            Require(_compact is { IsVisible:true } && _compact.ActualWidth==394,"compact visible");
-            Click(CompactPlayer,100);
-            Require(_compact==null,"compact closed");
-            _lyrics=[];
-        }
-        Console.WriteLine("PASS compact open and close x3");
+        Require(FindName("CompactPlayer") == null, "no mini player entry");
+        double titleGap = MaxBtn.TranslatePoint(new Point(), TopRightControlsBorder).X
+            - SettingsBtn.TranslatePoint(new Point(SettingsBtn.ActualWidth, 0), TopRightControlsBorder).X;
+        Require(MaxBtn.IsVisible && titleGap > 0 && titleGap < 1.5 * MaxBtn.ActualWidth,
+            $"unexpected gap between settings and maximize: {titleGap}");
+        Console.WriteLine("PASS title bar without mini player or empty slot");
         var songA=new TrackItem{ Id=101,Name="sample A" };
         var songB=new TrackItem{ Id=102,Name="sample B" };
         var testBook=new DeviceBook(1, [DevicePlaylistStore.Append(new DeviceList(Guid.NewGuid(),"test",[]),[songA,songB])]);
@@ -403,7 +398,7 @@ public partial class MainWindow
             var hit = PrefResults.Children.OfType<Button>().Single(b => Equals(b.Tag, destination));
             Click(hit);
             Require(_preferenceId == destination && DesktopEnabled.IsVisible && PinLyricsBox.IsVisible &&
-                DesktopLocked.IsVisible && DesktopPassThrough.IsVisible, "desktop search " + term);
+                DesktopLocked.IsVisible && FindName("DesktopPassThrough") == null, "desktop search " + term);
             Stable("desktop " + term);
         }
         Click(DesktopSettingsBack);

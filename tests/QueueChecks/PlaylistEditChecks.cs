@@ -18,7 +18,9 @@ internal static class PlaylistEditChecks
         {
             var path = request.RequestUri!.AbsolutePath;
             object result;
-            if (path == "/weapi/playlist/manipulate/tracks")
+            if (path == "/weapi/user/playlist")
+                result = new { code = 200, more = false, playlist = new[] { new { id = 17, name = "Mock", creator = new { userId = Owner } } } };
+            else if (path == "/weapi/playlist/manipulate/tracks")
             {
                 Writes++;
                 if (LostAck) throw new HttpRequestException("lost ack");

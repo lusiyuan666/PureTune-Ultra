@@ -1,3 +1,5 @@
+using System.Net.Http;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using CloudLitePlayer.Models;
@@ -9,11 +11,42 @@ public partial class MainWindow
 {
     private readonly PlaylistEditChecks.Response? _mockPlaylist;
 
+    private sealed class LocatorQqWire : HttpMessageHandler
+    {
+        public int Pages;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken token)
+        {
+            var body = await message.Content!.ReadAsStringAsync(token);
+            HttpResponseMessage Reply(object data) => new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { code = 0, req_1 = new { code = 0, data } }))
+            };
+            if (body.Contains("GetPlaylistByUin"))
+                return Reply(new { v_playlist = new[] { new { tid = 42, dirId = 8, dirName = "爱听" } } });
+            if (body.Contains("CgiGetPlaylistFavInfo"))
+            {
+                int start = body.Contains("\"offset\":0") ? 0 : 100;
+                return Reply(new { v_list = Enumerable.Range(1000 + start, start == 0 ? 100 : 1)
+                    .Select(i => new { tid = i, name = "Favorite " + i }) });
+            }
+            if (!body.Contains("CgiGetDiss")) throw new InvalidOperationException("unexpected QQ request");
+            Pages++;
+            int offset = body.Contains("\"song_begin\":0") ? 0 : 100;
+            var songlist = Enumerable.Range(offset + 1, offset == 0 ? 100 : 55)
+                .Select(i => new { id = i, mid = "qq" + i, name = "Test " + i }).ToList();
+            return Reply(new { total_song_num = 155, songlist });
+        }
+    }
+
+    private readonly LocatorQqWire _locatorWire = new();
+
     internal MainWindow(PlaylistEditChecks.Response mock) : this()
     {
         _api.Dispose();
         _api = new NeteaseApiClient(mock);
         _mockPlaylist = mock;
+        _qq.Dispose();
+        _qq = new QQMusicApiClient(_locatorWire);
     }
 
     internal void CheckLocator(Action<int> pump)
@@ -115,6 +148,56 @@ public partial class MainWindow
         _allTracksInView = [new TrackItem { Id = 8888, Name = current.Name }];
         ApplyPlaylistFilter(null);
         pump(160);
+        // A name is only a hint. Both lists actually contain the playing song.
+        var origin = new PlaylistItem { Id = 23, Name = "爱听", TrackCount = rows.Count };
+        var other = new PlaylistItem { Id = 24, Name = "会听", IsMine = true, TrackCount = rows.Count };
+        _userPlaylists.Add(other);
+        _userPlaylists.Add(origin);
+        SyncSidebarPlaylistGroups();
+        var native = rows.Select(t => new TrackItem { Id = t.Id, Name = t.Name }).ToList();
+        SaveNativeTracks("pl_23", MusicSource.Netease, native);
+        SaveNativeTracks("pl_24", MusicSource.Netease, native.Select(t => t.CopyQueueRow()).ToList());
+        _queueSourceName = origin.Name;
+        _mockPlaylist!.FailReadBack = true;
+        Click(LocateTrackButton);
+        pump(450);
+        Expect(!_isQueueOpen && _activeViewKey == "pl_23" && ReferenceEquals(FavPlaylistsList.SelectedItem, origin),
+            "expected cross-list jump instead of queue: " + _activeViewKey);
+        Centered(TracksListBox, at, "cross-list duplicate");
+        Expect(_player.Queue.Count == rows.Count && ReferenceEquals(current, _player.CurrentTrack), "queue changed");
+        Console.WriteLine("PASS cross-list source priority, real row and playback preserved");
+        _userPlaylists.Clear();
+        SyncSidebarPlaylistGroups();
+        _allTracksInView = [new TrackItem { Id = 8888, Name = current.Name }];
+        ApplyPlaylistFilter(null);
+        pump(180);
+        Click(LocateTrackButton);
+        pump(450);
+        Expect(!_isQueueOpen && ToastText.Text.Contains("核对"), "read error counted as a miss " + ToastText.Text);
+        _mockPlaylist.FailReadBack = false;
+        _mockPlaylist.DuringRead = () => _api.CurrentUser.UserId = 46;
+        Click(LocateTrackButton);
+        pump(400);
+        Expect(_api.CurrentUser.UserId == 46 && !_isQueueOpen && _activeViewKey == "pl_23", "stale account jumped");
+        _api.CurrentUser.UserId = 45;
+        _mockPlaylist.DuringRead = null;
+        _mockPlaylist.DuringRead = () => _player.SetQueueAndSelect(rows, rows[401]);
+        Click(LocateTrackButton);
+        pump(400);
+        Expect(!_isQueueOpen && _activeViewKey == "pl_23" && _player.CurrentQueueIndex == 401, "stale song jumped");
+        _mockPlaylist.DuringRead = null;
+        _player.SetQueueAndSelect(rows, current);
+        pump(160);
+        _mockPlaylist.Missing = true;
+        Click(LocateTrackButton);
+        pump(450);
+        Expect(!_isQueueOpen && ToastText.Text.Contains("核对"), "truncated song IDs treated as complete");
+        _mockPlaylist.Missing = false;
+        Console.WriteLine("PASS stale song and partial song IDs never open queue");
+        Console.WriteLine("PASS incomplete library and account change never open queue");
+        _allTracksInView = [new TrackItem { Id = 8888, Name = current.Name }];
+        ApplyPlaylistFilter(null);
+        pump(160);
         Click(LocateTrackButton);
         Centered(QueueListBox, at, "other playlist");
         Expect(_isQueueOpen && ReferenceEquals(current, _player.CurrentTrack) && _player.Queue.Count == 1800 &&
@@ -159,6 +242,44 @@ public partial class MainWindow
         Expect(IsSameSong(new() { Source = MusicSource.Local, LocalFilePath = @"C:\TEST\track" },
             new() { Source = MusicSource.Local, LocalFilePath = @"c:\test\track" }), "local path");
         Expect(!IsSameSong(new(), new()), "empty id");
+        // A non-playlist queue origin, with a song found only via the account catalog.
+        _queueSourceName = "搜索结果";
+        _mockPlaylist.Full = true;
+        _player.SetQueueAndSelect(rows, rows[199]);
+        _allTracksInView = [new TrackItem { Id = 8888, Name = rows[199].Name }];
+        ApplyPlaylistFilter(null);
+        pump(180);
+        Click(LocateTrackButton);
+        pump(450);
+        Expect(_activeViewKey == "pl_17" && !_isQueueOpen && _allTracksInView[200].Id == 200, "catalog hit");
+        Centered(TracksListBox, 200, "uncached catalog");
+        typeof(QQMusicApiClient).GetMethod("ApplyCookieString", System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.NonPublic)!.Invoke(_qq, ["uin=123; qqmusic_key=fixture"]);
+        _settings.ActiveSource = MusicSource.QQ;
+        _userPlaylists.Clear();
+        var qq = new PlaylistItem { Id = -42, Source = MusicSource.QQ, ExternalId = "42", Name = "爱听",
+            IsMine = true, TrackCount = 155, ExternalKind = 8 };
+        _userPlaylists.Add(qq);
+        SyncSidebarPlaylistGroups();
+        _activeViewKey = "pl_-43";
+        _queueSourceName = "爱听";
+        var target = new TrackItem { Source = MusicSource.QQ, Id = -120, ExternalId = "qq120", Name = "咸鱼" };
+        _player.SetQueueAndSelect([target], target);
+        _allTracksInView = [new TrackItem { Source = MusicSource.QQ, Id = -120, ExternalId = "different", Name = target.Name }];
+        ApplyPlaylistFilter(null);
+        pump(200);
+        Click(LocateTrackButton);
+        pump(500);
+        Expect(_activeViewKey == "pl_-42" && ReferenceEquals(UserPlaylistsList.SelectedItem, qq) &&
+            !_isQueueOpen && _locatorWire.Pages == 2 && ReferenceEquals(target, _player.CurrentTrack),
+            $"QQ source jump failed {_activeViewKey} pages={_locatorWire.Pages} {ToastText.Text}");
+        Centered(TracksListBox, 119, "QQ page 2");
+        var catalog = _qq.GetUserPlaylistsAsync(requireComplete: true);
+        for (int i = 0; !catalog.IsCompleted && i < 100; i++) pump(20);
+        Expect(catalog.IsCompletedSuccessfully && catalog.Result.Count == 102 && catalog.Result[^1].Id == -1100,
+            "QQ favorite pages " + catalog.Exception);
+        Console.WriteLine("PASS QQ 1 owned + 101 favorite playlists across pages");
+        Console.WriteLine("PASS QQ source jump across playlists, page 2, MID, unchanged playback");
         Console.WriteLine("PASS WPF locate, mixed filters, duplicates, playlist fallback and identity");
     }
 }

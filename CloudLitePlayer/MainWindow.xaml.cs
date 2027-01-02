@@ -448,6 +448,7 @@ public partial class MainWindow : Window
         Loaded += MainWindow_Loaded;
         WireHdrHighlights();
         ContentRendered += AfterInitialLayout;
+        ContentRendered += WarmPlaybackCode;
         LocationChanged += (_, _) => { if (!_inSizeMove) RefreshCurrentMonitorHz(); };
         DpiChanged += (_, args) =>
         {
@@ -468,17 +469,18 @@ public partial class MainWindow : Window
 
         _idleHideTimer = new DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(3.5)
+            Interval = TimeSpan.FromSeconds(3)
         };
         _idleHideTimer.Tick += (_, _) =>
         {
-            if (_isDraggingSlider || HdrCompareButton.IsPressed || BigVolumeSlider.IsMouseCaptureWithin || LyricsScrollViewer.IsMouseCaptured ||
+            if (LyricsOptionsCard.IsVisible || MiniAddCard.IsVisible || _isDraggingSlider || HdrCompareButton.IsPressed || BigVolumeSlider.IsMouseCaptureWithin || LyricsScrollViewer.IsMouseCaptured ||
                 AddToPlaylistPopup.IsOpen || ClearQueuePrompt.IsOpen || _inSizeMove) return;
             _idleHideTimer.Stop();
             if (_isLyricsViewOpen && ShouldAutoHideImmersiveControlsNow)
-            {
                 SetImmersiveIdleState(true);
-            }
+            else if (_isLyricsViewOpen && IsLyricsFullscreen && !BatchActive && !_coverQueueOpen &&
+                     !SweepPopup.IsOpen && !LyricTimingPopup.IsOpen && !LyricsMatchPopup.IsOpen)
+                SetLyricsToolbarIdle(true);
         };
 
         // 依据前台窗口的可见边框暂停被完全遮挡的主窗口绘制。
@@ -2410,7 +2412,7 @@ public partial class MainWindow : Window
     private int _playlistOpenGen;
     private int _playlistLoadingGen;
 
-    private async Task OpenPlaylistAsync(PlaylistItem pl)
+    private async Task OpenPlaylistAsync(PlaylistItem pl, List<TrackItem>? located = null, Action? cachedReady = null)
     {
         SetSidebarDrawerOpen(false);
         PushNavAction(() => OpenPlaylistAsync(pl));
@@ -2456,7 +2458,7 @@ public partial class MainWindow : Window
             }
         }
 
-        var cached = await GetCachedTracksAsync(cacheKey, pl.Source);
+        var cached = located ?? await GetCachedTracksAsync(cacheKey, pl.Source);
         // 快速连点多个歌单时，已过期的旧任务立即丢弃，绝不把旧歌单刷进 TracksListBox
         if (myGen != _playlistOpenGen || _activeViewKey != cacheKey || Account(pl.Source) != ownerId)
             return;
@@ -2466,9 +2468,16 @@ public partial class MainWindow : Window
         if (hasCache)
         {
             ReplaceCurrentTracks(ComposePlaylist(pl, cached!), animateReveal: true);
-            if (pl.Source == MusicSource.QQ || pl.TrackCount == 0) pl.TrackCount = cached!.Count;
+            if (located != null || pl.Source == MusicSource.QQ || pl.TrackCount == 0) pl.TrackCount = cached!.Count;
             ShowPlaylistSummary(_allTracksInView);
             SyncQqPlaylistCoverFromTracks(pl, cached!, cacheKey);
+
+            cachedReady?.Invoke();
+            if (located != null)
+            {
+                SaveNativeTracks(cacheKey, pl.Source, located);
+                return;
+            }
 
             // 有缓存时延迟 220ms 再发起后台网络校验：快速连续翻看多个歌单时跳过中间歌单的无效网络与磁盘开销
             await Task.Delay(220);
@@ -4918,12 +4927,10 @@ public partial class MainWindow : Window
         var key = liked ? "IconHeartFilledGeometry" : "IconHeartOutlineGeometry";
         var geom = Application.Current.Resources[key] as Geometry;
 
-        if (BigLikeIcon != null)
-        {
-            if (geom != null) BigLikeIcon.Data = geom;
-            BigLikeIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, liked ? "LyricAccent" : "LyricSecondary");
-        }
-
+        BigLikeBtn.ToolTip = MiniLikeBtn.ToolTip ?? MiniLikeLabel.Text;
+        System.Windows.Automation.AutomationProperties.SetName(BigLikeBtn, MiniLikeLabel.Text);
+        if (geom != null) BigLikeIcon.Data = geom;
+        BigLikeIcon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, liked ? "ThemeAccentBrush" : "LyricInk");
         if (MiniLikeIcon != null)
         {
             if (geom != null) MiniLikeIcon.Data = geom;
@@ -5910,6 +5917,12 @@ public partial class MainWindow : Window
             {
                 if (PlaybackVisualsSuspended) { _lyricsCoverUpgradeDeferred = true; return; }
                 BigCoverImage.Source = cover;
+                // The HD endpoint can recover after the playback cover failed.
+                if (MiniCoverImage.Source == null)
+                {
+                    MiniCoverImage.Source = cover;
+                    _ = PushSmtcThumbnailAsync(cover, ct);
+                }
                 if (_lastCoverSourceForGlass == null)
                     await UseCoverPaletteAsync(cover, generation, false, ct);
                 else
@@ -5948,9 +5961,8 @@ public partial class MainWindow : Window
         System.Windows.Media.Imaging.BitmapSource? bmp = _imageCache.TryGetCached(track.CoverUrl, 400);
         if (bmp == null)
         {
-            // Fast path 2: Immediately show already-loaded 64px list thumbnail on mini bar;
-            // keep previous HD cover on BigCoverImage while lyrics view is open so crossfade is seamless!
-            var thumb = _imageCache.TryGetCached(track.CoverUrl, 64);
+            // The thumbnail size varies with the source view and display scaling.
+            var thumb = _imageCache.TryGetPlaybackPreview(track.CoverUrl);
             if (track.OfflineOnly && thumb == null && !string.IsNullOrEmpty(track.CoverUrl))
             {
                 thumb = await _imageCache.ReadOfflinePreviewAsync(track.CoverUrl, ct);
@@ -5963,8 +5975,12 @@ public partial class MainWindow : Window
                     BigCoverImage.Source = thumb;
             }
             bmp = await _imageCache.GetImageAsync(track.CoverUrl, 400, ct);
-            if (bmp == null && track.OfflineOnly && !string.IsNullOrEmpty(track.CoverUrl))
+            if (bmp == null && generation == _artworkGeneration && !ct.IsCancellationRequested &&
+                !track.IsLocal && !string.IsNullOrEmpty(track.CoverUrl))
+            {
+                // The row may have loaded while the cover request was pending.
                 bmp = thumb ?? await _imageCache.ReadOfflinePreviewAsync(track.CoverUrl, ct, skipFull: true);
+            }
         }
         if (ct.IsCancellationRequested || generation != _artworkGeneration)
             return;
@@ -6450,8 +6466,7 @@ public partial class MainWindow : Window
         void SetToggle(Button button, TextBlock label, string name, bool available, bool enabled)
         {
             button.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-            button.Background = enabled ? BrushGlassPillOnBg : BrushGlassPillOffBg;
-            button.BorderBrush = enabled ? BrushGlassPillOnBorder : BrushGlassPillOffBorder;
+            label.Text = enabled ? "已开启" : "已关闭";
             label.SetResourceReference(TextBlock.ForegroundProperty, enabled ? "LyricInk" : "LyricSecondary");
             button.ToolTip = (enabled ? "关闭" : "开启") + "歌词" + name;
         }
@@ -7150,7 +7165,6 @@ public partial class MainWindow : Window
         double targetCtrlY = enabled ? 32.0 : 0.0;
 
         ImmersiveRightLyricsColumn.IsHitTestVisible = !enabled;
-        LyricsLanguageButtons.IsHitTestVisible = !enabled;
 
         if (!animate)
         {
@@ -7175,8 +7189,6 @@ public partial class MainWindow : Window
             ImmersiveRightLyricsColumn.Visibility = Visibility.Visible;
             ImmersiveLyricsTranslate.BeginAnimation(TranslateTransform.XProperty, null);
             ImmersiveLyricsTranslate.X = enabled ? 28.0 : 0.0;
-            LyricsLanguageButtons.BeginAnimation(OpacityProperty, null);
-            LyricsLanguageButtons.Opacity = enabled ? 0.0 : 1.0;
             return;
         }
 
@@ -7223,7 +7235,6 @@ public partial class MainWindow : Window
             var hideDur = TimeSpan.FromMilliseconds(150);
             ImmersiveRightLyricsColumn.BeginAnimation(OpacityProperty, MakeAnim(0.0, hideDur, SharedEaseOutCubic));
             ImmersiveLyricsTranslate.BeginAnimation(TranslateTransform.XProperty, MakeAnim(24.0, hideDur, SharedEaseOutCubic));
-            LyricsLanguageButtons.BeginAnimation(OpacityProperty, MakeAnim(0.0, TimeSpan.FromMilliseconds(120), SharedEaseOutCubic));
         }
         else
         {
@@ -7235,7 +7246,6 @@ public partial class MainWindow : Window
             var showSlide = new DoubleAnimation(24.0, 0.0, showDur) { EasingFunction = SharedEaseOutExpo, BeginTime = delay };
             Timeline.SetDesiredFrameRate(showSlide, fps);
             ImmersiveLyricsTranslate.BeginAnimation(TranslateTransform.XProperty, showSlide);
-            LyricsLanguageButtons.BeginAnimation(OpacityProperty, MakeAnim(1.0, TimeSpan.FromMilliseconds(200), SharedEaseOutCubic, delay));
         }
     }
 
@@ -9113,6 +9123,7 @@ public partial class MainWindow : Window
         if (DesktopLyricsActive)
         {
             ShowDesktopLyricsWindow();
+            CheckDesktopVisibility(); // Apply the current foreground before the first poll.
             if (PlaybackVisualsSuspended)
                 _player.SetBackgroundMode(true, keepLyricTicks: true);
         }
@@ -9132,47 +9143,19 @@ public partial class MainWindow : Window
         }
     }
 
+
     private void DesktopLyricsLockBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_settings.DesktopLyrics.Locked)
-        {
-            SetDesktopLocked(false);
-            ShowToast(_settings.DesktopLyricsClickThrough ? "已解锁，鼠标穿透仍开启" : "桌面歌词已解锁");
-            return;
-        }
-        SetDesktopLyricsClickThrough(!_settings.DesktopLyricsClickThrough, showToast: true);
-    }
-
-    private void SetDesktopLyricsClickThrough(bool enabled, bool showToast)
-    {
-        _settings.DesktopLyricsClickThrough = enabled;
-        AppSettingsService.SaveAsync(_settings);
-
-        _desktopLyricsWindow?.SetClickThrough(enabled);
-        UpdateDesktopLyricsToggleVisual();
-
-        if (showToast)
-        {
-            ShowToast(enabled
-                ? "已开启鼠标穿透，右键托盘图标可找回桌面歌词"
-                : "已关闭鼠标穿透（悬停歌词可拖动、缩放和调透明度）");
-        }
+        SetDesktopLocked(!_settings.DesktopLyrics.Locked);
+        ShowToast(_settings.DesktopLyrics.Locked ? "已锁定，悬停歌词约 0.7 秒显示解锁按钮" : "桌面歌词已解锁");
     }
 
     private void UpdateDesktopLyricsToggleVisual()
     {
-        if (DesktopLyricsToggleBtn == null || DesktopLyricsLockBtn == null) return;
-
-        bool on = IsDesktopLyricsEnabled;
-        DesktopLyricsToggleBtn.Content = on ? "桌面歌词 · 开" : "桌面歌词 · 关";
-        DesktopLyricsToggleBtn.ToolTip = on ? "关闭桌面歌词" : "开启桌面歌词";
-        DesktopLyricsLockBtn.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        bool locked = _settings.DesktopLyrics.Locked;
-        bool pass = _settings.DesktopLyricsClickThrough;
-        DesktopLyricsLockBtn.Content = locked ? "解锁桌面歌词" : pass ? "鼠标穿透 · 开" : "鼠标穿透 · 关";
-        DesktopLyricsLockBtn.ToolTip = locked ? "解锁并恢复原来的鼠标穿透设置" :
-            pass ? "关闭鼠标穿透，允许调整桌面歌词" : "开启鼠标穿透，可点击歌词后方的窗口";
-        SyncDesktopControls(on, locked, pass);
+        if (DesktopLyricsToggleBtn == null || DesktopLocked == null) return;
+        DesktopLyricsLockBtn.Visibility = IsDesktopLyricsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        DesktopLyricsLockText.Text = _settings.DesktopLyrics.Locked ? "解锁桌面歌词" : "锁定桌面歌词";
+        SyncDesktopControls(IsDesktopLyricsEnabled, _settings.DesktopLyrics.Locked);
     }
 
     private void ShowDesktopLyricsWindow()
@@ -9217,7 +9200,6 @@ public partial class MainWindow : Window
             _desktopLyricsWindow.PlayPauseRequested += () => PlayPauseBtn_Click(this, new RoutedEventArgs());
             _desktopLyricsWindow.NextRequested += () => NextBtn_Click(this, new RoutedEventArgs());
             _desktopLyricsWindow.OptionsChanged += DesktopLyricsOptionsChanged;
-            _desktopLyricsWindow.ClickThroughRequested += () => SetDesktopLyricsClickThrough(true, showToast: false);
             _desktopLyricsWindow.RestoreMainRequested += () =>
             {
                 RestoreFromTray();
@@ -10531,7 +10513,7 @@ public partial class MainWindow : Window
 
         if (_isImmersiveCursorHidden)
             SetImmersiveCursorHidden(false);
-        if (_isImmersiveIdle)
+        if (_isImmersiveIdle || !ImmersiveTopBar.IsHitTestVisible)
             SetImmersiveIdleState(false);
 
         _idleHideTimer.Stop();
@@ -10550,8 +10532,18 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SetLyricsToolbarIdle(bool idle)
+    {
+        if (ImmersiveTopBar.IsHitTestVisible == !idle) return;
+        ImmersiveTopBar.IsHitTestVisible = !idle;
+        ImmersiveTopBar.BeginAnimation(OpacityProperty, new DoubleAnimation(idle ? 0 : 1,
+            TimeSpan.FromMilliseconds(idle ? 350 : 180)) { EasingFunction = SharedEaseOutCubic });
+        SetImmersiveCursorHidden(idle && IsActive);
+    }
+
     private void SetImmersiveIdleState(bool idle)
     {
+        if (!idle) SetLyricsToolbarIdle(false);
         if ((idle && (BatchActive || _coverQueueOpen || SweepPopup.IsOpen || LyricTimingPopup.IsOpen || LyricsMatchPopup.IsOpen)) || _isImmersiveIdle == idle)
             return;
         _isImmersiveIdle = idle;
@@ -10559,8 +10551,7 @@ public partial class MainWindow : Window
         var dur = TimeSpan.FromMilliseconds(idle ? 550 : 240);
         var ease = SharedEaseOutCubic;
 
-        ImmersiveTopBar.BeginAnimation(OpacityProperty, new DoubleAnimation(idle ? 0.0 : 1.0, dur) { EasingFunction = ease });
-        ImmersiveTopBar.IsHitTestVisible = !idle;
+        if (idle && IsLyricsFullscreen) SetLyricsToolbarIdle(true);
 
         ImmersiveAlbumText.BeginAnimation(OpacityProperty, new DoubleAnimation(idle ? 0 : 1, dur) { EasingFunction = ease });
         ImmersiveAlbumText.IsHitTestVisible = !idle;
@@ -10575,17 +10566,6 @@ public partial class MainWindow : Window
         ImmersiveTransportPanel.Opacity = from;
         ImmersiveTransportPanel.BeginAnimation(OpacityProperty, fade);
         ImmersiveTransportPanel.IsHitTestVisible = !idle;
-
-        // 鼠标指针与控制台同步隐去/恢复（仅影响当前窗口，看视频同款体验）
-        if (idle)
-        {
-            if (_isLyricsViewOpen && IsActive)
-                SetImmersiveCursorHidden(true);
-        }
-        else
-        {
-            SetImmersiveCursorHidden(false);
-        }
 
         var slideDur = TimeSpan.FromMilliseconds(idle ? 600 : 320);
         var coverYAnim = new DoubleAnimation(idle ? 44.0 : 0.0, slideDur) { EasingFunction = ease };
@@ -10632,6 +10612,7 @@ public partial class MainWindow : Window
         _inkTimer.Stop();
         ReadFallback.ProxyFailure -= OnProxyFailure;
         _deskProbe?.Stop();
+        StopDesktopForegroundWatch();
         _desktopSettingsSave?.Stop();
         _usageTimer?.Stop();
         StopIdleProbe();
@@ -11450,7 +11431,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
-        _locateGeneration++;
+        CancelTrackLocator();
         CancelSurfacePress();
         if (_recordingHotkeyAction != null && !GlobalHotkeysPanel.IsMouseOver)
             CancelHotkeyRecording();
@@ -11924,7 +11905,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        _locateGeneration++;
+        CancelTrackLocator();
         if (RoamPrompt.IsVisible) { e.Handled = true; return; }
         MarkUserActivity();
 

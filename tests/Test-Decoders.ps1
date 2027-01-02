@@ -1,8 +1,11 @@
 # Requires Windows x64, PowerShell 7 and an FFmpeg build with the selected encoders.
 [CmdletBinding()]
-param([string] $FFmpeg='ffmpeg', [string] $Folder = [IO.Path]::GetTempPath())
+param([string] $FFmpeg='ffmpeg', [string] $Folder = [IO.Path]::GetTempPath(), [switch] $KeepArtifacts)
 $ErrorActionPreference = 'Stop'
-$diag = Join-Path $Folder ('Ultra-Audio-' + [guid]::NewGuid().ToString('N'))
+$exportFixtures = $KeepArtifacts -or $PSBoundParameters.ContainsKey('Folder')
+& "$PSScriptRoot\Invoke-TestRun.ps1" -Suite PureTune-Decoders -Disposable -OutputDirectory $Folder -KeepArtifacts:$exportFixtures -Action {
+param($run)
+$diag = Join-Path $run ('Ultra-Audio-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $diag
 $encoders = @{ aac='aac'; opus='libopus'; wma='wmav2'; mp3='libmp3lame'; flac='flac' }
 foreach ($ext in $encoders.Keys) {
@@ -48,4 +51,5 @@ public static void Run(string[] files) {
 '@
 Add-Type -TypeDefinition ($code.Replace('"BASSBASE"','@"'+$n+'\bass.dll"').Replace('ROOT',$n))
 [UltraDecoderCheck]::Run([string[]](Get-ChildItem -LiteralPath $diag -File).FullName)
-Write-Output "Fixtures for PURETUNE_FIXTURES = $diag"
+if ($exportFixtures) { Write-Output "Fixtures for PURETUNE_FIXTURES = $diag" }
+}

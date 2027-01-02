@@ -9,29 +9,27 @@ public partial class MainWindow
 {
     private bool _applyingDesktopEditor;
 
-    private void SyncDesktopControls(bool on, bool locked, bool pass)
+    private void SyncDesktopControls(bool on, bool locked)
     {
-        DesktopScreenOutline.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-        DesktopScreenActive.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        string status = locked ? "已锁定" : pass ? "鼠标穿透" : "";
+        LyricsDesktopScreenOutline.Visibility = DesktopScreenOutline.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        LyricsDesktopScreenActive.Visibility = DesktopScreenActive.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        string status = locked ? "已锁定" : "";
         string action = on ? "关闭桌面歌词" : "开启桌面歌词";
         string suffix = status.Length == 0 ? "" : " · " + status;
-        MiniDesktopLyricsButton.ToolTip = action + suffix + " · 右键设置";
-        AutomationProperties.SetName(MiniDesktopLyricsButton, action);
-        AutomationProperties.SetItemStatus(MiniDesktopLyricsButton, (on ? "已开启" : "已关闭") + suffix);
-        AutomationProperties.SetHelpText(MiniDesktopLyricsButton, "右键打开桌面歌词设置");
+        foreach (var toggle in new[] { MiniDesktopLyricsButton, DesktopLyricsToggleBtn })
+        {
+            toggle.ToolTip = action + suffix + " · 右键设置";
+            AutomationProperties.SetName(toggle, action);
+            AutomationProperties.SetItemStatus(toggle, (on ? "已开启" : "已关闭") + suffix);
+            AutomationProperties.SetHelpText(toggle, "右键打开桌面歌词设置");
+        }
         DesktopEnabled.IsChecked = on;
         DesktopLocked.IsChecked = locked;
-        DesktopPassThrough.IsChecked = locked || pass;
-        DesktopPassThrough.IsEnabled = !locked;
-        DesktopPassThrough.Opacity = locked ? .55 : 1;
-        DesktopPassThrough.ToolTip = locked ? "锁定时自动穿透，解锁后恢复原设置" : "将鼠标操作交给歌词下方的窗口";
         string layout = _settings.DesktopLyrics.Layout;
         DesktopSettingsSummary.Text = (on ? "已开启 · " : "已关闭 · ") + DesktopLyricsWindow.LayoutName(
             string.IsNullOrEmpty(layout) ? _settings.DesktopLyricsStyle : layout) + suffix;
         if (DesktopEditorHost.Content != null)
-            PanelSubtitle.Text = locked ? "已锁定，鼠标自动穿透，悬停和右键不再弹出菜单"
-                : pass ? "鼠标穿透已开启，可在这里关闭" : "更改即时保存，关闭歌词时也可设置";
+            PanelSubtitle.Text = locked ? "鼠标悬停歌词约 0.7 秒显示解锁按钮" : "更改即时保存，关闭歌词时也可设置";
     }
 
     private void DesktopLocked_Click(object sender, RoutedEventArgs e) =>

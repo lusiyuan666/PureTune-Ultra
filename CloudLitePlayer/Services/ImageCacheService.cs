@@ -99,7 +99,10 @@ public sealed class ImageCacheService : IDisposable
         finally { Volatile.Write(ref _pruning, 0); }
     }
 
-    public BitmapImage? TryGetCached(string? url, int decodeSize = 320)
+    public BitmapImage? TryGetCached(string? url, int decodeSize = 320) =>
+        FindCached(url, decodeSize, countMiss: true);
+
+    private BitmapImage? FindCached(string? url, int decodeSize, bool countMiss)
     {
         if (string.IsNullOrWhiteSpace(url))
             return null;
@@ -119,7 +122,7 @@ public sealed class ImageCacheService : IDisposable
                 _hits++;
                 return node.Value.Image;
             }
-            _misses++;
+            if (countMiss) _misses++;
         }
         return null;
     }
@@ -139,13 +142,45 @@ public sealed class ImageCacheService : IDisposable
         return GetSizedImageAsync(sizedUrl, decodeSize, ct);
     }
 
+    // QQ list rows cache the original encoded JPEG even when the decoded bitmap
+    // is tiny. Only reuse bytes whose request URL is identical, never a resized
+    // NetEase thumbnail as the final 400px cover.
+    private static readonly int[] PreviewSizes =
+        [320, 256, 240, 220, 200, 192, 176, 160, 144, 128, 120, 112, 104, 96, 88, 80, 72, 64, 56, 48];
+    private static readonly int[] OfflineSizes = [MaxDecodeSize, .. PreviewSizes];
+
+    internal BitmapImage? TryGetPlaybackPreview(string? url)
+    {
+        foreach (int size in PreviewSizes)
+            if (FindCached(url, size, countMiss: false) is { } preview) return preview;
+        return null;
+    }
+
+    private async Task<BitmapImage?> ReadOriginalFromPreviewAsync(string url)
+    {
+        foreach (int size in PreviewSizes)
+        {
+            if (AppendResizeParam(url, size) != url) continue;
+            string path = Path.Combine(_diskCacheDir, $"{HashKey($"{url}#{size}")}.jpg");
+            if (!File.Exists(path)) continue;
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
+                if (await TryDecodeAsync(bytes, MaxDecodeSize).ConfigureAwait(false) is { } original)
+                    return original;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return null;
+    }
+
     // A previously visible playlist row may have left only a small bitmap on disk.
     // Cache-only, including when the caller wants the 400px file decoded here.
     internal Task<BitmapImage?> ReadOfflinePreviewAsync(string url, CancellationToken ct,
         bool skipFull = false, bool includeFull = false) => Task.Run(async () =>
     {
         // Include the scaled list and sidebar thumbnails used at common Windows DPIs.
-        foreach (int size in new[] { 400, 320, 256, 240, 220, 200, 192, 176, 160, 144, 128, 120, 112, 104, 96, 88, 80, 72, 64, 56, 48 })
+        foreach (int size in OfflineSizes)
         {
             if (skipFull && size == MaxDecodeSize) continue;
             ct.ThrowIfCancellationRequested();
@@ -320,6 +355,11 @@ public sealed class ImageCacheService : IDisposable
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
+        if (size == MaxDecodeSize && Uri.TryCreate(sizedUrl, UriKind.Absolute, out var uri) &&
+            uri.Host is "y.gtimg.cn" or "y.qq.com" &&
+            await ReadOriginalFromPreviewAsync(sizedUrl).ConfigureAwait(false) is { } original)
+            return original;
+
         // A truncated file or a CDN error page must never become a permanent cache hit.
         foreach (var url in BuildCdnCandidates(sizedUrl))
         {
@@ -431,7 +471,11 @@ public sealed class ImageCacheService : IDisposable
         {
             // The 400px media cover also needs a longest-edge cap. Scaling just the width
             // would enlarge small originals and over-decode portrait artwork.
-            var frame = BitmapDecoder.Create(ms, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand).Frames[0];
+            // Use the same color-profile policy for probing and decoding. WIC can
+            // fail while reading metadata (WINCODEC_ERR_STREAMREAD) even when
+            // the JPEG pixels are valid and the list thumbnail decodes normally.
+            var frame = BitmapDecoder.Create(ms, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
+                BitmapCacheOption.OnDemand).Frames[0];
             if (Math.Max(frame.PixelWidth, frame.PixelHeight) > decodeSize)
             {
                 if (frame.PixelWidth >= frame.PixelHeight) bmp.DecodePixelWidth = decodeSize;

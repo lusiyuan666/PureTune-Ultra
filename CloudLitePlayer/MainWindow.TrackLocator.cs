@@ -38,7 +38,7 @@ public partial class MainWindow
         if (list == TracksListBox)
             button.ToolTip = index >= 0 ? "定位当前播放歌曲" :
                 current != null && _allTracksInView.Any(t => IsSameSong(t, current))
-                    ? "清除筛选并定位当前播放歌曲" : "在待播清单中定位当前播放歌曲";
+                    ? "清除筛选并定位当前播放歌曲" : "在当前账号的歌单中定位，找不到时打开待播清单";
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => UpdateTrackLocator(list));
     }
 
@@ -131,7 +131,7 @@ public partial class MainWindow
         var (button, index) = locator;
         bool hasRow = index >= 0 && index < list.Items.Count;
         bool show = list.IsVisible && list.IsHitTestVisible && (hasRow ||
-            list == TracksListBox && _allTracksInView.Count > 0 && _player.CurrentTrack != null && _player.Queue.Count > 0);
+            list == TracksListBox && (_allTracksInView.Count > 0 || IsPlaylistView) && _player.CurrentTrack != null && _player.Queue.Count > 0);
         if (show && hasRow && list.ItemContainerGenerator.ContainerFromIndex(index) is FrameworkElement row && row.IsVisible)
         {
             double top = row.TranslatePoint(new Point(), list).Y;
@@ -143,11 +143,165 @@ public partial class MainWindow
 
     private int _locateGeneration;
 
+    private CancellationTokenSource? _locateSearch;
+
+    private void CancelTrackLocator()
+    {
+        _locateGeneration++;
+        _locateSearch?.Cancel();
+    }
+
+    // All probes are read-only. Navigate only after a song identity match.
+    private async Task LocateInLibraryAsync(TrackItem current, int generation)
+    {
+        using var search = new CancellationTokenSource();
+        _locateSearch = search;
+        var ct = search.Token;
+        var platform = _activeSource;
+        var account = Account(platform);
+        long Session() => platform == MusicSource.QQ ? _qq.LoginGeneration : _api.SessionRevision;
+        long session = Session();
+        var view = _activeViewKey;
+        var nav = _currentNavAction;
+        int opened = _playlistOpenGen, sidebar = _sidebarLoadingGen;
+        var library = _userPlaylists.ToArray();
+        bool Active() => !ct.IsCancellationRequested && !_isReallyExiting && !_batchBusy &&
+            generation == _locateGeneration && ReferenceEquals(current, _player.CurrentTrack) &&
+            platform == _activeSource && account == Account(platform) && session == Session();
+        bool Searching() => Active() && view == _activeViewKey && opened == _playlistOpenGen &&
+            ReferenceEquals(nav, _currentNavAction) && sidebar == _sidebarLoadingGen &&
+            _userPlaylists.SequenceEqual(library);
+
+        async Task Jump(PlaylistItem pl, List<TrackItem>? fresh = null)
+        {
+            if (!Searching()) return;
+            // A later catalog page may contain a list the sidebar has never loaded.
+            if (!_userPlaylists.Any(p => p.Source == platform && p.Id == pl.Id))
+            {
+                _userPlaylists.Add(pl);
+                SyncSidebarPlaylistGroups();
+            }
+            if (_isQueueOpen) SetQueueOpen(false);
+            int expected = _playlistOpenGen + 1;
+            bool OnTarget() => Active() && _playlistOpenGen == expected && _activeViewKey == $"pl_{pl.Id}";
+            object? centered = null;
+            void Ready()
+            {
+                if (!OnTarget() || PlayingIndex(TracksListBox, current) < 0) return;
+                centered = TracksListBox.ItemsSource;
+                _ = CenterPlayingAsync(TracksListBox, current, generation);
+            }
+            await OpenPlaylistAsync(pl, fresh, Ready);
+            if (!OnTarget()) return;
+            if (PlayingIndex(TracksListBox, current) < 0)
+                ShowToast("歌单已变化或未加载完整，请重新定位");
+            else if (!ReferenceEquals(centered, TracksListBox.ItemsSource)) Ready();
+        }
+
+        try
+        {
+            if (account.Length != 0)
+            {
+                bool complete = true;
+                bool Origin(PlaylistItem p) => !string.IsNullOrWhiteSpace(_queueSourceName) &&
+                    (p.Name == _queueSourceName || p.Name + " · 已选" == _queueSourceName);
+                var candidates = library.Where(p => p.Source == platform).OrderByDescending(Origin).ToArray();
+                var checkedIds = new HashSet<long>();
+                async Task<bool> ProbeOnline(PlaylistItem pl)
+                {
+                    if (!Searching()) return true;
+                    if (!checkedIds.Add(pl.Id) || current.Source != platform || current.CloudSongId != 0) return false;
+                    try
+                    {
+                        List<TrackItem> rows;
+                        bool partial = false;
+                        if (platform == MusicSource.QQ)
+                            rows = await _qq.GetPlaylistSongsAsync(pl.ExternalId, pl.ExternalKind, ct,
+                                requireComplete: true, verifySongId: current.Id);
+                        else
+                        {
+                            var result = await _api.ReadPlaylistForDisplayAsync(pl.Id, ct, current.Id);
+                            if (result.Total != result.Tracks.Count) { complete = false; partial = true; }
+                            rows = result.Tracks;
+                        }
+                        if (!Searching()) return true;
+                        if (!rows.Any(t => IsSameSong(t, current))) return false;
+                        await Jump(pl, partial ? null : rows);
+                        return true;
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested && Searching()) { complete = false; }
+                    return false;
+                }
+
+                // Prefer the queue origin, then local matches, before scanning uncached lists.
+                async Task<bool> ProbeLocal(PlaylistItem pl)
+                {
+                    if (!Searching()) return true;
+                    if (OwnerOf(pl) is { } owner)
+                    {
+                        try
+                        {
+                            var imports = await _crossStore.LoadAsync(owner);
+                            if (!Searching()) return true;
+                            if (imports.Any(row => IsSameSong(row.Song.ToTrackItem(), current)))
+                            {
+                                await Jump(pl);
+                                return true;
+                            }
+                        }
+                        catch (Exception) when (Searching()) { complete = false; }
+                    }
+                    if (current.Source != platform) return false;
+                    var cached = await GetCachedTracksAsync($"pl_{pl.Id}", platform);
+                    if (!Searching()) return true;
+                    if (cached == null || !cached.Any(t => IsSameSong(t, current))) return false;
+                    await Jump(pl);
+                    return true;
+                }
+
+                foreach (var pl in candidates)
+                    if (await ProbeLocal(pl) || (Origin(pl) && await ProbeOnline(pl))) return;
+                if (!Searching()) return;
+                ShowToast("正在查找当前账号的歌单…");
+                foreach (var pl in candidates)
+                    if (await ProbeOnline(pl)) return;
+
+                // A failed/partial sidebar sync must never count as a verified miss.
+                if (!Searching()) return;
+                var catalog = platform == MusicSource.QQ
+                    ? await _qq.GetUserPlaylistsAsync(ct, requireComplete: true)
+                    : await _api.GetUserPlaylistsAsync(_api.CurrentUser.UserId, ct, requireComplete: true);
+                if (!Searching()) return;
+                foreach (var pl in catalog.Where(p => !checkedIds.Contains(p.Id)))
+                    if (await ProbeLocal(pl) || await ProbeOnline(pl)) return;
+                if (!Searching()) return;
+                if (!complete)
+                {
+                    ShowToast("部分歌单未能核对，请稍后再试");
+                    return;
+                }
+            }
+            if (!Searching()) return;
+            if (_isSidebarLoading)
+            {
+                ShowToast("歌单正在同步，请稍后再试");
+                return;
+            }
+            SetQueueOpen(true);
+            ShowToast(account.Length == 0 ? "已定位到待播清单" : "当前账号的歌单中没有这首歌，已打开待播清单");
+            await CenterPlayingAsync(QueueListBox, current, generation);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception) { if (Active()) ShowToast("未能核对所有歌单，请稍后再试"); }
+        finally { if (ReferenceEquals(_locateSearch, search)) _locateSearch = null; }
+    }
+
     private async void LocatePlaying_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: ListBox list } || !_trackLocators.ContainsKey(list) ||
             _player.CurrentTrack is not TrackItem current || _batchBusy) return;
-        int generation = ++_locateGeneration;
+        CancelTrackLocator();
+        int generation = _locateGeneration;
         if (list == TracksListBox && PlayingIndex(list, current) < 0)
         {
             if (_allTracksInView.Any(t => IsSameSong(t, current)))
@@ -166,12 +320,15 @@ public partial class MainWindow
             }
             else
             {
-                SetQueueOpen(true);
-                list = QueueListBox;
-                ShowToast("当前歌曲不在此列表，已打开待播清单");
+                await LocateInLibraryAsync(current, generation);
+                return;
             }
         }
+        await CenterPlayingAsync(list, current, generation);
+    }
 
+    private async Task CenterPlayingAsync(ListBox list, TrackItem current, int generation)
+    {
         // Realization, recycled containers and pixel offsets can each settle in
         // different layout passes. Stop immediately on user scroll, navigation or track change.
         var source = list.ItemsSource;

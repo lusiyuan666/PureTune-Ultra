@@ -89,9 +89,8 @@ public partial class DesktopLyricsWindow
             ("上一首", () => PrevRequested?.Invoke(), false),
             ("下一首", () => NextRequested?.Invoke(), false),
             ("", null, false),
-            ("锁定桌面歌词（托盘可解锁）", LockFromControls, _options.Locked),
+            ("锁定桌面歌词（悬停约 0.7 秒显示解锁按钮）", LockFromControls, _options.Locked),
             ("置顶显示", () => PinRequested?.Invoke(), Topmost),
-            ("鼠标穿透（托盘可找回）", () => ClickThroughRequested?.Invoke(), false),
             ("重置当前布局的位置与字号", ResetLayout, false),
             ("返回主界面", () => RestoreMainRequested?.Invoke(), false),
             ("关闭桌面歌词", () => HideRequested?.Invoke(), false)

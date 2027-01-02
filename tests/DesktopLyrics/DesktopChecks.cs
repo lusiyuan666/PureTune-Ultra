@@ -34,9 +34,13 @@ internal static class DesktopChecks
             // Mock HttpClient emits RequestStart, even with no transport attached.
             // Keep the hard stop on any name resolution, socket or unrelated URI.
             if (e.EventName == "RequestStart" && Environment.GetCommandLineArgs().Contains("--locator") &&
-                e.Payload is { Count: >= 4 } values && values[1] as string == "music.163.com" &&
-                values[3] as string is "/weapi/v6/playlist/detail" or "/weapi/v3/song/detail" or "/weapi/playlist/manipulate/tracks") return;
-            Console.Error.WriteLine($"Unexpected {e.EventSource.Name} operation in offline desktop lyric check.");
+                e.Payload is { Count: >= 4 } values && ((values[1] as string == "music.163.com" &&
+                values[3] as string is "/weapi/v6/playlist/detail" or "/weapi/v3/song/detail" or "/weapi/playlist/manipulate/tracks"
+                    or "/weapi/user/playlist") || (values[1] as string == "u.y.qq.com" && values[3] as string == "/cgi-bin/musicu.fcg"))) return;
+            if (e.EventName == "RequestStart" && Environment.GetCommandLineArgs().Contains("--artwork") &&
+                e.Payload is { Count: >= 4 } request && request[1] as string == "y.gtimg.cn" &&
+                (request[3] as string)?.StartsWith("/music/photo_new/T002", StringComparison.Ordinal) == true) return;
+            Console.Error.WriteLine($"Unexpected {e.EventSource.Name} {e.EventName} operation in offline desktop lyric check.");
             Environment.Exit(2);
         }
     }
@@ -56,6 +60,20 @@ internal static class DesktopChecks
             return 1;
         }
         Directory.CreateDirectory(AppPaths.DataDirectory);
+        var path = Path.Combine(AppPaths.DataDirectory, "settings.json");
+        File.WriteAllText(path, """{"HideLyricsInGames":true,"HideLyricsInFullscreen":true}""");
+        var old = AppSettingsService.Load();
+        File.WriteAllText(path, """{"DesktopLyricsClickThrough":true}""");
+        var legacy = AppSettingsService.Load();
+        if (!legacy.DesktopLyrics.Locked || legacy.DesktopLyricsClickThrough)
+            throw new InvalidOperationException("Legacy passthrough did not migrate to one lock");
+        if (!old.DesktopLyrics.HideOnGame || !old.DesktopLyrics.HideOnFullscreen)
+            throw new InvalidOperationException("Lost explicit legacy hide preferences");
+        File.WriteAllText(path, """{"HideLyricsInGames":true,"HideLyricsInFullscreen":false,"DesktopLyrics":{"HideOnFullscreen":true}}""");
+        var nested = AppSettingsService.Load();
+        if (!nested.HideLyricsInFullscreen || !nested.DesktopLyrics.HideOnGame)
+            throw new InvalidOperationException("Nested fullscreen preference ignored");
+        Console.WriteLine("PASS explicit fullscreen and game hide preferences survive migration");
         File.WriteAllText(Path.Combine(AppPaths.DataDirectory, "settings.json"), """
             {
               "AutoCheckUpdates": false, "AutoMatchLocalLyrics": false, "KeepSignedIn": false,
@@ -70,6 +88,7 @@ internal static class DesktopChecks
             try
             {
                 if (args.Contains("--locator")) new MainWindow(new PlaylistEditChecks.Response()).CheckDesktop();
+                else if (args.Contains("--artwork")) new MainWindow(new CoverResponse()).CheckDesktop();
                 else new MainWindow().CheckDesktop();
                 app.Shutdown(0);
             }
@@ -105,6 +124,12 @@ public partial class MainWindow
         if (Environment.GetCommandLineArgs().Contains("--locator"))
         {
             CheckLocator(DesktopLyricsWindow.Pump);
+            Close();
+            return;
+        }
+        if (Environment.GetCommandLineArgs().Contains("--artwork"))
+        {
+            CheckArtwork(DesktopLyricsWindow.Pump);
             Close();
             return;
         }
@@ -227,8 +252,27 @@ public partial class DesktopLyricsWindow
         Click(SettingsBtn);
         Pump(80);
         CheckPointer(true, "hover, context menu and queued toolbar clicks while locked");
-        SetLocked(false);
+        _unlockWatch!.Stop(); // Supply a deterministic pointer and clock.
+        ResetUnlockHover();
+        var text = ActiveText!;
+        var hover = Enumerable.Range(0, (int)text.ActualWidth)
+            .Select(x => text.TranslatePoint(new Point(x, text.ActualHeight / 2), Root))
+            .First(p => !TextAt(p).IsEmpty);
+        AdvanceUnlockHover(hover, 1000);
+        AdvanceUnlockHover(hover, 1699);
+        Check(!UnlockHint.IsOpen, "premature unlock");
+        AdvanceUnlockHover(hover, 1700);
+        Pump(60);
+        Check(UnlockHint.IsOpen && UnlockHint.Child.IsHitTestVisible && !IsHitTestVisible, "only unlock button may receive input");
+        AdvanceUnlockHover(new Point(-300, -300), 2100);
+        Check(!UnlockHint.IsOpen && o.Locked, "leaving hint must not unlock");
+        AdvanceUnlockHover(hover, 4000);
+        AdvanceUnlockHover(hover, 4700);
+        Pump(80);
+        Click((Button)UnlockHint.Child);
+        Check(!UnlockHint.IsOpen && !o.Locked, "hover unlock");
         CheckPointer(false, "unlock with interactive preference");
+        Console.WriteLine("PASS locked hover 700ms, click-through, dismiss and unlock");
         ShowToolbar(true);
         Check(ControlBar.IsOpen && ControlBar.Child.IsHitTestVisible, "toolbar unavailable after unlock");
         Click(SettingsBtn);
@@ -436,11 +480,48 @@ public partial class DesktopLyricsWindow
         Check(_beforeFullscreen == null && Math.Abs(Left - normal.Left) < 1 && Math.Abs(Top - normal.Top) < 1,
             "temporary placement not restored");
         Console.WriteLine("PASS synthetic alternate placement, temporary position ignored and restored");
+        foreach (string layout in new[] { "Single", "Game" })
+        {
+            SelectLayout(layout);
+            Pump(60);
+            RememberBounds();
+            var profile = (Current.Left, Current.Top, Current.Width, Current.Height);
+            for (int attempt = 0; attempt < 2; ++attempt)
+            {
+                // Simulate a resolution change without changing the real display mode.
+                int below = (int)((SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight) * 4 + 5000);
+                Check(SetWindowPos(lyricsHandle, IntPtr.Zero, 10, below, 0, 0, TemporaryMove), "move test lyrics");
+                Pump(40);
+                Check(AppSettingsService.TryGetMonitorWorkAreaPixels(lyricsHandle, out var leftPx, out var y,
+                    out var width, out var height), "test work area");
+                Check(PointToScreen(default).Y > y + height, "test window did not leave display");
+                SetGameOverlay(game, false, false);
+                Pump(55);
+                var startPx = PointToScreen(default);
+                var endPx = PointToScreen(new Point(ActualWidth, ActualHeight));
+                Check(startPx.X >= leftPx - 2 && startPx.Y >= y - 2 && endPx.X <= leftPx + width + 2 &&
+                    endPx.Y <= y + height + 2, $"game lyrics stranded outside work area ({layout}, {attempt})");
+                RememberBounds();
+                Check(profile == (Current.Left, Current.Top, Current.Width, Current.Height), "rescue changed profile");
+                SetGameOverlay(game, false, false);
+                Pump(36);
+                Check((PointToScreen(default) - startPx).Length <= 1, "rescue moved a healthy overlay");
+            }
+            SetGameOverlay(IntPtr.Zero, false, false);
+            Pump(40);
+            Check(_beforeFullscreen == null, "rescue snapshot survived exit");
+        }
+        Console.WriteLine("PASS off-screen recovery on entry and same HWND, profile and stable position");
         SetLocked(true);
         SetGameOverlay(game, false, false);
         SetLocked(false);
         SetClickThrough(false);
         CheckPointer(true, "unlock during fullscreen");
+        var nativeStyle = GetWindowLongPtr(lyricsHandle, GWL_EXSTYLE).ToInt64();
+        SetWindowLongPtr(lyricsHandle, GWL_EXSTYLE, new IntPtr(nativeStyle & ~WS_EX_TRANSPARENT));
+        Check((GetWindowLongPtr(lyricsHandle, GWL_EXSTYLE).ToInt64() & WS_EX_TRANSPARENT) == 0, "style not removed");
+        SetGameOverlay(game, false, false);
+        CheckPointer(true, "same foreground lost native click-through");
         Check(Topmost, "unlock dropped game pin");
         SetGameOverlay(IntPtr.Zero, false, false);
         CheckPointer(false, "game exited after unlock");

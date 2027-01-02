@@ -50,7 +50,7 @@ public partial class MainWindow
         if (!open)
         {
             CoverComments?.Cancel();
-            CoverQueueButton.Background = CoverCommentsButton.Background = Brushes.Transparent;
+            CoverQueueButton.Background = Brushes.Transparent;
         }
         SyncCoverQueueSize();
         Tween(CoverQueueScale, ScaleTransform.ScaleXProperty, open ? 0.19 : 1);

@@ -916,7 +916,7 @@ public partial class MainWindow
         AssertLook(!IsLyricsEntry(MiniAddBtn.TranslatePoint(new Point(12,12),NormalPlayerControls)),"+ opens lyrics");
         click(MiniAddBtn);
         pump(250);
-        AssertLook(MiniAddCard.IsVisible && MiniLikeBtn.IsEnabled && MiniCollectBtn.IsVisible,"add options");
+        AssertLook(MiniAddCard.IsVisible && MiniLikeBtn.IsEnabled && MiniCollectBtn.IsVisible && MiniCommentsButton.IsVisible && MiniDownloadButton.IsVisible,"add options");
         shot("add");
         ClosePlayerFlyouts();
         click(MiniQualityBadge);
@@ -1902,12 +1902,12 @@ public partial class MainWindow
             _settings.DesktopLyricsOnMinimize=on;
             UpdateDesktopLyricsToggleVisual();
             pump(50);
-            AssertLook(DesktopLyricsLockBtn.IsVisible==on,"mouse pass switch");
-            foreach(var b in new[]{LyricsMatchBtn, DesktopLyricsToggleBtn, DesktopLyricsLockBtn})
-                AssertLook(b.Template==LyricTimingButton.Template && b.Height==LyricTimingButton.Height &&
-                    b.Padding==LyricTimingButton.Padding && b.BorderThickness==LyricTimingButton.BorderThickness &&
-                    b.Background==LyricTimingButton.Background && b.Foreground==LyricTimingButton.Foreground,
-                    "unified toolbar "+b.Name);
+            AssertLook(DesktopLyricsToggleBtn.IsVisible && LyricsDesktopScreenActive.IsVisible == on &&
+                       LyricsDesktopScreenOutline.IsVisible != on, "desktop icon in playback controls");
+            LyricsOptions_Click(LyricsOptionsButton, new RoutedEventArgs());
+            pump(80);
+            AssertLook(DesktopLyricsLockBtn.IsVisible == on && LyricsMatchBtn.IsVisible && SweepButton.IsVisible, "lyrics options");
+            CloseLyricsOptions();
         }
         Console.WriteLine("PASS lyric toolbar on and off, two album textures");
         double savedW=Width, savedH=Height;
@@ -2047,7 +2047,7 @@ public partial class MainWindow
             Point At(FrameworkElement b) => b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),NormalPlayerControls);
             foreach(var c in new FrameworkElement[]{MiniCoverImage,MiniTitleText,CurrentTimeText,TotalTimeText,LyricsEntry})
                 AssertLook(IsLyricsEntry(At(c)),c.Name+" must open lyrics");
-            foreach(var c in new FrameworkElement[]{PlayPauseBtn,MiniProgressTrack,MuteBtn,MiniExclusiveButton,MiniQualityBadge,MiniDesktopLyricsButton,MiniAddBtn,MiniCommentsButton,QueueBtn})
+            foreach(var c in new FrameworkElement[]{PlayPauseBtn,MiniProgressTrack,MuteBtn,MiniExclusiveButton,MiniQualityBadge,MiniDesktopLyricsButton,MiniAddBtn,QueueBtn})
                 AssertLook(!IsLyricsEntry(At(c)),c.Name+" forbidden");
             AssertLook(MiniProgressTrack.ActualWidth>=160 && MiniTransport.ActualWidth+MiniActions.ActualWidth+LyricsEntry.ActualWidth<=NormalPlayerControls.ActualWidth+1,"control overlap");
             AssertLook(CurrentTimeText.FontSize >= 12 && TotalTimeText.FontSize == CurrentTimeText.FontSize &&
@@ -2315,8 +2315,21 @@ public partial class MainWindow
             Width=width;Height=width==920?600:width==1160?740:1080;
             UpdateFullscreenProportions();
             Pump(100);
-            var pt=LyricsExclusiveButton.TranslatePoint(new Point(),BigLikeBtn);
-            AssertLook(pt.X<0 && Math.Abs(pt.Y)<4,"exclusive positioning");
+            var pt=BigLikeBtn.TranslatePoint(new Point(),BigCollectBtn);
+            AssertLook(Math.Abs(pt.X + BigLikeBtn.ActualWidth) < 1, "like directly before plus");
+            AssertLook(BigLikeBtn.IsVisible && pt.X<0 && Math.Abs(pt.Y)<1, "like next to song menu");
+            FrameworkElement[] badges = [LyricsExclusiveButton, BigQualityBadge, CoverCommentsButton, DesktopLyricsToggleBtn];
+            for (int i = 0; i < badges.Length; i++)
+            {
+                var offset = badges[i].TranslatePoint(new Point(), badges[0]);
+                AssertLook(badges[i].IsVisible && badges[i].RenderSize == badges[0].RenderSize &&
+                    Math.Abs(offset.Y) < 1 && Math.Abs(offset.X - i * badges[0].ActualWidth) < 1, "lyrics badge row " + badges[i].Name);
+            }
+            AssertLook(LyricsOptionsButton.Background is SolidColorBrush { Color.A: 0 }, "lyrics options transparent at rest");
+            var volumeIcons = ((Grid)BigVolumeArea.Child).Children.OfType<System.Windows.Shapes.Path>().ToArray();
+            AssertLook(volumeIcons.Length == 2 && volumeIcons.All(icon =>
+                Math.Abs(icon.TranslatePoint(new Point(0, icon.ActualHeight / 2), BigVolumeSlider).Y
+                    - BigVolumeSlider.ActualHeight / 2) <= 0.51), "inline volume icons centered");
             var end=BigVolumeArea.TranslatePoint(new Point(0,BigVolumeArea.ActualHeight),this);
             AssertLook(BigVolumeSlider.IsVisible && BigVolumeSlider.Orientation == Orientation.Horizontal &&
                 BigVolumeSlider.ActualWidth>150 && end.Y<=ActualHeight && !VolumeCard.IsVisible,"inline lyrics volume "+end);

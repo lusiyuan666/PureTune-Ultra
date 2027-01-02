@@ -96,6 +96,46 @@ public partial class MainWindow
         return cursor == null;
     }
 
+    private void LyricsOptions_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (LyricsOptionsCard.IsVisible) { CloseLyricsOptions(); return; }
+        ClosePlayerFlyouts();
+        var point = LyricsOptionsButton.TranslatePoint(new Point(0, LyricsOptionsButton.ActualHeight), PlayerFlyouts);
+        Canvas.SetLeft(LyricsOptionsCard, Math.Round(point.X));
+        Canvas.SetTop(LyricsOptionsCard, Math.Round(point.Y + 8));
+        LyricsOptionsCard.Visibility = Visibility.Visible;
+        LyricsOptionsCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(145))
+            { EasingFunction = SharedEaseOutCubic, FillBehavior = FillBehavior.Stop });
+        if (!LyricsOptionsButton.IsMouseOver) LyricsSizeReset.Focus();
+    }
+
+    private void CloseLyricsOptions()
+    {
+        if (LyricsOptionsCard?.Visibility != Visibility.Visible) return;
+        SweepPopup.IsOpen = LyricTimingPopup.IsOpen = false;
+        if (LyricsOptionsCard.IsKeyboardFocusWithin) LyricsOptionsButton.Focus();
+        LyricsOptionsCard.Visibility = Visibility.Collapsed;
+        SyncImmersiveAutoHideTimer();
+    }
+
+    private void MoreLyricsSettings_Click(object sender, RoutedEventArgs e)
+    {
+        CloseLyricsOptions();
+        SettingsBtn_Click(sender, e);
+        GoToPreference("Sweep");
+    }
+
+    private Button SongMenuAnchor => _miniFromLyrics ? BigCollectBtn : MiniAddBtn;
+    private bool _miniFromLyrics;
+
+    private void RotateLyricsAdd(double angle)
+    {
+        if (_miniFromLyrics)
+            LyricsAddRotation.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(angle, TimeSpan.FromMilliseconds(165)) { EasingFunction = SharedEaseOutCubic });
+    }
+
     private TrackItem? _miniAddTrack;
     private Rect _miniAddBounds;
 
@@ -103,35 +143,55 @@ public partial class MainWindow
     {
         e.Handled = true;
         if (_miniAddTrack != null) { CloseMiniAdd(); return; }
-        if (_player.CurrentTrack is not { } song || BatchActive || _isLyricsViewOpen || !MiniAddBtn.IsVisible) return;
+        if (_player.CurrentTrack is not { } song || BatchActive || sender is not Button { IsVisible:true }) return;
         ClosePlayerFlyouts();
+        _miniFromLyrics = sender == BigCollectBtn;
+        MiniCommentsButton.Visibility = MiniLikeBtn.Visibility = _miniFromLyrics ? Visibility.Collapsed : Visibility.Visible;
+        LyricsCoverRhythm.Visibility = _miniFromLyrics ? Visibility.Visible : Visibility.Collapsed;
+        RotateLyricsAdd(45);
         _miniAddTrack = song;
+        RenderDownload(MiniDownloadButton, song);
         UpdateBigLikeVisual(song);
         bool glass = NormalizedGlassIntensity != "Off";
-        MiniAddReflection.Visual = glass ? MainViewportLayer : null;
+        MiniAddReflection.Visual = glass ? (_miniFromLyrics ? ImmersiveLyricsLayer : MainViewportLayer) : null;
         MiniAddBlur.Radius = glass ? GlassBlurRadius(14) : 0;
-        MiniAddTint.Background = AudioSurface(false, glass);
+        if (_miniFromLyrics)
+        {
+            MiniAddCard.Resources["ThemeSurfaceBrush"] = FindResource("LyricMenuSurface");
+            MiniAddCard.Resources["ThemeIconFill"] = MiniAddCard.Resources["ThemeTextPrimary"] = FindResource("LyricInk");
+            MiniAddCard.Resources["ThemeTextSecondary"] = FindResource("LyricSecondary");
+        }
+        MiniAddTint.Background = AudioSurface(_miniFromLyrics, glass);
         MiniAddCard.Visibility = Visibility.Visible;
+        MiniAddCard.Measure(new Size(MiniAddCard.Width, double.PositiveInfinity));
         _miniAddBounds = Rect.Empty;
         MiniAddCard.LayoutUpdated += PositionMiniAdd;
         PositionMiniAdd(null, EventArgs.Empty);
         MiniAddCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(155))
             { EasingFunction = SharedEaseOutCubic, FillBehavior = FillBehavior.Stop });
-        if (IsActive && !MiniAddBtn.IsMouseOver) (MiniLikeBtn.IsEnabled ? MiniLikeBtn : MiniCollectBtn).Focus();
+        if (IsActive && !SongMenuAnchor.IsMouseOver) (MiniLikeBtn.IsVisible && MiniLikeBtn.IsEnabled ? MiniLikeBtn : MiniCollectBtn).Focus();
     }
 
     private void PositionMiniAdd(object? sender, EventArgs e)
     {
-        if (!MiniAddBtn.IsVisible || BatchActive || !ReferenceEquals(_miniAddTrack, _player.CurrentTrack))
+        if (!SongMenuAnchor.IsVisible || BatchActive || !ReferenceEquals(_miniAddTrack, _player.CurrentTrack))
         {
             CloseMiniAdd();
             return;
         }
-        var p = MiniAddBtn.TranslatePoint(new Point(MiniAddBtn.ActualWidth / 2, 0), PlayerFlyouts);
-        double w = MiniAddCard.Width, h = MiniAddCard.Height;
-        var bounds = new Rect(Math.Round(Math.Clamp(p.X - w / 2, 6, Math.Max(6, PlayerFlyouts.ActualWidth - w - 6))),
+        var p = SongMenuAnchor.TranslatePoint(new Point(SongMenuAnchor.ActualWidth / 2, 0), PlayerFlyouts);
+        double w = MiniAddCard.Width, h = MiniAddCard.DesiredSize.Height;
+        double left = p.X - w / 2;
+        if (_miniFromLyrics && DesktopLyricsToggleBtn.IsVisible)
+        {
+            var icon = DesktopLyricsToggleBtn.TranslatePoint(new Point(DesktopLyricsToggleBtn.ActualWidth, 0), PlayerFlyouts);
+            left = Math.Max(left, icon.X + 8);
+        }
+        var bounds = new Rect(Math.Round(Math.Clamp(left, 6, Math.Max(6, PlayerFlyouts.ActualWidth - w - 6))),
             Math.Round(Math.Max(6, p.Y - h - 12)), w, h);
         if (_miniAddBounds == bounds) return;
+        if (bounds.Size != _miniAddBounds.Size)
+            MiniAddGlass.Clip = new RectangleGeometry(new Rect(bounds.Size), 17, 17);
         _miniAddBounds = bounds;
         Canvas.SetLeft(MiniAddCard, bounds.X);
         Canvas.SetTop(MiniAddCard, bounds.Y);
@@ -145,11 +205,19 @@ public partial class MainWindow
     private void CloseMiniAdd()
     {
         if (_miniAddTrack == null) return;
+        RotateLyricsAdd(0);
         _miniAddTrack = null;
         MiniAddCard.LayoutUpdated -= PositionMiniAdd;
-        if (IsActive && MiniAddCard.IsKeyboardFocusWithin && MiniAddBtn.IsVisible) MiniAddBtn.Focus();
+        if (IsActive && MiniAddCard.IsKeyboardFocusWithin && SongMenuAnchor.IsVisible) SongMenuAnchor.Focus();
         MiniAddCard.Visibility = Visibility.Collapsed;
         MiniAddReflection.Visual = null;
+        if (_miniFromLyrics)
+        {
+            MiniAddCard.Resources.Remove("ThemeSurfaceBrush");
+            MiniAddCard.Resources.Remove("ThemeIconFill");
+            MiniAddCard.Resources.Remove("ThemeTextPrimary");
+            MiniAddCard.Resources.Remove("ThemeTextSecondary");
+        }
     }
 
     private void MiniAddAction_Click(object sender, RoutedEventArgs e)
@@ -159,7 +227,9 @@ public partial class MainWindow
         CloseMiniAdd();
         if (song == null || !ReferenceEquals(song, _player.CurrentTrack)) return;
         if (sender == MiniLikeBtn) BigLikeBtn_Click(sender,e);
-        else OpenSongActions(MiniAddBtn, song, System.Windows.Controls.Primitives.PlacementMode.Top, collectOnly: true);
+        else if (sender == MiniCommentsButton) MiniComments_Click(sender, e);
+        else if (sender == MiniDownloadButton) _ = QuickDownloadAsync(song);
+        else OpenSongActions(SongMenuAnchor, song, System.Windows.Controls.Primitives.PlacementMode.Top, collectOnly: true);
     }
 
     // A mouse-up over a card can start anywhere, including outside the window.
@@ -371,7 +441,12 @@ public partial class MainWindow
     {
         _dismissedByPress = false;
         _lyricsPress = null;
-        if (_miniAddTrack != null && !MiniAddCard.IsMouseOver && !MiniAddBtn.IsMouseOver)
+        if (LyricsOptionsCard.IsVisible && !LyricsOptionsCard.IsMouseOver && !LyricsOptionsButton.IsMouseOver)
+        {
+            _dismissedByPress = true;
+            CloseLyricsOptions();
+        }
+        if (_miniAddTrack != null && !MiniAddCard.IsMouseOver && !SongMenuAnchor.IsMouseOver)
         {
             _dismissedByPress = true;
             CloseMiniAdd();
@@ -383,12 +458,25 @@ public partial class MainWindow
 
     private bool HandleVolumeKey(KeyEventArgs e)
     {
+        if (LyricsOptionsCard.IsVisible && e.Key == Key.Escape)
+        {
+            CloseLyricsOptions();
+            e.Handled = true;
+            return true;
+        }
         if (_miniAddTrack != null)
         {
             if (e.Key == Key.Escape) { CloseMiniAdd(); e.Handled = true; return true; }
             if (e.Key is Key.Down or Key.Up)
             {
-                (MiniCollectBtn.IsKeyboardFocused && MiniLikeBtn.IsEnabled ? MiniLikeBtn : MiniCollectBtn).Focus();
+                System.Windows.Controls.Primitives.ButtonBase[] items = [MiniLikeBtn, MiniCollectBtn, MiniDownloadButton, LyricsCoverRhythm, MiniCommentsButton];
+                int i = Array.FindIndex(items, b => b.IsKeyboardFocused);
+                if (i < 0 && e.Key == Key.Up) i = 0;
+                for (int n = 0; n < items.Length; n++)
+                {
+                    i = (i + (e.Key == Key.Down ? 1 : -1) + items.Length) % items.Length;
+                    if (items[i].IsVisible && items[i].IsEnabled && items[i].Focus()) break;
+                }
                 e.Handled = true;
                 return true;
             }
@@ -504,6 +592,7 @@ public partial class MainWindow
 
     private void ClosePlayerFlyouts()
     {
+        CloseLyricsOptions();
         _lyricsPress = null;
         CloseMiniAdd();
         CloseQualityMenu();

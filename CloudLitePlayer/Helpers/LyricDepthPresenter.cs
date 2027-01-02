@@ -109,10 +109,9 @@ public sealed class LyricDepthPresenter : Decorator
             return;
         }
         blur ??= new BlurEffect { KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Quality };
-        // A one-pixel change on distant, already blurred rows is subpixel in
-        // their cached surface. Save full filtering for the two focus rows.
-        blur.RenderingBias = from > 0 && to > 0 && VisualTreeHelper.GetDpi(this).DpiScaleY >= 1.5
-            ? RenderingBias.Performance : RenderingBias.Quality;
+        // Changing the sampling kernel when a delayed clock attaches can
+        // visibly change small glyphs even at an identical starting radius.
+        blur.RenderingBias = RenderingBias.Quality;
         text.Effect = blur;
         blur.BeginAnimation(BlurEffect.RadiusProperty, null);
         blur.Radius = animate ? from : to;
@@ -132,10 +131,14 @@ public sealed class LyricDepthPresenter : Decorator
         if (line!.FocusDelayMs > elapsedMs)
             focus.KeyFrames.Add(new LinearDoubleKeyFrame(from, TimeSpan.FromMilliseconds(line.FocusDelayMs - elapsedMs)));
         focus.KeyFrames.Add(new SplineDoubleKeyFrame(to, duration, new KeySpline(.32, .02, .53, 1)));
-        // The shallow changes in peripheral blur should not invalidate every
-        // cached bitmap on each 160 Hz motion tick. Position remains full rate.
+        // The next two lines include small translations. Keep their focus
+        // ramp smooth without re-filtering the entire viewport at 160 Hz.
+        // Keep the singing row, its motion and the word clock uncapped.
         if (from > 0 && to > 0)
-            Timeline.SetDesiredFrameRate(focus, Math.Max(from, to) > 10 && Math.Abs(from-to) < 2 ? 9 : 22);
+        {
+            int peripheral = Math.Max(from, to) > 10 && Math.Abs(from - to) < 2 ? 12 : 22;
+            Timeline.SetDesiredFrameRate(focus, line.ApproachFps > 0 ? line.ApproachFps : peripheral);
+        }
         var clock = focus.CreateClock();
         _startRadius = from;
         _focus = clock;

@@ -195,13 +195,13 @@ public partial class MainWindow
     private bool HdrOccluded(FrameworkElement target)
     {
         if (!FreeListenCard.IsVisible && !CacheActivity.IsVisible && !SongTransferStrip.IsVisible &&
-            !BatchFloat.IsVisible && !MiniAddCard.IsVisible && !VolumeCard.IsVisible &&
+            !BatchFloat.IsVisible && !LyricsOptionsCard.IsVisible && !MiniAddCard.IsVisible && !VolumeCard.IsVisible &&
             !CacheInviteCard.IsVisible) return false;
         var area = target.TransformToAncestor(this).TransformBounds(new Rect(target.RenderSize));
         bool Overlaps(FrameworkElement other) => other.IsVisible &&
             area.IntersectsWith(other.TransformToAncestor(this).TransformBounds(new Rect(other.RenderSize)));
         return Overlaps(FreeListenCard) || Overlaps(CacheActivity) || Overlaps(SongTransferStrip) ||
-            Overlaps(BatchFloat) || Overlaps(MiniAddCard) || Overlaps(VolumeCard) || Overlaps(CacheInviteCard);
+            Overlaps(BatchFloat) || Overlaps(LyricsOptionsCard) || Overlaps(MiniAddCard) || Overlaps(VolumeCard) || Overlaps(CacheInviteCard);
     }
 
     private static double Feather(double distance, double low, double high, double full)

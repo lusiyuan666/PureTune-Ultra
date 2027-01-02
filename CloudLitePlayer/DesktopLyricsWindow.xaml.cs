@@ -44,7 +44,6 @@ public partial class DesktopLyricsWindow : Window
     public event Action? PrevRequested;
     public event Action? PlayPauseRequested;
     public event Action? NextRequested;
-    public event Action? ClickThroughRequested;
     public event Action? RestoreMainRequested;
     public event Action? HideRequested;
     public event Action<DesktopLyricsConfig>? ConfigChanged;
@@ -85,6 +84,7 @@ public partial class DesktopLyricsWindow : Window
         });
         IsVisibleChanged += (_, _) =>
         {
+            UpdateUnlockWatch();
             if (!IsVisible)
             {
                 StopFrames();
@@ -99,6 +99,7 @@ public partial class DesktopLyricsWindow : Window
         };
         Closed += (_, _) =>
         {
+            StopUnlockWatch();
             StopFrames();
             CloseControls();
             ResetPreview();
@@ -293,6 +294,7 @@ public partial class DesktopLyricsWindow : Window
     }
 
     private IntPtr _gameTarget;
+    private const long NoGameActivation = 0x08000000; // WS_EX_NOACTIVATE
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
@@ -303,7 +305,10 @@ public partial class DesktopLyricsWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return false;
         // WPF's Topmost property may still be true after a native Z-order change.
-        if ((GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & topmost) == 0) return true;
+        long styles = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        const long required = WS_EX_TRANSPARENT | NoGameActivation;
+        if (_isClickThrough && (styles & required) != required) ApplyWin32ExStyles();
+        if ((styles & topmost) == 0) return true;
         if ((GetWindowLongPtr(foreground, GWL_EXSTYLE).ToInt64() & topmost) == 0) return false;
         const uint previous = 3; // GW_HWNDPREV in the topmost band.
         for (int i = 0; i < 64 && hwnd != IntPtr.Zero; i++)
@@ -330,6 +335,7 @@ public partial class DesktopLyricsWindow : Window
         _gameTarget = foreground;
         bool active = foreground != IntPtr.Zero;
         SetClickThrough(clickThrough);
+        ApplyWin32ExStyles(); // The game override may change while already locked.
         ApplyPin(active || pinned);
     }
 
@@ -344,6 +350,7 @@ public partial class DesktopLyricsWindow : Window
         // The lock and the game overlay are independent overrides. Never save
         // either as the user's mouse preference or undo the other on release.
         bool passThrough = _clickThroughPreference || _options.Locked || _gameTarget != IntPtr.Zero;
+        UpdateUnlockWatch();
         if (_isClickThrough == passThrough) return;
         _isClickThrough = passThrough;
         if (passThrough) CloseControls();
@@ -360,6 +367,8 @@ public partial class DesktopLyricsWindow : Window
 
         long exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
         exStyle |= WS_EX_TOOLWINDOW;
+        if (_gameTarget != IntPtr.Zero) exStyle |= NoGameActivation;
+        else exStyle &= ~NoGameActivation;
         if (_isClickThrough)
             exStyle |= WS_EX_TRANSPARENT;
         else

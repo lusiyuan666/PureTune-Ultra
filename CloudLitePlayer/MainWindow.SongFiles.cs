@@ -194,6 +194,9 @@ public partial class MainWindow
             LastSongSave.Text = $"《{name}》 · {text}";
             ShowToast(text);
         }
+        string? downloadedPath = null;
+        bool cancelled = false;
+        if (!cache) UpdateDownload(track, 0);
         CancelSongTransfer.IsEnabled = true;
         SongTransferStrip.Visibility = Visibility.Visible;
         SongTransferFill.Width = 0;
@@ -201,6 +204,7 @@ public partial class MainWindow
         var progress = new Progress<int>(percent =>
         {
             if (_songTransfer != request || request.IsCancellationRequested) return;
+            if (!cache) UpdateDownload(track, percent);
             SongTransferFill.Width = percent * 1.9;
             SongTransferLabel.Text = percent == 99 ? $"正在核对音频 · {name}" : $"{action} {percent}% · {name}";
         });
@@ -245,6 +249,7 @@ public partial class MainWindow
                     Finish(saved.Existed ? "已在播放缓存中" : "已缓存 · 可以离线播放");
                 return;
             }
+            downloadedPath = saved.Path;
             if (_importingLocalMusic) { Finish("已下载，曲库正在扫描，可稍后从下载目录添加"); return; }
             CancelSongTransfer.IsEnabled = false;
             SongTransferLabel.Text = "正在添加到本地音乐…";
@@ -261,6 +266,7 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+            cancelled = request.IsCancellationRequested || !Current();
             Finish(request.IsCancellationRequested ? $"已取消{action}" :
                 !Current() ? "账号或缓存设置变化，已取消保存" : $"{action}超时，请稍后重试");
         }
@@ -272,6 +278,7 @@ public partial class MainWindow
         finally
         {
             _songTransfer = null;
+            if (!cache) UpdateDownload(track, downloadedPath != null ? 100 : cancelled ? -1 : -2, downloadedPath);
             _savingSongCache = false;
             SongTransferStrip.Visibility = Visibility.Collapsed;
         }

@@ -117,6 +117,46 @@ public partial class MainWindow
         AppSettingsService.SaveAsync(_settings);
     }
 
+    // Out-of-context only. The OS posts foreground events to this UI thread.
+    // No code runs in the game. Keep the timer for display/stack changes on the same HWND.
+    private delegate void DesktopFocusProc(nint watch, uint kind, nint window, int obj, int child, uint thread, uint time);
+    [DllImport("user32.dll")]
+    private static extern nint SetWinEventHook(uint first, uint last, nint module, DesktopFocusProc proc,
+        uint process, uint thread, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(nint watch);
+    private DesktopFocusProc? _desktopFocusProc;
+    private nint _desktopFocusWatch;
+    private bool _focusCheckQueued;
+    private long _desktopSettleUntil;
+
+    private void StartDesktopForegroundWatch()
+    {
+        if (_desktopFocusProc != null) return;
+        _desktopFocusProc = (watch, _, _, _, _, _, _) =>
+        {
+            if (watch != _desktopFocusWatch || _isReallyExiting || Dispatcher.HasShutdownStarted || _focusCheckQueued) return;
+            _focusCheckQueued = true;
+            Dispatcher.InvokeAsync(() =>
+            {
+                _focusCheckQueued = false;
+                if (_desktopFocusWatch == 0 || !IsDesktopLyricsEnabled) return;
+                // A swap chain can be promoted several frames after activation.
+                _desktopSettleUntil = Environment.TickCount64 + 1000;
+                CheckDesktopVisibility();
+            }, DispatcherPriority.Input);
+        };
+        const uint foregroundEvent = 3, outOfContext = 0;
+        _desktopFocusWatch = SetWinEventHook(foregroundEvent, foregroundEvent, 0, _desktopFocusProc, 0, 0, outOfContext);
+    }
+
+    private void StopDesktopForegroundWatch()
+    {
+        if (_desktopFocusWatch != 0 && !UnhookWinEvent(_desktopFocusWatch)) return;
+        _desktopFocusWatch = 0;
+        _desktopFocusProc = null;
+    }
+
     private void CheckDesktopVisibility()
     {
         if (_isReallyExiting) return;
@@ -128,18 +168,14 @@ public partial class MainWindow
         else
             _desktopPausedAt ??= now;
         bool pauseTimeout = _desktopPausedAt is long since && now - since >= 1000L * options.PauseHideSeconds;
-        bool gameLayout = enabled && options.Layout == "Game";
         bool editing = enabled && _desktopLyricsWindow is { IsVisible: true, IsEditing: true };
         bool reveal = enabled && now < _desktopRevealUntil;
-        // Detect first, then decide whether to hide or overlay. An allowed game
-        // can promote its existing HWND long after the foreground changed.
-        bool game = false;
-        var foreground = enabled ? FindFullscreenTarget(forDesktop: true, out game) : IntPtr.Zero;
-        bool hideExternal = !gameLayout && (game ? _settings.HideLyricsInGames : _settings.HideLyricsInFullscreen);
-        bool overlay = foreground != IntPtr.Zero && (reveal || !hideExternal);
+        // One user-facing toggle for every layout. Older saved hide flags must
+        // not silently undo a manual enable. Never depend on recognizing a game.
+        var foreground = enabled ? FindFullscreenTarget(forDesktop: true) : IntPtr.Zero;
         bool hide = enabled && !editing && !reveal &&
-            (pauseTimeout || !overlay && (foreground != IntPtr.Zero ||
-             options.HideOnLyricsPage && _isLyricsViewOpen && !PlaybackVisualsSuspended));
+            (pauseTimeout || foreground == IntPtr.Zero && options.HideOnLyricsPage &&
+             _isLyricsViewOpen && !PlaybackVisualsSuspended);
 
         // Missing text is different from an inactive window. Allow the lookup
         // to finish even in the tray, otherwise this setting hides every next song.
@@ -147,7 +183,7 @@ public partial class MainWindow
         ApplyDesktopSuppression(hide || _desktopWaitingForLyrics && !editing && !reveal);
         if (_desktopLyricsWindow is { } desk)
         {
-            bool force = overlay && DesktopLyricsActive && desk.IsVisible && !desk.IsConfiguring;
+            bool force = foreground != IntPtr.Zero && DesktopLyricsActive && desk.IsVisible && !desk.IsConfiguring;
             desk.SetGameOverlay(force ? foreground : IntPtr.Zero,
                 _settings.PinDesktopLyrics, _settings.DesktopLyricsClickThrough);
         }
@@ -155,6 +191,7 @@ public partial class MainWindow
 
         if (enabled)
         {
+            StartDesktopForegroundWatch();
             if (_deskProbe == null)
             {
                 _deskProbe = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
@@ -162,11 +199,15 @@ public partial class MainWindow
             }
             // Keep the short interval across Alt+Tab, including a foreground
             // app that isn't fullscreen. Never poll when lyrics are disabled.
-            var interval = TimeSpan.FromMilliseconds(IsActive ? 1000 : 250);
+            var interval = TimeSpan.FromMilliseconds(IsActive ? 1000 : now < _desktopSettleUntil ? 50 : 250);
             if (_deskProbe.Interval != interval) _deskProbe.Interval = interval;
             _deskProbe.Start();
         }
-        else _deskProbe?.Stop();
+        else
+        {
+            StopDesktopForegroundWatch();
+            _deskProbe?.Stop();
+        }
     }
 
     private void ApplyDesktopSuppression(bool hide)
@@ -179,20 +220,18 @@ public partial class MainWindow
         _player.SetBackgroundMode(true, keepLyricTicks: DesktopLyricsActive);
     }
 
-    private IntPtr GameForeground() => FindFullscreenTarget(forDesktop: false, out _);
+    private IntPtr GameForeground() => FindFullscreenTarget(forDesktop: false);
 
-    // Exclusive and borderless Unity windows can both report "busy" instead
-    // of D3D fullscreen. Identify the game itself, never its launcher. The
-    // desktop classification is separate from the user's power profile.
-    internal static bool IsDesktopGame(string? processName, ReadOnlySpan<char> windowClass) =>
-        string.Equals(processName, "NarakaBladepoint", StringComparison.OrdinalIgnoreCase) ||
-        windowClass is "UnityWndClass" or "UnrealWindow";
+    // Allow for DWM edge rounding in physical pixels. Leave the power-saving
+    // test strict and exclude ordinary maximized windows above the taskbar.
+    private static bool DesktopCovers(RECT monitor, RECT window) =>
+        window.Left <= monitor.Left + 2 && window.Top <= monitor.Top + 2 &&
+        window.Right >= monitor.Right - 2 && window.Bottom >= monitor.Bottom - 2;
 
     private (IntPtr Window, uint Pid, string Name) _desktopProcess;
 
-    private IntPtr FindFullscreenTarget(bool forDesktop, out bool game)
+    private IntPtr FindFullscreenTarget(bool forDesktop)
     {
-        game = false;
         if (!forDesktop && (!DetectingGames || IsActive)) return IntPtr.Zero;
         var hwnd = GetForegroundWindow();
         if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd, out uint pid) == 0 ||
@@ -208,7 +247,7 @@ public partial class MainWindow
             (GetExtendedStyle(hwnd, -20) & excluded) != 0) return IntPtr.Zero;
         if (!forDesktop) _matchedProgram = false;
         string? processName = null;
-        if (forDesktop || _settings.GamePrograms.Length != 0)
+        if (_settings.GamePrograms.Length != 0)
         {
             try
             {
@@ -222,7 +261,6 @@ public partial class MainWindow
                 }
                 if (_settings.GamePrograms.Contains(processName + ".exe", StringComparer.OrdinalIgnoreCase))
                 {
-                    game = true;
                     if (!forDesktop) _matchedProgram = true;
                     return hwnd;
                 }
@@ -233,17 +271,12 @@ public partial class MainWindow
         if (!forDesktop && !_settings.DetectFullscreenGames) return IntPtr.Zero;
         // Covers both exclusive D3D and borderless fullscreen. A maximized
         // application with a visible taskbar does not span the monitor.
-        if (SHQueryUserNotificationState(out int state) == 0 && state == 3)
-        {
-            game = true;
-            return hwnd;
-        }
+        bool d3d = SHQueryUserNotificationState(out int state) == 0 && state == 3;
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-        if (!GetMonitorInfo(MonitorFromWindow(hwnd, 0), ref info) ||
-            !TryGetVisibleBounds(hwnd, out var rect) || !FullyCovers(info.rcMonitor, rect))
-            return IntPtr.Zero;
-        game = forDesktop && IsDesktopGame(processName, name);
-        return hwnd;
+        bool covers = !d3d && GetMonitorInfo(MonitorFromWindow(hwnd, 0), ref info) &&
+            TryGetVisibleBounds(hwnd, out var rect) &&
+            (forDesktop ? DesktopCovers(info.rcMonitor, rect) : FullyCovers(info.rcMonitor, rect));
+        return d3d || covers ? hwnd : IntPtr.Zero;
     }
 
     private void StartIdleProbe()
@@ -322,7 +355,7 @@ public partial class MainWindow
         // Parking the hidden main HWND leaves the standalone desktop window alive.
         // Preserve animated overlays when the main player is only occluded.
         bool protectDesktop = ProtectDesktopAnimations && !_isInLowPowerBackground;
-        bool prolonged = _isInLowPowerBackground && now - _quietSince >= 30000 && _compact == null;
+        bool prolonged = _isInLowPowerBackground && now - _quietSince >= 30000;
         if ((!deep && !prolonged) || protectDesktop) ResumeGameGraphics();
         if (protectDesktop || _inSizeMove || _isSilentStartup || _desktopLyricsWindow?.IsEditing == true) return;
         bool covered = _coverAnimationsSuspended && deep &&

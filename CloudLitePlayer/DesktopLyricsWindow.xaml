@@ -127,6 +127,25 @@
                 </StackPanel>
             </Border>
         </Popup>
+        <Popup x:Name="UnlockHint" PlacementTarget="{Binding ElementName=Root}" Placement="Relative"
+               AllowsTransparency="True" StaysOpen="True" PopupAnimation="Fade">
+            <Button Width="30" Height="30" Focusable="False" Cursor="Hand" Click="UnlockHint_Click"
+                    AutomationProperties.Name="解锁桌面歌词" Background="#DB222633" Foreground="White">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Lens" Background="{TemplateBinding Background}" CornerRadius="15"
+                                BorderBrush="#66FFFFFF" BorderThickness="1">
+                            <Path Width="14" Height="16" Stretch="Uniform" Stroke="White" StrokeThickness="1.6"
+                                  StrokeLineJoin="Round" StrokeEndLineCap="Round"
+                                  Data="M4,9 H16 V19 H4 Z M7,9 V6 A4,4 0 0 1 15,6 M10,13 V15"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Lens" Property="Background" Value="#F4D52A52"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+        </Popup>
         <Grid x:Name="Handles">
             <Thumb x:Name="ResizeTopThumb" Height="6" VerticalAlignment="Top" Cursor="SizeNS" Opacity="0"
                    DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeTopThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>

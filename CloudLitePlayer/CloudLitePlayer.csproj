@@ -10,7 +10,7 @@
     <AssemblyName>PureTune</AssemblyName>
     <RootNamespace>CloudLitePlayer</RootNamespace>
     <!-- Product and build identity used by the Windows launcher, player and Setup. -->
-    <Version>12.7.8</Version>
+    <Version>12.7.10</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Edition>ultra</Edition>
     <UltraLabel>ULTRA</UltraLabel>

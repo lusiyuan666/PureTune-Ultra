@@ -12,6 +12,8 @@ go install github.com/akavel/rsrc@v0.10.2
 .\installer\verify.ps1
 ~~~
 
+打包和验收分别回收本次编译缓存。验收通过后会回收本次生成且校验一致的暂存程序，保留 dist 下的安装包和校验文件。需要重复验收或复用暂存程序时，首次验收起加 -KeepArtifacts，最后一次验收再省略。失败时保留暂存程序供排查。详见[测试输出与磁盘空间](TESTS.md#测试输出与磁盘空间)。
+
 已有匹配版本的自包含主程序时也可以直接复用。若需设置体积上限，传入以 MiB 为单位的 MaxMB。需求中未指定数值，默认仅报告大小。
 
 ~~~powershell
@@ -27,7 +29,7 @@ $sha=(Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerIn
 Set-Content -LiteralPath '.\dist\SHA256SUMS.txt' -Value "$sha  $($file.Name)" -Encoding ASCII
 ~~~
 
-本机可直接运行根目录 build.ps1。忽略提交的 installer/tools.local.json 只记录本机编译工具和编译缓存位置，不会被打入安装器。换机时使用 PATH 即可。版本源为 [CloudLitePlayer.csproj](../CloudLitePlayer/CloudLitePlayer.csproj)，本版已同步设置版本、更新页、启动器资源和清单。构建时检查播放器版本，生成 version.nsh。安装时 transaction.go 写入 version.json，包含产品名、版本、播放器摘要、数据路径、安装时间和所选任务。
+本机可直接运行根目录 build.ps1。忽略提交的 installer/tools.local.json 只记录本机编译工具和依赖位置，不会被打入安装器。换机时使用 PATH 即可。版本源为 [CloudLitePlayer.csproj](../CloudLitePlayer/CloudLitePlayer.csproj)，本版已同步设置版本、更新页、启动器资源和清单。构建时检查播放器版本，生成 version.nsh。安装时 transaction.go 写入 version.json，包含产品名、版本、播放器摘要、数据路径、安装时间和所选任务。
 
 ## 签名
 

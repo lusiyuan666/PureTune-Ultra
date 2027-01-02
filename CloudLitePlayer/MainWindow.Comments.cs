@@ -43,10 +43,10 @@ public partial class MainWindow
         CoverQueueContent.Visibility = comments ? Visibility.Collapsed : Visibility.Visible;
         CoverCommentsHost.Visibility = comments ? Visibility.Visible : Visibility.Collapsed;
         CoverCommentsHost.Content = comments ? new SongCommentsView(new SongComments(_qq).ReadAsync, true, CancelWheelScroll) : null;
-        CoverQueueButton.Background = _coverQueueOpen && !comments ? BrushGlassPillOnBg : Brushes.Transparent;
-        CoverCommentsButton.Background = comments ? BrushGlassPillOnBg : Brushes.Transparent;
-        CoverQueueButton.ToolTip = _coverQueueOpen && !comments ? "收起播放列表" : "展开播放列表";
+        CoverCommentsButton.SetResourceReference(ForegroundProperty, comments ? "LyricAccent" : "LyricInk");
         CoverCommentsButton.ToolTip = comments ? "收起歌曲评论" : "展开歌曲评论";
+        CoverQueueButton.Background = _coverQueueOpen && !comments ? BrushGlassPillOnBg : Brushes.Transparent;
+        CoverQueueButton.ToolTip = _coverQueueOpen && !comments ? "收起播放列表" : "展开播放列表";
         string close = comments ? "收起歌曲评论" : "收起播放列表";
         CoverPanelClose.ToolTip = close;
         System.Windows.Automation.AutomationProperties.SetName(CoverPanelClose, close);

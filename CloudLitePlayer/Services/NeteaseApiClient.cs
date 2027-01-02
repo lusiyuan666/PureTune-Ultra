@@ -629,19 +629,27 @@ public partial class NeteaseApiClient : IDisposable
 
     #region Playlists, Daily Recommend & Search
 
-    public async Task<List<PlaylistItem>> GetUserPlaylistsAsync(long userId, CancellationToken ct = default)
+    public async Task<List<PlaylistItem>> GetUserPlaylistsAsync(long userId, CancellationToken ct = default, bool requireComplete = false)
     {
         var list = new List<PlaylistItem>();
-        using var doc = await PostWeApiAsync("/weapi/user/playlist", new
+        var seen = new HashSet<long>();
+        while (true)
         {
-            uid = userId,
-            limit = 100,
-            offset = 0,
-            includeVideo = true
-        }, ct);
+            int before = list.Count;
+            using var doc = await PostWeApiAsync("/weapi/user/playlist", new
+            {
+                uid = userId,
+                limit = 100,
+                offset = list.Count,
+                includeVideo = true
+            }, ct);
 
-        if (doc.RootElement.TryGetProperty("playlist", out var arr) && arr.ValueKind == JsonValueKind.Array)
-        {
+            if ((requireComplete && ReadInt(doc.RootElement, "code") != 200) ||
+                !doc.RootElement.TryGetProperty("playlist", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            {
+                if (requireComplete) throw new InvalidDataException("无法核对网易云歌单目录");
+                break;
+            }
             foreach (var item in arr.EnumerateArray())
             {
                 long creatorId = 0;
@@ -664,8 +672,13 @@ public partial class NeteaseApiClient : IDisposable
                     IsMine = creatorId == userId
                 });
             }
+            if (!requireComplete) break;
+            if (list.Skip(before).Any(p => p.Id <= 0 || !seen.Add(p.Id)))
+                throw new InvalidDataException("歌单目录分页异常");
+            if (doc.RootElement.TryGetProperty("more", out var more) ? more.ValueKind == JsonValueKind.False : arr.GetArrayLength() < 100)
+                break;
+            if (list.Count == before) throw new InvalidDataException("歌单目录未读取完整");
         }
-
         return list;
     }
 
@@ -1113,15 +1126,16 @@ public partial class NeteaseApiClient : IDisposable
     internal Task<List<TrackItem>> ReadOwnedOrderAsync(long playlistId, bool liked, CancellationToken ct)
         => ReadPlaylistTracksAsync(playlistId, ct, true, liked ? 5 : 0);
 
-    internal async Task<(List<TrackItem> Tracks, int Total)> ReadPlaylistForDisplayAsync(long playlistId)
+    internal async Task<(List<TrackItem> Tracks, int Total)> ReadPlaylistForDisplayAsync(long playlistId,
+        CancellationToken ct = default, long? locateId = null)
     {
         int total = 0;
-        var rows = await ReadPlaylistTracksAsync(playlistId, default, false, 0, count => total = count);
+        var rows = await ReadPlaylistTracksAsync(playlistId, ct, false, 0, count => total = count, locateId);
         return (rows, Math.Max(total, rows.Count));
     }
 
     private async Task<List<TrackItem>> ReadPlaylistTracksAsync(long playlistId, CancellationToken ct,
-        bool requireComplete, int expectedKind, Action<int>? reportTotal = null)
+        bool requireComplete, int expectedKind, Action<int>? reportTotal = null, long? locateId = null)
     {
         using var doc = await PostWeApiAsync("/weapi/v6/playlist/detail", new { id = playlistId, n = 1000, s = 8 }, ct);
         if (!doc.RootElement.TryGetProperty("playlist", out var pl))
@@ -1166,6 +1180,14 @@ public partial class NeteaseApiClient : IDisposable
             }
             else if (!pl.TryGetProperty("tracks", out var directRows) || directRows.ValueKind != JsonValueKind.Array)
                 throw new InvalidDataException("缺少曲目清单");
+            // Only a complete ID list can prove a miss without fetching song details.
+            if (locateId.HasValue)
+            {
+                if (idsArr.ValueKind != JsonValueKind.Array || !pl.TryGetProperty("trackCount", out _) ||
+                    ReadInt(pl, "trackCount") != trackIds.Count)
+                    throw new InvalidDataException("无法核对完整歌单");
+                if (!trackIds.Contains(locateId.Value)) return [];
+            }
             reportTotal(Math.Max(trackIds.Count, ReadInt(pl, "trackCount")));
         }
         if (trackIds.Count == 0 && pl.TryGetProperty("tracks", out var directTracks) && directTracks.ValueKind == JsonValueKind.Array)

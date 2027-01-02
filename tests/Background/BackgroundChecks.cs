@@ -23,6 +23,17 @@ internal static class BackgroundChecks
                 !Path.GetFullPath(args[1]).Equals(dir, StringComparison.OrdinalIgnoreCase) || Directory.Exists(dir))
                 throw new InvalidOperationException("Isolated --data-dir required");
             Directory.CreateDirectory(dir);
+            var fresh = AppSettingsService.Load();
+            if (fresh.EnableCoverRhythm || !fresh.EnableLyricsVisualizer)
+                throw new InvalidOperationException("Cover rhythm must default off independently of the visualizer");
+            foreach (bool enabled in new[] { true, false })
+            {
+                fresh.EnableCoverRhythm = enabled;
+                AppSettingsService.Save(fresh);
+                if (!File.Exists(Path.Combine(dir, "settings.json")) || AppSettingsService.Load().EnableCoverRhythm != enabled)
+                    throw new InvalidOperationException("Saved cover rhythm changed on reload");
+            }
+            Console.WriteLine("PASS new profile cover rhythm off, visualizer on, saved on/off restored");
             File.WriteAllText(Path.Combine(dir, "settings.json"),
                 """
                 {
@@ -738,6 +749,11 @@ public partial class MainWindow
         // Real button handlers, isolated fixture songs, no platform requests.
         void Click(System.Windows.Controls.Button b) =>
             b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Click(BigCollectBtn);
+        Pump(200);
+        Check(LyricsCoverRhythm.IsVisible && !MiniCommentsButton.IsVisible && !MiniLikeBtn.IsVisible,
+            "Lyrics menu must provide rhythm without duplicating the rail");
+        Click(BigCollectBtn);
         Click(CoverCommentsButton);
         Pump(510);
         Check(CoverComments != null && CoverCommentsHost.IsVisible && !CoverQueueContent.IsVisible &&
@@ -825,6 +841,7 @@ public partial class MainWindow
               QueueOverlay.Visibility != Visibility.Visible, "Queue retained its live scene after rapid reversal");
         Console.WriteLine("PASS interrupted warmup, row reuse, reorder and rapid queue reversal");
 
+        Click(MiniAddBtn);
         Click(MiniCommentsButton);
         Pump(700);
         Check(MainComments?.IsVisible == true && !QueueContent.IsVisible, "Home comments did not open");
@@ -854,7 +871,9 @@ public partial class MainWindow
             "Previous tab inertia displaced the first reply");
         Click(QueueBtn);
         Check(MainComments == null && QueueContent.IsVisible && _isQueueOpen, "Home queue did not return");
+        Click(MiniAddBtn);
         Click(MiniCommentsButton);
+        Click(MiniAddBtn);
         Click(MiniCommentsButton);
         Pump(700);
         Check(MainComments == null && !_isQueueOpen && QueueScene.Visual == null, "Closed comments retained scene");

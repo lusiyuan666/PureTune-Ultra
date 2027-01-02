@@ -49,6 +49,10 @@ public partial class MainWindow
                 if (reset) matcher.Reset(song);
                 return await matcher.ResolveAsync(song, preferred, online, token);
             }, token);
+            // A local/cache hit can arrive during the same dispatcher turn as
+            // the track switch. Let pending visuals present before layout.
+            if (_isLyricsViewOpen && _startingTrackCts != null && !token.IsCancellationRequested)
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Loaded);
             if (token.IsCancellationRequested || LyricTimingKey(song) != _lyricTimingTrackKey) return;
             ApplyMatchedLyrics(song, result);
         }
@@ -87,13 +91,14 @@ public partial class MainWindow
     private void LyricsMatch_Click(object sender, RoutedEventArgs e)
     {
         if (_lyricsTarget is not { } song) return;
+        CloseLyricsOptions();
         MatchQuery.Text = LocalLyricsMatcher.Query(song);
         SetMatchProvider(song.IsLocal ? _activeSource : _lyrics.Count == 0 ? Other(song.Source) : song.Source);
         MatchStatus.Text = "当前歌词 · " + (_lyricsSource.Length == 0 ? "正在读取" : _lyricsSource);
         MatchResults.ItemsSource = null;
         _idleHideTimer.Stop();
         LyricsMatchPopup.SetCurrentValue(System.Windows.Controls.Primitives.Popup.PlacementTargetProperty,
-            sender == PrefMatch ? PrefMatch : LyricsMatchBtn);
+            sender == PrefMatch ? PrefMatch : LyricsOptionsButton);
         LyricsMatchPopup.IsOpen = true;
         MatchQuery.Focus();
         MatchQuery.SelectAll();

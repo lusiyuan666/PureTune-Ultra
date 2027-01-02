@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -15,22 +16,46 @@ public partial class DesktopLyricsWindow
         => (area.X + Math.Max(0, (area.Width - width) / 2),
             area.Y + Math.Max(0, area.Height - height - 36));
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct OverlayRect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowRect")]
+    private static extern bool ReadOverlayBounds(IntPtr hwnd, out OverlayRect bounds);
+
     private void PlaceGameOverlay(IntPtr foreground)
     {
-        var target = foreground != IntPtr.Zero && _options.AlternateScreenOnFullscreen
-            ? AppSettingsService.GetMonitorHandleForWindow(foreground) : IntPtr.Zero;
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (_beforeFullscreen is { } before)
+        if (foreground == IntPtr.Zero)
         {
-            // Alt+Tab, a game changing outputs, an unplugged monitor or a preference change.
-            if (before.GameMonitor == target && AppSettingsService.GetMonitorHandleForWindow(hwnd) != target)
-                return;
             RestoreOverlayPosition();
+            return;
         }
-        if (target == IntPtr.Zero || hwnd == IntPtr.Zero || _dragging ||
-            AppSettingsService.GetMonitorHandleForWindow(hwnd) != target ||
-            AppSettingsService.OtherMonitorWorkArea(target) is not { } area) return;
-        MoveOverlayToArea(hwnd, target, area);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero || _dragging) return;
+
+        var target = _options.AlternateScreenOnFullscreen
+            ? AppSettingsService.GetMonitorHandleForWindow(foreground) : IntPtr.Zero;
+        // Zero in the snapshot denotes a same-screen rescue. Only an actual
+        // alternate-screen move needs undoing when the game changes outputs.
+        if (_beforeFullscreen is { } before && before.GameMonitor != IntPtr.Zero &&
+            (before.GameMonitor != target || AppSettingsService.GetMonitorHandleForWindow(hwnd) == target))
+            RestoreOverlayPosition();
+
+        if (target != IntPtr.Zero && AppSettingsService.GetMonitorHandleForWindow(hwnd) == target &&
+            AppSettingsService.OtherMonitorWorkArea(target) is { } other)
+        {
+            MoveOverlayToArea(hwnd, target, other);
+            return;
+        }
+
+        // A game can lower the resolution without a DPI or foreground change.
+        // Check physical bounds on the lyrics' own monitor, including on Alt+Tab
+        // return. Leave visible windows on the user's chosen display untouched.
+        if (!ReadOverlayBounds(hwnd, out var r) || r.Right <= r.Left || r.Bottom <= r.Top ||
+            !AppSettingsService.TryGetMonitorWorkAreaPixels(hwnd, out int x, out int y, out int w, out int h))
+            return;
+        if (r.Left >= x - 2 && r.Top >= y - 2 && r.Right <= x + w + 2 && r.Bottom <= y + h + 2)
+            return;
+        MoveOverlayToArea(hwnd, _beforeFullscreen?.GameMonitor ?? IntPtr.Zero, (x, y, w, h));
     }
 
     private void MoveOverlayToArea(IntPtr hwnd, IntPtr target, (int X, int Y, int Width, int Height) area)
@@ -38,9 +63,11 @@ public partial class DesktopLyricsWindow
         var dpi = VisualTreeHelper.GetDpi(this);
         var (x, y) = OverlayOrigin(area, (int)Math.Round(ActualWidth * dpi.DpiScaleX),
             (int)Math.Round(ActualHeight * dpi.DpiScaleY));
-        _beforeFullscreen = (target, new Rect(Left, Top, Width, Height), PointToScreen(new Point()));
+        var previous = _beforeFullscreen;
+        _beforeFullscreen = previous is { } saved ? (target, saved.Bounds, saved.Origin)
+            : (target, new Rect(Left, Top, Width, Height), PointToScreen(new Point()));
         if (!SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, TemporaryMove))
-            _beforeFullscreen = null;
+            _beforeFullscreen = previous;
         else FitToScreen(false);
     }
 

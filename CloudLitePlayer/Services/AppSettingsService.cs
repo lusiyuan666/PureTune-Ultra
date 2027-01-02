@@ -93,15 +93,17 @@ public class AppSettings
     public bool ExclusiveOutput { get; set; }
     public Dictionary<string, ListeningProfile> ListeningProfiles { get; set; } = new();
     public string OutputDeviceId { get; set; } = string.Empty;
-    public bool EnableCoverRhythm { get; set; } = true;
+    public bool EnableCoverRhythm { get; set; }
     public bool EnableLyricsVisualizer { get; set; } = true;
     public bool AutoMatchLocalLyrics { get; set; } = true;
     public bool AllowDirectReads { get; set; }
     public bool LineLyrics { get; set; }
     public Dictionary<string, int> SongSweepModes { get; set; } = [];
     public bool PinDesktopLyrics { get; set; } = true;
+    // Keep old values for downgrade compatibility only. Fullscreen no longer
+    // implicitly disables desktop lyrics.
     public bool HideLyricsInGames { get; set; }
-    public bool HideLyricsInFullscreen { get; set; } = true;
+    public bool HideLyricsInFullscreen { get; set; }
     public bool WaitForNextLyric { get; set; }
     public int LyricSweepPace { get; set; } = 1; // Legacy index, only read until the first adjustment.
     public double? LyricSweepSpeedPercent { get; set; }
@@ -215,7 +217,7 @@ public class AppSettings
     public bool DesktopLyricsClickThrough { get; set; } = false;
     // Keep the old style and dimensions until the desktop window imports them.
     public string DesktopLyricsStyle { get; set; } = "Single";
-    public DesktopLyricsOptions DesktopLyrics { get; set; } = new() { HideOnFullscreen = true };
+    public DesktopLyricsOptions DesktopLyrics { get; set; } = new();
     public double DesktopLyricsFontSize { get; set; } = 26.0;
     public double DesktopLyricsImmersiveFontSize { get; set; } = 22.0;
     public double DesktopLyricsOpacity { get; set; } = 0.92;
@@ -347,6 +349,9 @@ public static class AppSettingsService
                 settings.HdrCoverBoost = Math.Clamp(settings.HdrCoverBoost, 0, 150);
                 settings.DesktopLyrics ??= new();
                 settings.DesktopLyrics.Normalize();
+            // Migrate the legacy independent switch once. Unlock must always restore input.
+            settings.DesktopLyrics.Locked |= settings.DesktopLyricsClickThrough;
+            settings.DesktopLyricsClickThrough = false;
                 settings.DesktopLyrics.HideOnGame = settings.HideLyricsInGames;
                 // Older installs stored this preference only on the main settings page.
                 if (doc.RootElement.TryGetProperty(nameof(AppSettings.DesktopLyrics), out var desktop) &&

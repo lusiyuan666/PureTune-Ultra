@@ -379,6 +379,8 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Geometry x:Key="DesktopOutlineGeometry">M4,2.5 H14 Q17,2.5 17,5.5 V11 Q17,14 14,14 H4 Q1,14 1,11 V5.5 Q1,2.5 4,2.5 Z M4.5,10.5 H7 M10,10.5 H13.5 M6,16.5 H12</Geometry>
+        <Geometry x:Key="DesktopActiveGeometry">F0 M4,1.75 H14 Q17.75,1.75 17.75,5.5 V11 Q17.75,14.75 14,14.75 H4 Q.25,14.75 .25,11 V5.5 Q.25,1.75 4,1.75 Z M4.5,9.6 H7 A.9,.9 0 0 1 7,11.4 H4.5 A.9,.9 0 0 1 4.5,9.6 Z M10,9.6 H13.5 A.9,.9 0 0 1 13.5,11.4 H10 A.9,.9 0 0 1 10,9.6 Z M6,15.75 H12 A.75,.75 0 0 1 12,17.25 H6 A.75,.75 0 0 1 6,15.75 Z</Geometry>
         <Style x:Key="LyricsToolbarButton" TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
             <Setter Property="Margin" Value="7,0,0,0"/>
             <Setter Property="Height" Value="28"/>
@@ -1858,7 +1860,7 @@
                                     <ColumnDefinition Width="42*"/>
                                     <ColumnDefinition Width="23*"/>
                                     <ColumnDefinition Width="23*"/>
-                                    <ColumnDefinition Width="96"/>
+                                    <ColumnDefinition Width="120"/>
                                     <ColumnDefinition Width="62"/>
                                 </Grid.ColumnDefinitions>
                                 <CheckBox x:Name="BatchHeader" Visibility="Hidden" Style="{StaticResource BatchCheck}" ToolTip="全选当前列表" Click="BatchAll_Click"/>
@@ -1900,7 +1902,7 @@
                                             <ColumnDefinition Width="42*"/>
                                             <ColumnDefinition Width="23*"/>
                                             <ColumnDefinition Width="23*"/>
-                                            <ColumnDefinition Width="96"/>
+                                            <ColumnDefinition Width="120"/>
                                             <ColumnDefinition Width="62"/>
                                         </Grid.ColumnDefinitions>
                                         <CheckBox Style="{StaticResource RowBatchCheck}"/>
@@ -2069,6 +2071,7 @@
                                                         </Style.Triggers>
                                                     </Style>
                                                 </StackPanel.Style>
+                                                <Button Width="24" Height="24" Style="{StaticResource IconButtonStyle}" Loaded="DownloadLoaded" Unloaded="DownloadUnloaded" DataContextChanged="DownloadRebound" Click="QuickDownload_Click" FontFamily="Segoe MDL2 Assets" FontSize="13" Padding="0" Focusable="False"/>
                                                 <!-- Play Next (Delicate 1.4px stroke icon) -->
                                                 <Button Width="24" Height="24" ToolTip="下一首播放" Tag="{Binding}"
                                                         Style="{StaticResource IconButtonStyle}" Click="RowPlayNextBtn_Click">
@@ -2436,10 +2439,6 @@
                                       Data="M 12,15 A 3,3 0 1 0 12,9 A 3,3 0 1 0 12,15 Z M 19.4,15 A 1.65,1.65 0 0 0 19.73,16.82 L 19.79,16.88 A 2,2 0 1 1 16.96,19.71 L 16.9,19.65 A 1.65,1.65 0 0 0 15.08,19.32 A 1.65,1.65 0 0 0 14.08,20.83 L 14.08,21 A 2,2 0 1 1 10.08,21 L 10.08,20.91 A 1.65,1.65 0 0 0 9,19.4 A 1.65,1.65 0 0 0 7.18,19.73 L 7.12,19.79 A 2,2 0 1 1 4.29,16.96 L 4.35,16.9 A 1.65,1.65 0 0 0 4.68,15.08 A 1.65,1.65 0 0 0 3.17,14.08 L 3,14.08 A 2,2 0 1 1 3,10.08 L 3.09,10.08 A 1.65,1.65 0 0 0 4.6,9 A 1.65,1.65 0 0 0 4.27,7.18 L 4.21,7.12 A 2,2 0 1 1 7.04,4.29 L 7.1,4.35 A 1.65,1.65 0 0 0 8.92,4.68 L 9,4.68 A 1.65,1.65 0 0 0 10,3.17 L 10,3 A 2,2 0 1 1 14,3 L 14,3.09 A 1.65,1.65 0 0 0 15,4.6 A 1.65,1.65 0 0 0 16.82,4.27 L 16.88,4.21 A 2,2 0 1 1 19.71,7.04 L 19.65,7.1 A 1.65,1.65 0 0 0 19.32,8.92 L 19.32,9 A 1.65,1.65 0 0 0 20.83,10 L 21,10 A 2,2 0 1 1 21,14 L 20.91,14 A 1.65,1.65 0 0 0 19.4,15 Z"/>
                             </Canvas>
                         </Viewbox>
-                    </Button>
-                    <Button x:Name="CompactPlayer" Width="30" Height="26" Margin="0,0,2,0" shell:WindowChrome.IsHitTestVisibleInChrome="True"
-                            Style="{StaticResource IconButtonStyle}" ToolTip="迷你播放窗口" AutomationProperties.Name="迷你播放窗口" Click="Compact_Click">
-                        <Path Data="M1,1 H16 V12 H1 Z M9,7 H14 V10 H9 Z" Stroke="{DynamicResource ThemeTextPrimary}" StrokeThickness="1.4" StrokeLineJoin="Round"/>
                     </Button>
                     <Border Width="1" Height="13" Background="{DynamicResource ThemeBorderBrush}" Margin="2,0,3,0" VerticalAlignment="Center"/>
                     <Button Width="30" Height="26" ToolTip="最小化"
@@ -3422,24 +3421,16 @@
                         <Grid Width="18" Height="18" IsHitTestVisible="False">
                             <Path x:Name="DesktopScreenOutline" Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="1.55"
                                   StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                  Data="M4,2.5 H14 Q17,2.5 17,5.5 V11 Q17,14 14,14 H4 Q1,14 1,11 V5.5 Q1,2.5 4,2.5 Z M4.5,10.5 H7 M10,10.5 H13.5 M6,16.5 H12"/>
+                                  Data="{StaticResource DesktopOutlineGeometry}"/>
                             <Path x:Name="DesktopScreenActive" Fill="{DynamicResource ThemeAccentBrush}" Visibility="Collapsed"
-                                  Data="F0 M4,1.75 H14 Q17.75,1.75 17.75,5.5 V11 Q17.75,14.75 14,14.75 H4 Q.25,14.75 .25,11 V5.5 Q.25,1.75 4,1.75 Z
-                                        M4.5,9.6 H7 A.9,.9 0 0 1 7,11.4 H4.5 A.9,.9 0 0 1 4.5,9.6 Z M10,9.6 H13.5 A.9,.9 0 0 1 13.5,11.4 H10 A.9,.9 0 0 1 10,9.6 Z
-                                        M6,15.75 H12 A.75,.75 0 0 1 12,17.25 H6 A.75,.75 0 0 1 6,15.75 Z"/>
+                                  Data="{StaticResource DesktopActiveGeometry}"/>
                         </Grid>
                     </Button>
                     <Button x:Name="MiniAddBtn" Width="32" Height="34" Padding="0" IsEnabled="False"
-                            ToolTip="喜欢或添加到歌单" AutomationProperties.Name="喜欢或添加到歌单"
+                            ToolTip="喜欢、添加到歌单、下载与评论" AutomationProperties.Name="喜欢、添加到歌单、下载与评论"
                             Style="{StaticResource IconButtonStyle}" Click="MiniAdd_Click">
                         <Path Data="M1,8 H15 M8,1 V15" Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="1.8"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                    </Button>
-                    <Button x:Name="MiniCommentsButton" Width="32" Height="34" Padding="0" ToolTip="歌曲评论"
-                            AutomationProperties.Name="歌曲评论" Style="{StaticResource IconButtonStyle}" Click="MiniComments_Click">
-                        <Path Data="{StaticResource CommentBubble}" Stroke="{DynamicResource ThemeIconFill}"
-                              StrokeThickness="1.6" Width="16" Height="16" Stretch="Uniform"
-                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                     </Button>
                     <Button x:Name="QueueBtn" Width="32" Height="30" Margin="2,0,0,0"
                                     ToolTip="待播清单 / 播放队列" Style="{StaticResource IconButtonStyle}" Click="QueueBtn_Click">
@@ -3681,6 +3672,7 @@
                                                 </Button>
                                             <StackPanel x:Name="QueueShortcuts" HorizontalAlignment="Right" Orientation="Horizontal"
                                                         VerticalAlignment="Center" Margin="0,0,4,0" Opacity="0" IsHitTestVisible="False">
+                                                <Button Style="{StaticResource QueueShortcut}" Loaded="DownloadLoaded" Unloaded="DownloadUnloaded" DataContextChanged="DownloadRebound" Click="QuickDownload_Click" FontFamily="Segoe MDL2 Assets" FontSize="13" Padding="0" Focusable="False" Foreground="{DynamicResource LyricInk}"/>
                                                 <Button x:Name="QueuePlayNext" Tag="{Binding}" ToolTip="下一首播放" AutomationProperties.Name="下一首播放"
                                                         Style="{StaticResource QueueShortcut}" Click="RowPlayNextBtn_Click">
                                                     <Canvas Width="15" Height="15">
@@ -3707,7 +3699,7 @@
                                                     <BeginStoryboard>
                                                         <Storyboard>
                                                             <ThicknessAnimation Storyboard.TargetName="QueueCaption" Storyboard.TargetProperty="Margin"
-                                                                                To="5,0,66,0" Duration="0:0:0"/>
+                                                                                To="5,0,92,0" Duration="0:0:0"/>
                                                             <DoubleAnimation Storyboard.TargetName="QueueShortcuts" Storyboard.TargetProperty="Opacity"
                                                                              To="1" Duration="0:0:0.16">
                                                                 <DoubleAnimation.EasingFunction>
@@ -3751,7 +3743,7 @@
                             </Grid.RenderTransform>
                         <Border x:Name="BigCoverContainer" Width="360" Height="360" CornerRadius="24"
                                 Background="#20FFFFFF" RenderTransformOrigin="0.5,0.5"
-                                Cursor="Hand" ToolTip="点击放大居中封面 / 切换歌词显示"
+                                Cursor="Hand" ToolTip="点击放大居中封面 / 切换歌词显示 · 右键下载" ContextMenuOpening="CoverDownload_Opening"
                                 PreviewMouseLeftButtonDown="SurfacePressed" MouseLeftButtonUp="BigCover_Click">
                             <Border.RenderTransform>
                                 <TransformGroup>
@@ -3817,9 +3809,9 @@
                                 <TranslateTransform x:Name="ImmersiveTrackInfoTranslate" Y="0"/>
                             </StackPanel.RenderTransform>
                             <TextBlock HorizontalAlignment="Center" x:Name="BigTitleText" Text="未播放音乐" Style="{DynamicResource HeadingStyle}" FontSize="22" FontWeight="Bold"
-                                       Foreground="{DynamicResource LyricInk}" TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                                       LineStackingStrategy="BlockLineHeight" LineHeight="29" MaxHeight="58"
-                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                   Foreground="{DynamicResource LyricInk}" TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                   LineStackingStrategy="BlockLineHeight" LineHeight="29" MaxHeight="58"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                             <TextBlock x:Name="ImmersiveCreditsText" Style="{DynamicResource HeadingStyle}" Margin="0,4,0,0" FontSize="14.5"
                                        Foreground="{DynamicResource LyricSecondary}" TextAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                                        LineStackingStrategy="BlockLineHeight" LineHeight="20" MaxHeight="20">
@@ -3889,34 +3881,43 @@
                                 <TextBlock x:Name="BigCurrentTimeText" Text="0:00" FontSize="11" Foreground="{DynamicResource LyricSecondary}" VerticalAlignment="Center"/>
                                 <Viewbox Grid.Column="1" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center">
                                     <StackPanel Orientation="Horizontal">
-                    <Button x:Name="BigQualityBadge" Style="{StaticResource IconButtonStyle}" Width="40" Height="28"
+                                        <Button x:Name="LyricsExclusiveButton" Width="38" Height="28" Padding="0" Style="{StaticResource IconButtonStyle}"
+                                                AutomationProperties.Name="声音独占" ToolTip="切换声音独占" Click="ExclusiveOutput_Click">
+                                            <Viewbox Width="18" Height="18">
+                                                <Path x:Name="LyricsExclusiveButtonGlyph" Data="M2 16V11 A10 10 0 0 1 22 11 V16 M2 12H5V19H3Q2 19 2 18Z M22 12H19V19H21Q22 19 22 18Z M8.5 14H15.5V21H8.5Z M10 14V11.5A2 2 0 0 1 14 11.5V14 M12 17V18"
+                                                      StrokeThickness="1.85" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            </Viewbox>
+                                        </Button>
+                                        <Button x:Name="BigQualityBadge" Style="{StaticResource IconButtonStyle}" Width="38" Height="28"
                                                 Padding="0" ToolTip="选择音质" AutomationProperties.Name="选择音质" Click="QualityBtn_Click">
                                             <ContentControl x:Name="BigQualityMark" Style="{StaticResource LyricsQualityMark}" Foreground="{DynamicResource LyricInk}"/>
                                         </Button>
-                                        <ToggleButton x:Name="LyricsCoverRhythm" AutomationProperties.Name="歌词页封面律动"
-                                   Margin="4,0,0,0" Width="34" Height="28" Cursor="Hand" IsChecked="{Binding IsChecked, ElementName=ChkCoverRhythm, Mode=TwoWay}">
-                        <ToggleButton.Template>
-                            <ControlTemplate TargetType="ToggleButton">
-                                <Border x:Name="Plate" Background="Transparent" CornerRadius="9">
-                                    <Viewbox Width="19" Height="18">
-                                        <Path x:Name="PulseGlyph" Stroke="{DynamicResource LyricInk}" Data="M3 9V5Q3 2 6 2H18Q21 2 21 5V9M3 15V19Q3 22 6 22H18Q21 22 21 19V15M0 12H7L10 6L14 18L17 12H24"
-                                              StrokeThickness="1.9" StrokeLineJoin="Round"/>
-                                    </Viewbox>
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="PulseGlyph" Property="Stroke" Value="{DynamicResource LyricAccent}"/></Trigger>
-                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource LyricShade}"/></Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </ToggleButton.Template>
-                        <ToggleButton.Style>
-                            <Style TargetType="ToggleButton">
-                                <Setter Property="ToolTip" Value="封面律动 · 关"/>
-                                <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="ToolTip" Value="封面律动 · 开"/></Trigger></Style.Triggers>
-                            </Style>
-                        </ToggleButton.Style>
-                    </ToggleButton>
-                    <Button x:Name="LyricsFreeListenBadge" Style="{StaticResource IconButtonStyle}" Height="28"
+                                        <Button x:Name="CoverCommentsButton" Width="38" Height="28" Padding="0"
+                                                Style="{StaticResource IconButtonStyle}" Click="CoverComments_Click"
+                                                AutomationProperties.Name="歌曲评论" ToolTip="展开歌曲评论" Foreground="{DynamicResource LyricInk}">
+                                            <Path Width="18" Height="17" Stretch="Uniform" Data="{StaticResource CommentBubble}"
+                                                  Stroke="{Binding Foreground, ElementName=CoverCommentsButton}" StrokeThickness="1.65"
+                                                  StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                                <Path.RenderTransform>
+                                                    <TranslateTransform Y="1.3333333333"/>
+                                                </Path.RenderTransform>
+                                            </Path>
+                                        </Button>
+                                        <Button x:Name="DesktopLyricsToggleBtn" Width="38" Height="28" Padding="0"
+                                                Style="{StaticResource IconButtonStyle}" AutomationProperties.Name="桌面歌词"
+                                                ToolTip="开启桌面歌词 · 右键设置" Click="DesktopLyricsToggleBtn_Click"
+                                                PreviewMouseRightButtonDown="SurfacePressed" MouseRightButtonUp="DesktopLyricsSettings_RightClick">
+                                            <Grid Width="18" Height="18" IsHitTestVisible="False" RenderTransformOrigin=".5,.5">
+                                                <!-- The shared desktop glyph has slightly more vertical whitespace. -->
+                                                <Grid.RenderTransform><ScaleTransform ScaleX="1.06" ScaleY="1.06"/></Grid.RenderTransform>
+                                                <Path x:Name="LyricsDesktopScreenOutline" Stroke="{DynamicResource LyricInk}" StrokeThickness="1.55"
+                                                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      Data="{StaticResource DesktopOutlineGeometry}"/>
+                                                <Path x:Name="LyricsDesktopScreenActive" Fill="{DynamicResource ThemeAccentBrush}" Visibility="Collapsed"
+                                                      Data="{StaticResource DesktopActiveGeometry}"/>
+                                            </Grid>
+                                        </Button>
+                                        <Button x:Name="LyricsFreeListenBadge" Style="{StaticResource IconButtonStyle}" Height="28"
                             Margin="4,0,0,0" Padding="6,0" Visibility="{Binding Visibility, ElementName=FreeListenBadge}"
                             ToolTip="{Binding ToolTip, ElementName=FreeListenBadge}" Click="FreeListenRetry_Click">
                         <TextBlock FontSize="11" FontWeight="Medium" Foreground="{DynamicResource LyricInk}"
@@ -3927,52 +3928,22 @@
                                 <TextBlock x:Name="BigTotalTimeText" Grid.Column="2" Text="0:00" FontSize="11" Foreground="{DynamicResource LyricSecondary}"
                                            HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
-                            <StackPanel x:Name="LyricsLanguageButtons" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,-12,-46,-12">
-                                <StackPanel.Resources>
-                                    <ControlTemplate TargetType="Button" x:Key="LyricToggleTemplate">
-                                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
-                                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                                                CornerRadius="8">
-                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </StackPanel.Resources>
-                                <Button x:Name="LyricsRomanizationBtn" Width="28" Height="28" Margin="0,2" Template="{StaticResource LyricToggleTemplate}"
-                                        Cursor="Hand" Visibility="Collapsed" Click="LyricsRomanizationBtn_Click" AutomationProperties.Name="音译">
-                                    <TextBlock x:Name="LyricsRomanizationBtnText" Text="音" FontSize="12.5" FontWeight="SemiBold"/>
-                                </Button>
-                                <Button x:Name="LyricsTranslationBtn" Width="28" Height="28" Margin="0,2" Template="{StaticResource LyricToggleTemplate}"
-                                        Cursor="Hand" Visibility="Collapsed" Click="LyricsTranslationBtn_Click" AutomationProperties.Name="翻译">
-                                    <TextBlock x:Name="LyricsTranslationBtnText" Text="译" FontSize="12.5" FontWeight="SemiBold"/>
-                                </Button>
-                            </StackPanel>
                         </Grid>
 
                         <!-- Apple Music Minimalist Vector Transport Controls -->
                 <Viewbox Stretch="Uniform" StretchDirection="DownOnly" Margin="0,6,0,0">
-                <Grid Width="352" Height="50">
+                <Grid Width="332" Height="50">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                                <Button x:Name="BigPlayModeBtn" Width="34" Height="36" Padding="0"
+                                <Button x:Name="BigPlayModeBtn" Width="46" Height="36" Padding="0"
                                         ToolTip="切换播放模式"
                                         Style="{StaticResource IconButtonStyle}" Click="PlayModeBtn_Click">
                                     <Path x:Name="BigPlayModeIcon" Data="{StaticResource IconRepeatGeometry}" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill" Fill="{DynamicResource LyricInk}"/>
                                 </Button>
-                                <Button x:Name="CoverQueueButton" Width="34" Height="36" Padding="0"
+                                <Button x:Name="CoverQueueButton" Width="46" Height="36" Padding="0"
                                             Style="{StaticResource IconButtonStyle}" Click="CoverQueue_Click"
                                             AutomationProperties.Name="播放列表" ToolTip="展开播放列表">
                                         <Path Data="M0,0 H16 V2 H0 Z M0,6.5 H16 V8.5 H0 Z M0,13 H10 V15 H0 Z M12,11 L16,13.5 L12,16 Z" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" Fill="{DynamicResource LyricInk}"/>
                                 </Button>
-                    <Button x:Name="CoverCommentsButton" Width="34" Height="36" Padding="0" ToolTip="展开歌曲评论"
-                            AutomationProperties.Name="歌曲评论" Style="{StaticResource IconButtonStyle}" Click="CoverComments_Click">
-                        <Path Data="{StaticResource CommentBubble}" Stroke="{DynamicResource LyricInk}"
-                              StrokeThickness="1.6" Width="16" Height="16" Stretch="Uniform"
-                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                    </Button>
                 </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                 <Button Width="42" Height="44" ToolTip="上一首"
@@ -4001,27 +3972,17 @@
                                 </Button>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button x:Name="BigCollectBtn" Width="34" Height="36" Padding="0"
-                                        IsEnabled="False" ToolTip="添加当前歌曲到歌单" AutomationProperties.Name="添加当前歌曲到歌单"
-                                        Style="{StaticResource IconButtonStyle}" Click="CollectToPlaylist_Click">
-                                    <Viewbox Width="17" Height="17">
-                                        <Path Data="{StaticResource CollectFolderGeometry}" Stroke="{DynamicResource LyricInk}" StrokeThickness="1.65"
-                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                    </Viewbox>
-                                </Button>
-<Button x:Name="LyricsExclusiveButton" Width="32" Height="34" Padding="0" Style="{StaticResource IconButtonStyle}"
-              AutomationProperties.Name="声音独占" ToolTip="切换声音独占" Click="ExclusiveOutput_Click">
-          <Viewbox Width="18" Height="18">
-            <Path x:Name="LyricsExclusiveButtonGlyph" Data="M2 16V11 A10 10 0 0 1 22 11 V16 M2 12H5V19H3Q2 19 2 18Z M22 12H19V19H21Q22 19 22 18Z M8.5 14H15.5V21H8.5Z M10 14V11.5A2 2 0 0 1 14 11.5V14 M12 17V18"
-                StrokeThickness="1.85" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-          </Viewbox>
-        </Button>
-                                <Button x:Name="BigLikeBtn" Width="34" Height="36" Padding="0"
-                                        ToolTip="喜欢 / 取消喜欢当前歌曲"
+                                <Button x:Name="BigLikeBtn" Width="46" Height="36" Padding="0" IsEnabled="False"
+                                        ToolTip="添加到我喜欢" AutomationProperties.Name="添加到我喜欢" ToolTipService.ShowOnDisabled="True"
                                         Style="{StaticResource IconButtonStyle}" Click="BigLikeBtn_Click">
-                                    <Viewbox Width="16" Height="16">
-                                        <Path x:Name="BigLikeIcon" Data="{StaticResource IconHeartOutlineGeometry}" Fill="{DynamicResource LyricSecondary}" Stretch="Uniform"/>
-                                    </Viewbox>
+                                    <Path x:Name="BigLikeIcon" Width="17" Height="17" Data="{StaticResource IconHeartOutlineGeometry}"
+                                          Fill="{DynamicResource LyricInk}" Stretch="Uniform"/>
+                                </Button>
+                                <Button x:Name="BigCollectBtn" Width="46" Height="36" Padding="0" IsEnabled="False"
+                                    ToolTip="添加到歌单、下载与评论" AutomationProperties.Name="歌曲操作" Click="MiniAdd_Click" Style="{StaticResource IconButtonStyle}">
+                                    <Path Data="M1,8 H15 M8,1 V15" Stroke="{DynamicResource LyricInk}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" RenderTransformOrigin=".5,.5">
+                                        <Path.RenderTransform><RotateTransform x:Name="LyricsAddRotation"/></Path.RenderTransform>
+                                    </Path>
                                 </Button>
                             </StackPanel>
                         </Grid>
@@ -4036,9 +3997,8 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="22"/>
                                 </Grid.ColumnDefinitions>
-                                <Viewbox Grid.Column="0" Width="13" Height="13" HorizontalAlignment="Left" Opacity="0.65">
-                                    <Path Data="{StaticResource IconMuteGeometry}" Fill="{DynamicResource LyricInk}"/>
-                                </Viewbox>
+                                <Path Grid.Column="0" Width="12" Height="10" Stretch="Uniform" VerticalAlignment="Center"
+                                      HorizontalAlignment="Left" Opacity="0.65" Data="{StaticResource IconMuteGeometry}" Fill="{DynamicResource LyricInk}"/>
                                 <Grid Grid.Column="1" Margin="6,0">
                                     <helpers:PlaybackVolumeSlider x:Name="BigVolumeSlider" SizeChanged="LyricsVolume_SizeChanged" Margin="-3,0" AutomationProperties.Name="播放音量" Minimum="0" Maximum="1" Value="0.75"
                                             Style="{StaticResource ApplePillSliderStyle}"
@@ -4052,9 +4012,8 @@
                                         </TextBlock.RenderTransform>
                                     </TextBlock>
                                 </Grid>
-                                <Viewbox Grid.Column="2" Width="14" Height="14" HorizontalAlignment="Right" Opacity="0.8">
-                                    <Path Data="{StaticResource IconVolumeGeometry}" Fill="{DynamicResource LyricInk}"/>
-                                </Viewbox>
+                                <Path Grid.Column="2" Width="12" Height="10" Stretch="Uniform" VerticalAlignment="Center"
+                                      HorizontalAlignment="Right" Opacity="0.8" Data="{StaticResource IconVolumeGeometry}" Fill="{DynamicResource LyricInk}"/>
                             </Grid>
                         </Border>
                         </StackPanel>
@@ -4127,7 +4086,7 @@
                                                                    FontSize="{DynamicResource LyricsTranslationSize}" LineHeight="{DynamicResource LyricsTranslationHeight}" Foreground="{DynamicResource LyricSecondary}"
                                                                    Visibility="{Binding DisplayRomanization, Converter={StaticResource BoolToVis}}"/>
                                                         <TextBlock Text="{Binding Translation}" TextWrapping="Wrap" Margin="{DynamicResource LyricsTranslationMargin}"
-                                                                   FontSize="{DynamicResource LyricsTranslationSize}" LineHeight="{DynamicResource LyricsTranslationHeight}" Foreground="{DynamicResource LyricSecondary}"
+                                                                   FontSize="{DynamicResource LyricsTranslationSize}" LineHeight="{DynamicResource LyricsTranslationHeight}" Foreground="{Binding RestingBrush, Source={StaticResource WordClock}}"
                                                                    Visibility="{Binding DisplayTranslation, Converter={StaticResource BoolToVis}}"/>
                                                     </StackPanel>
                                                 </helpers:LyricDepthPresenter>
@@ -4203,10 +4162,14 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <Button Content="⌄  收起歌词" VerticalAlignment="Center"
-                            Padding="12,6" FontSize="13" Foreground="{DynamicResource LyricInk}"
-                            Style="{StaticResource IconButtonStyle}"
-                            Click="CloseLyricsView_Click"/>
+                    <Button x:Name="LyricsCollapseButton" Width="36" Height="32" Padding="0" VerticalAlignment="Center"
+                            ToolTip="收起歌词" AutomationProperties.Name="收起歌词"
+                            Style="{StaticResource IconButtonStyle}" Click="CloseLyricsView_Click">
+                        <Path Width="14" Height="8" Stretch="Uniform" Data="M1,1 L7,7 L13,1"
+                              Stroke="{DynamicResource LyricInk}" StrokeThickness="1.7" StrokeLineJoin="Round"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Button>
                     <Button x:Name="LyricsFullscreenButton" Margin="6,0,0,0" Padding="10,6"
                             ToolTip="沉浸式全屏（F11）" Foreground="{DynamicResource LyricInk}"
                             AutomationProperties.Name="进入沉浸式全屏"
@@ -4218,57 +4181,14 @@
                             <TextBlock x:Name="LyricsFullscreenLabel" Margin="6,0,0,0" Text="全屏" FontSize="13"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="LyricsSizeDown" Content="A−" Margin="6,0,0,0" Padding="8,5" FontSize="14"
-                            Foreground="{DynamicResource LyricInk}" ToolTip="缩小歌词" AutomationProperties.Name="缩小歌词字号"
-                            Style="{StaticResource IconButtonStyle}" Click="LyricsSize_Click"/>
-                    <Button x:Name="LyricsSizeUp" Content="A+" Padding="8,5" FontSize="15"
-                            Foreground="{DynamicResource LyricInk}" ToolTip="放大歌词" AutomationProperties.Name="放大歌词字号"
-                            Style="{StaticResource IconButtonStyle}" Click="LyricsSize_Click"/>
-                    <Button x:Name="LyricTimingButton" Click="LyricTimingButton_Click" AutomationProperties.Name="歌词校时">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource LyricsToolbarButton}">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsOpen, ElementName=LyricTimingPopup}" Value="True">
-                                        <Setter Property="Background" Value="{DynamicResource LyricRail}"/>
-                                        <Setter Property="IsHitTestVisible" Value="False"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
+                    <Button x:Name="LyricsOptionsButton" Margin="6,0,0,0" Padding="10,6" Foreground="{DynamicResource LyricInk}"
+                            Style="{StaticResource IconButtonStyle}" Click="LyricsOptions_Click" AutomationProperties.Name="歌词选项">
                         <StackPanel Orientation="Horizontal">
-                            <Path Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource LyricInk}" StrokeThickness="1.35"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                  Data="M8,1 A7,7 0 1 1 7.99,1 Z M8,4 V8 L11,9.5"/>
-                            <TextBlock Text="歌词校时" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0"/>
-                            <Path Data="M1,2 L4,5 7,2" Stroke="{DynamicResource LyricInk}" StrokeThickness="1.35" VerticalAlignment="Center"/>
+                            <Path Stroke="{DynamicResource LyricInk}" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1,3 H5 M9,3 H15 M1,8 H9 M13,8 H15 M1,13 H3 M7,13 H15 M7,1.4 V4.6 M11,6.4 V9.6 M5,11.4 V14.6" VerticalAlignment="Center"/>
+                            <TextBlock Text="歌词选项" Margin="6,0,0,0" FontSize="13" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="LyricsMatchBtn" Visibility="Collapsed" Style="{StaticResource LyricsToolbarButton}"
-                            Content="匹配歌词" Click="LyricsMatch_Click"/>
-                    <Button x:Name="SweepButton" Style="{StaticResource LyricsToolbarButton}"
-                            Content="自动 ⌄" Click="SweepButton_Click" AutomationProperties.Name="本曲歌词显示方式"/>
-                    <Button x:Name="DesktopLyricsToggleBtn" Style="{StaticResource LyricsToolbarButton}"
-                            Click="DesktopLyricsToggleBtn_Click" Content="桌面歌词 · 关"/>
-                    <Button x:Name="DesktopLyricsLockBtn" Style="{StaticResource LyricsToolbarButton}" Visibility="Collapsed"
-                            Click="DesktopLyricsLockBtn_Click" Content="鼠标穿透 · 关"/>
                 </StackPanel>
-                <Grid x:Name="HdrCompareSlot" Grid.Column="1" ClipToBounds="True"
-                      shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <Button x:Name="HdrCompareButton" Visibility="Collapsed" HorizontalAlignment="Left" Width="56"
-                            ToolTip="按住看普通亮度，松开恢复 HDR 高亮" AutomationProperties.Name="按住对比普通亮度">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource LyricsToolbarButton}">
-                                <Setter Property="Content" Value="HDR"/>
-                                <Style.Triggers>
-                                    <Trigger Property="IsPressed" Value="True">
-                                        <Setter Property="Content" Value="SDR"/>
-                                        <Setter Property="Background" Value="{DynamicResource LyricRail}"/>
-                                    </Trigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                </Grid>
                 <Border x:Name="LyricsWindowButtons" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
                         CornerRadius="15" Padding="4,2"
                         Background="{DynamicResource LyricShade}" BorderBrush="#26FFFFFF" BorderThickness="1"
@@ -4472,17 +4392,14 @@
                                     <TextBlock Text="05　本地歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="支持同名 LRC、Lyrics 与 lrc 子目录、内嵌歌词和双语时间轴。手动匹配优先。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="06　迷你播放" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="点右上角设置旁的小窗图标。拖动空白区域移动，点击封面回到主窗口。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
-
-                                    <TextBlock Text="07　音量与静音" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="06　音量与静音" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="悬停在喇叭上展开音量滑杆，滚轮微调。点击喇叭静音，再点一次恢复。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
-                                    <TextBlock Text="08　后台节能" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    <TextBlock Text="07　后台节能" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                     <TextBlock Text="开启后台节能后，最小化约 30 秒且音频状态允许时会尝试释放主窗口图形资源。极致性能模式保留原有策略。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <TextBlock Text="随时找回桌面歌词" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                    <TextBlock Text="点击播放栏的字幕小窗开关桌面歌词，右键打开设置。锁定后鼠标穿透，菜单不再弹出。可在偏好设置解锁，或从托盘和全局快捷键找回。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
+                                    <TextBlock Text="点击播放栏的字幕小窗开关桌面歌词，右键打开设置。锁定后鼠标穿透，悬停歌词约 0.7 秒显示解锁按钮。可在偏好设置解锁，或从托盘和全局快捷键找回。" FontSize="11.5" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" Margin="10,2,0,10"/>
 
                                     <Border Height="1" Background="{DynamicResource ThemeBorderBrush}" Margin="0,0,0,10"/>
 
@@ -5108,7 +5025,7 @@
                                                                         <TextBlock Text="歌词页封面律动" FontSize="14.5" Foreground="{DynamicResource ThemeTextPrimary}"/>
                                                                         <TextBlock Text="封面与背光随音乐节拍轻微呼吸缩放，关闭后保持静止" FontSize="12.5" Foreground="{DynamicResource GlassDetailText}"/>
                                                                     </StackPanel>
-                                                                    <CheckBox x:Name="ChkCoverRhythm" HorizontalAlignment="Right" IsChecked="True"
+                                                                    <CheckBox x:Name="ChkCoverRhythm" HorizontalAlignment="Right" IsChecked="False"
                                                                               Style="{StaticResource MinimalToggleSwitchStyle}"
                                                                               Checked="PerformanceOption_Changed" Unchecked="PerformanceOption_Changed"/>
                                                                 </Grid>
@@ -5184,14 +5101,11 @@
                                                 <CheckBox x:Name="PinLyricsBox" Content="置顶" Margin="8,0,15,0" FontSize="13.5"
                                                           Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource MinimalToggleSwitchStyle}"
                                                           AutomationProperties.Name="桌面歌词置顶" Click="DesktopPreference_Click"
-                                                          ToolTip="平时保持在其他窗口上方。游戏或全屏时按显隐规则临时置顶。"/>
+                                                          ToolTip="平时保持在其他窗口上方。全屏时自动置顶，切出后恢复。"/>
                                                 <CheckBox x:Name="DesktopLocked" Content="锁定" Margin="10,0,15,0" FontSize="13.5"
                                                           Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource MinimalToggleSwitchStyle}"
                                                           AutomationProperties.Name="锁定桌面歌词" Click="DesktopLocked_Click"
-                                                          ToolTip="锁定后自动穿透鼠标，禁止移动、缩放和弹出菜单"/>
-                                                <CheckBox x:Name="DesktopPassThrough" Content="鼠标穿透" Margin="10,0,0,0" FontSize="13.5"
-                                                          Foreground="{DynamicResource ThemeTextPrimary}" Style="{StaticResource MinimalToggleSwitchStyle}"
-                                                          AutomationProperties.Name="桌面歌词鼠标穿透" Click="DesktopLyricsLockBtn_Click"/>
+                                                          ToolTip="锁定后自动穿透鼠标，悬停歌词约 0.7 秒显示解锁按钮"/>
                                             </UniformGrid>
                                         </Border>
                                         <ContentControl x:Name="DesktopEditorHost" Grid.Row="1" Margin="-14,0,-14,0" Focusable="False"
@@ -6398,7 +6312,7 @@
                                                             </Button>
                                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                                 <TextBlock x:Name="DesktopSettingsSummary" Text="桌面歌词" FontSize="14.5" Foreground="{DynamicResource ThemeTextPrimary}"/>
-                                                                <TextBlock Text="调整游戏、其他全屏窗口及副屏的显示方式" FontSize="12.5" Margin="0,3,0,0"
+                                                                <TextBlock Text="全屏自动置顶，可调整副屏位置和自动隐藏条件" FontSize="12.5" Margin="0,3,0,0"
                                                                            Foreground="{DynamicResource GlassDetailText}" TextWrapping="Wrap"/>
                                                             </StackPanel>
                                                         </DockPanel>
@@ -6961,7 +6875,7 @@
         </Popup>
 
         <!-- Ranked Audio Quality Selector Popup (Platform-Synced Official Tiers: NetEase / QQ Music) -->
-        <Popup x:Name="LyricsMatchPopup" PlacementTarget="{Binding ElementName=LyricsMatchBtn}" Placement="Bottom"
+        <Popup x:Name="LyricsMatchPopup" PlacementTarget="{Binding ElementName=LyricsOptionsButton}" Placement="Bottom"
                StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" Closed="LyricsMatch_Closed" VerticalOffset="6">
             <Border Width="412" CornerRadius="18" BorderThickness="1" BorderBrush="{DynamicResource LyricRail}" Background="{DynamicResource LyricMenuSurface}"
                     Padding="15,12" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="MatchPopup_KeyDown">
@@ -7007,7 +6921,7 @@
             </Border>
         </Popup>
         <Popup x:Name="SweepPopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
-               PlacementTarget="{Binding ElementName=SweepButton}" Placement="Bottom" VerticalOffset="5"
+               PlacementTarget="{Binding ElementName=SweepButton}" Placement="Right" VerticalOffset="5"
                Closed="LyricTimingPopup_Closed">
             <Border CornerRadius="16" Padding="9" BorderThickness="1" BorderBrush="{DynamicResource LyricRail}" Background="{DynamicResource LyricMenuSurface}"
                     KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="TimingMenu_PreviewKeyDown">
@@ -7030,7 +6944,7 @@
             </Border>
         </Popup>
         <Popup x:Name="LyricTimingPopup" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade"
-               PlacementTarget="{Binding ElementName=LyricTimingButton}" Placement="Bottom"
+               PlacementTarget="{Binding ElementName=LyricTimingButton}" Placement="Right"
                VerticalOffset="5" HorizontalOffset="-4" Closed="LyricTimingPopup_Closed">
             <Border CornerRadius="18" Padding="13,11" BorderBrush="{DynamicResource LyricRail}" Background="{DynamicResource LyricMenuSurface}" BorderThickness="1"
                     KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="TimingMenu_PreviewKeyDown">
@@ -7569,6 +7483,7 @@
                                     </StackPanel>
                                     <StackPanel x:Name="QueueShortcuts" Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal"
                                                 VerticalAlignment="Center" Margin="0,0,10,0" Opacity="0" IsHitTestVisible="False">
+                                        <Button Style="{StaticResource QueueShortcut}" Loaded="DownloadLoaded" Unloaded="DownloadUnloaded" DataContextChanged="DownloadRebound" Click="QuickDownload_Click" FontFamily="Segoe MDL2 Assets" FontSize="13" Padding="0" Focusable="False"/>
                                         <Button x:Name="QueuePlayNext" Tag="{Binding}" ToolTip="下一首播放" AutomationProperties.Name="下一首播放"
                                                 Style="{StaticResource QueueShortcut}" Click="RowPlayNextBtn_Click">
                                             <Canvas Width="15" Height="15">
@@ -7597,7 +7512,7 @@
                                             <BeginStoryboard>
                                                 <Storyboard>
                                                     <ThicknessAnimation Storyboard.TargetName="QueueCaption" Storyboard.TargetProperty="Margin"
-                                                                        To="4,0,74,0" Duration="0:0:0"/>
+                                                                        To="4,0,100,0" Duration="0:0:0"/>
                                                     <DoubleAnimation Storyboard.TargetName="QueueShortcuts" Storyboard.TargetProperty="Opacity"
                                                                      To="1" Duration="0:0:0.16">
                                                         <DoubleAnimation.EasingFunction>
@@ -7881,14 +7796,108 @@
         </Border>
         <!-- Both pages share a single slider. The sampled visual never contains the flyout. -->
         <Canvas x:Name="PlayerFlyouts" Panel.ZIndex="980">
-            <Grid x:Name="MiniAddCard" Width="200" Height="96" Visibility="Collapsed" Background="Transparent"
+            <Border x:Name="LyricsOptionsCard" Width="260" CornerRadius="18" Padding="10,8"
+                    Background="{DynamicResource LyricMenuSurface}" BorderBrush="{DynamicResource LyricRail}" BorderThickness="1"
+                    Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                    TextElement.Foreground="{DynamicResource LyricInk}" TextElement.FontSize="13">
+                <Border.Resources>
+                    <Style TargetType="Button" x:Key="OptionAction" BasedOn="{StaticResource IconButtonStyle}">
+                        <Setter Property="Height" Value="32"/>
+                        <Setter Property="MinWidth" Value="32"/>
+                        <Setter Property="Padding" Value="6,0"/>
+                        <Setter Property="FontSize" Value="13"/>
+                        <Setter Property="Foreground" Value="{DynamicResource LyricInk}"/>
+                    </Style>
+                    <Style TargetType="Button" x:Key="OptionRow" BasedOn="{StaticResource OptionAction}">
+                        <Setter Property="Height" Value="38"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                        <Setter Property="Padding" Value="10,0"/>
+                    </Style>
+                </Border.Resources>
+                <StackPanel>
+                    <Grid Height="40" Margin="10,0,2,0">
+                        <TextBlock Text="歌词字号" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="LyricsSizeDown" Content="A−" Style="{StaticResource OptionAction}" Click="LyricsSize_Click"/>
+                            <Button x:Name="LyricsSizeReset" Content="100%" Width="60" ToolTip="恢复默认字号" Style="{StaticResource OptionAction}" Click="LyricsSize_Click"/>
+                            <Button x:Name="LyricsSizeUp" Content="A+" Style="{StaticResource OptionAction}" Click="LyricsSize_Click"/>
+                        </StackPanel>
+                    </Grid>
+                    <Grid Height="40" Margin="10,0,2,0">
+                        <TextBlock Text="显示方式" VerticalAlignment="Center"/>
+                        <Button x:Name="SweepButton" HorizontalAlignment="Right" Style="{StaticResource OptionAction}" Content="自动 ⌄" Click="SweepButton_Click" AutomationProperties.Name="本曲歌词显示方式"/>
+                    </Grid>
+                    <StackPanel x:Name="LyricsLanguageButtons">
+                        <Button x:Name="LyricsTranslationBtn" Style="{StaticResource OptionRow}" Visibility="Collapsed" Click="LyricsTranslationBtn_Click">
+                            <Grid Width="218">
+                                <TextBlock Text="显示翻译"/>
+                                <TextBlock x:Name="LyricsTranslationBtnText" HorizontalAlignment="Right"/>
+                            </Grid>
+                        </Button>
+                        <Button x:Name="LyricsRomanizationBtn" Style="{StaticResource OptionRow}" Visibility="Collapsed" Click="LyricsRomanizationBtn_Click">
+                            <Grid Width="218">
+                                <TextBlock Text="显示音译"/>
+                                <TextBlock x:Name="LyricsRomanizationBtnText" HorizontalAlignment="Right"/>
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                    <Border Height="1" Background="{DynamicResource LyricRail}" Margin="10,5"/>
+                    <Grid Height="40" Margin="0,0,2,0">
+                        <Button x:Name="LyricTimingButton" Padding="10,0" Style="{StaticResource OptionAction}" HorizontalAlignment="Left" Content="本曲校时  ›" Click="LyricTimingButton_Click" AutomationProperties.Name="歌词校时"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" IsEnabled="{Binding IsEnabled, ElementName=SongLyricTimingControls}">
+                            <Button Content="−" Tag="-1" Style="{StaticResource OptionAction}" Click="SongLyricTiming_Click" AutomationProperties.Name="提前歌词"/>
+                            <Button Content="{Binding Content, ElementName=SongLyricTimingValue}" Tag="0" Width="64" Style="{StaticResource OptionAction}" Click="SongLyricTiming_Click" ToolTip="点击重置本曲校时"/>
+                            <Button Content="+" Tag="1" Style="{StaticResource OptionAction}" Click="SongLyricTiming_Click" AutomationProperties.Name="延后歌词"/>
+                        </StackPanel>
+                    </Grid>
+                    <Button x:Name="LyricsMatchBtn" Visibility="Collapsed" Style="{StaticResource OptionRow}" Click="LyricsMatch_Click" AutomationProperties.Name="匹配歌词">
+                        <Grid Width="218">
+                            <TextBlock Text="匹配歌词"/>
+                            <Path HorizontalAlignment="Right" VerticalAlignment="Center" Data="M1,1 L5,5 L1,9" Stroke="{DynamicResource LyricSecondary}" StrokeThickness="1.4" StrokeLineJoin="Round"/>
+                        </Grid>
+                    </Button>
+                    <Grid Height="40" Margin="10,0">
+                        <TextBlock Text="HDR 高亮" VerticalAlignment="Center"/>
+                        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid x:Name="HdrCompareSlot" Width="72" ClipToBounds="True"
+                                  shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                                <Button x:Name="HdrCompareButton" Visibility="Collapsed" HorizontalAlignment="Left" Width="56"
+                                        ToolTip="按住看普通亮度，松开恢复 HDR 高亮" AutomationProperties.Name="按住对比普通亮度">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource LyricsToolbarButton}">
+                                            <Setter Property="Content" Value="HDR"/>
+                                            <Style.Triggers>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter Property="Content" Value="SDR"/>
+                                                    <Setter Property="Background" Value="{DynamicResource LyricRail}"/>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                            </Grid>
+                            <CheckBox IsChecked="{Binding IsChecked, ElementName=ChkHdrHighlights, Mode=TwoWay}" Style="{StaticResource MinimalToggleSwitchStyle}" AutomationProperties.Name="HDR 高亮"/>
+                        </StackPanel>
+                    </Grid>
+                    <Button x:Name="DesktopLyricsLockBtn" Style="{StaticResource OptionRow}" Visibility="Collapsed" Click="DesktopLyricsLockBtn_Click">
+                        <TextBlock x:Name="DesktopLyricsLockText" Width="218" Text="锁定桌面歌词"/>
+                    </Button>
+                    <Border Height="1" Background="{DynamicResource LyricRail}" Margin="10,5"/>
+                    <Button Style="{StaticResource OptionRow}" Click="MoreLyricsSettings_Click">
+                        <Grid Width="218">
+                            <TextBlock Text="更多歌词设置" VerticalAlignment="Center"/>
+                            <Path HorizontalAlignment="Right" VerticalAlignment="Center" Data="M1,1 L5,5 L1,9" Stroke="{DynamicResource LyricSecondary}" StrokeThickness="1.4" StrokeLineJoin="Round"/>
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </Border>
+            <Grid x:Name="MiniAddCard" Width="200" Visibility="Collapsed" Background="Transparent"
                   KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle"
                   shell:WindowChrome.IsHitTestVisibleInChrome="True">
                 <Border Background="{DynamicResource ThemeSurfaceBrush}" CornerRadius="17" IsHitTestVisible="False">
                     <Border.Effect><DropShadowEffect BlurRadius="16" Opacity=".22" ShadowDepth="3"/></Border.Effect>
                 </Border>
-                <Grid IsHitTestVisible="False">
-                    <Grid.Clip><RectangleGeometry Rect="0,0,200,96" RadiusX="17" RadiusY="17"/></Grid.Clip>
+                <Grid x:Name="MiniAddGlass" IsHitTestVisible="False">
                     <Rectangle Margin="-12">
                         <Rectangle.Fill><VisualBrush x:Name="MiniAddReflection" ViewboxUnits="Absolute" Stretch="Fill"/></Rectangle.Fill>
                         <Rectangle.Effect><BlurEffect x:Name="MiniAddBlur" Radius="14" RenderingBias="Performance"/></Rectangle.Effect>
@@ -7913,6 +7922,41 @@
                             <Path DockPanel.Dock="Right" Data="M1,1 L5,5 L1,9" Stroke="{DynamicResource ThemeTextSecondary}"
                                   StrokeThickness="1.4" VerticalAlignment="Center" StrokeLineJoin="Round"/>
                             <TextBlock Text="添加到歌单" Margin="12,0,0,0" FontSize="13" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Button>
+                    <Button x:Name="MiniDownloadButton" Height="41" Style="{StaticResource IconButtonStyle}" Click="MiniAddAction_Click" ToolTipService.ShowOnDisabled="True">
+                        <DockPanel Width="162">
+                            <TextBlock x:Name="MiniDownloadGlyph" FontFamily="Segoe MDL2 Assets" Width="16" FontSize="15" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="MiniDownloadText" Margin="12,0,0,0" FontSize="13" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Button>
+                    <ToggleButton x:Name="LyricsCoverRhythm" Height="41" Visibility="Collapsed" Cursor="Hand"
+                                  AutomationProperties.Name="封面律动" IsChecked="{Binding IsChecked, ElementName=ChkCoverRhythm, Mode=TwoWay}">
+                        <ToggleButton.Template>
+                            <ControlTemplate TargetType="ToggleButton">
+                                <Border x:Name="Plate" Background="Transparent" CornerRadius="8">
+                                    <DockPanel Width="162" VerticalAlignment="Center">
+                                        <Path Width="16" Height="16" Stretch="Uniform" Stroke="{DynamicResource ThemeIconFill}"
+                                              Data="M3 9V5Q3 2 6 2H18Q21 2 21 5V9M3 15V19Q3 22 6 22H18Q21 22 21 19V15M0 12H7L10 6L14 18L17 12H24"
+                                              StrokeThickness="1.5" StrokeLineJoin="Round"/>
+                                        <CheckBox DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource MinimalToggleSwitchStyle}"
+                                                  Focusable="False" IsHitTestVisible="False" IsChecked="{TemplateBinding IsChecked}"/>
+                                        <TextBlock Text="封面律动" Margin="12,0,0,0" FontSize="13" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"/>
+                                    </DockPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Plate" Property="Background" Value="{DynamicResource ThemeHoverBrush}"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </ToggleButton.Template>
+                    </ToggleButton>
+                    <Button x:Name="MiniCommentsButton" Height="41" AutomationProperties.Name="歌曲评论" Style="{StaticResource IconButtonStyle}" Click="MiniAddAction_Click">
+                        <DockPanel Width="162">
+                            <Path Data="{StaticResource CommentBubble}" Stroke="{DynamicResource ThemeIconFill}" StrokeThickness="1.6" Width="16" Height="16" Stretch="Uniform" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            <TextBlock Text="评论区" Margin="12,0,0,0" FontSize="13" VerticalAlignment="Center"/>
                         </DockPanel>
                     </Button>
                 </StackPanel>

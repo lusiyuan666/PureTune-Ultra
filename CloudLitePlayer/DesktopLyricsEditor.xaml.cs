@@ -189,14 +189,11 @@ public partial class DesktopLyricsEditor : UserControl
         void LayoutDetails()
         {
             detail.Children.Clear();
-            VisibilityPage.Children.Clear(); // Rebuild effective game policies after layout changes.
             if (o.Layout == "Game")
             {
                 var game = Card(detail, "游戏静态");
                 Hint(game, "原位换句，长句缩小。暂停逐字、滚动和桌面 HDR，切换布局后恢复。");
-                Hint(game, "游戏和全屏时临时置顶并穿透鼠标，忽略这两项隐藏规则。独占全屏建议改用无边框。");
             }
-            else if (!_embedded) Hint(detail, "可在「显隐」中设置游戏和全屏时的显示方式。");
             var align = Card(detail, "文字对齐");
             (string, string)[] positions = [("Left", "左对齐"), ("Center", "居中"), ("Right", "右对齐")];
             if (o.Layout == "Alternate") positions = [.. positions, ("Alternate", "左右交替")];
@@ -348,20 +345,12 @@ public partial class DesktopLyricsEditor : UserControl
         if (!embedded)
         {
             Switch(position, "锁定桌面歌词", o.Locked, v => o.Locked = v);
-            Hint(position, "锁定后鼠标穿透，工具栏和菜单不再弹出。可从播放器的偏好设置解锁，或通过托盘找回。");
+            Hint(position, "锁定后鼠标穿透，工具栏和菜单不再弹出。在歌词上悬停约 0.7 秒显示解锁按钮，也可通过托盘找回。");
         }
-        var full = Card(VisibilityPage, "游戏与全屏");
-        if (o.Layout == "Game")
-            Hint(full, "游戏静态布局会临时置顶并穿透鼠标。切回普通布局后恢复之前的显隐设置。");
-        else
-        {
-            Switch(full, "在已识别的游戏中显示", !o.HideOnGame, v => o.HideOnGame = !v);
-            Switch(full, "在其他全屏窗口中显示", !o.HideOnFullscreen, v => o.HideOnFullscreen = !v);
-            Hint(full, "未识别的无边框游戏按其他全屏窗口处理。显示时自动置顶并穿透鼠标，切出后恢复。");
-        }
+        var full = Card(VisibilityPage, "全屏显示");
         Switch(full, "全屏时临时将歌词移到另一块屏幕", o.AlternateScreenOnFullscreen,
             v => o.AlternateScreenOnFullscreen = v);
-        Hint(full, "独占全屏可绕过桌面合成，置顶也可能看不到歌词。单屏请在游戏中选无边框全屏。双屏可开启临时移屏，切回桌面后自动归位。仅在允许显示歌词时生效。");
+        Hint(full, "所有布局在全屏时都会自动置顶并穿透鼠标，切出后恢复。部分独占全屏游戏可能遮挡歌词。");
         var hide = Card(VisibilityPage, "自动隐藏");
         Switch(hide, "打开主歌词页时隐藏", o.HideOnLyricsPage, v => o.HideOnLyricsPage = v);
         Switch(hide, "没有歌词时隐藏", o.HideWithoutLyrics, v => o.HideWithoutLyrics = v);

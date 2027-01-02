@@ -43,10 +43,40 @@ public partial class MainWindow
         try
         {
             var options = _settings.DesktopLyrics = new DesktopLyricsOptions { Layout = "Single", Sweep = "Real" };
-            Expect(IsDesktopGame("NarakaBladepoint", "Other") && IsDesktopGame(null, "UnityWndClass") &&
-                !IsDesktopGame("LootHoarder", "Chrome_WidgetWin_1") && !IsDesktopGame(null, "MediaPlayer"),
-                "game identification, launcher or video mistaken for game");
-            options.HideOnGame = options.HideOnFullscreen = false;
+            var local = Song(81000);
+            _player.SetQueueAndSelect([local], local);
+            pump(70);
+            Click(MiniAddBtn);
+            pump(100);
+            Expect(MiniAddCard.IsVisible && MiniLikeBtn.IsVisible && MiniCollectBtn.IsVisible &&
+                MiniDownloadButton.IsVisible && !MiniDownloadButton.IsEnabled && MiniCommentsButton.IsVisible, "action menu");
+            CloseMiniAdd();
+            Expect(!MiniCommentsButton.IsVisible, "comment still on rail");
+            _player.ClearQueue();
+            var online = new TrackItem { Source = MusicSource.Netease, Id = 1234, DurationMs = 6000 };
+            var sample = new Button { DataContext = online };
+            DownloadLoaded(sample, new RoutedEventArgs());
+            Expect(sample.IsEnabled && sample.IsVisible == false && sample.Visibility == Visibility.Visible, "download eligibility");
+            UpdateDownload(online, 36);
+            Expect(!sample.IsEnabled && AutomationProperties.GetName(sample).Contains("36%"), "download progress");
+            UpdateDownload(online, -2);
+            Expect(sample.IsEnabled && AutomationProperties.GetName(sample) == "重新下载", "download retry");
+            UpdateDownload(online, 100);
+            Expect(AutomationProperties.GetName(sample) == "已下载", "downloaded");
+            RenderDownload(sample, local);
+            Expect(sample.Visibility == Visibility.Collapsed, "local download hidden");
+            DownloadUnloaded(sample, new RoutedEventArgs());
+            Console.WriteLine("PASS plus menu, local file, progress, retry and completion");
+            var monitor = new RECT { Left = -3840, Top = -120, Right = 0, Bottom = 2040 };
+            var near = new RECT { Left = -3838, Top = -119, Right = -1, Bottom = 2038 };
+            Expect(DesktopCovers(monitor, near) && !FullyCovers(monitor, near), "desktop-only pixel tolerance");
+            near.Bottom -= 40;
+            Expect(!DesktopCovers(monitor, near), "visible taskbar treated as fullscreen");
+            Console.WriteLine("PASS taskbar exclusion, high-DPI edges");
+            var initial = new AppSettings();
+            Expect(!initial.HideLyricsInGames && !initial.HideLyricsInFullscreen &&
+                !initial.DesktopLyrics.HideOnGame && !initial.DesktopLyrics.HideOnFullscreen,
+                "new installs must show desktop lyrics even if the game is not recognized");
             DesktopLyricsOptionsChanged();
             Expect(!options.HideOnGame && !options.HideOnFullscreen && !_settings.HideLyricsInGames &&
                 !_settings.HideLyricsInFullscreen, "main preferences did not sync to desktop lyrics");
@@ -60,8 +90,10 @@ public partial class MainWindow
             ApplyTrackLyrics(first, originalWords);
             static void Click(ButtonBase control) => control.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Click(MiniDesktopLyricsButton);
+            Expect(_desktopFocusWatch != 0, "foreground watch missing");
             Expect(DesktopScreenActive.Visibility == Visibility.Visible && DesktopEnabled.IsChecked == true &&
-                DesktopLyricsToggleBtn.Content.Equals("桌面歌词 · 开"), "play bar toggle failed to sync");
+                LyricsDesktopScreenActive.Visibility == Visibility.Visible && LyricsDesktopScreenOutline.Visibility == Visibility.Collapsed &&
+                LyricsDesktopScreenActive.Data == DesktopScreenActive.Data && LyricsDesktopScreenOutline.Data == DesktopScreenOutline.Data, "play bar toggle failed to sync");
             foreach (double width in new[] { 920, 940, 1008, 1160 })
             {
                 Width = width;
@@ -81,6 +113,7 @@ public partial class MainWindow
             if (Environment.GetCommandLineArgs().Contains("--game-window"))
                 CheckGameWindow(pump);
             Click(DesktopLyricsToggleBtn);
+            Expect(_desktopFocusWatch == 0, "foreground watch survived desktop close");
             Expect(!IsDesktopLyricsEnabled && DesktopScreenOutline.Visibility == Visibility.Visible &&
                 DesktopEnabled.IsChecked == false, "lyrics page switch failed to sync");
             Click(DesktopEnabled);
@@ -193,31 +226,33 @@ public partial class MainWindow
                 }
             }
             GoToPreference("Visibility"); pump(60);
-            var gameToggle = Children<CheckBox>(editor.VisibilityPage).Single(b => Equals(b.Content, "在已识别的游戏中显示"));
-            var fullToggle = Children<CheckBox>(editor.VisibilityPage).Single(b => Equals(b.Content, "在其他全屏窗口中显示"));
-            Expect(gameToggle.IsChecked == true && fullToggle.IsChecked == true, "initial visibility controls");
-            foreach (bool display in new[] { true, false, true })
+            void CheckVisibilityPanel()
             {
-                gameToggle.IsChecked = display;
-                Click(gameToggle);
-                fullToggle.IsChecked = !display;
-                Click(fullToggle);
-                bool pinned = _settings.PinDesktopLyrics;
+                var labels = Children<CheckBox>(editor.VisibilityPage).Select(b => b.Content as string).ToList();
+                Expect(!labels.Contains("在已识别的游戏中显示") && !labels.Contains("在其他全屏窗口中显示") &&
+                    labels.Contains("全屏时临时将歌词移到另一块屏幕") && labels.Contains("打开主歌词页时隐藏") &&
+                    labels.Contains("没有歌词时隐藏"), "one fullscreen policy with independent visibility controls");
+            }
+            CheckVisibilityPanel();
+            var alternate = Children<CheckBox>(editor.VisibilityPage).Single(b => Equals(b.Content, "全屏时临时将歌词移到另一块屏幕"));
+            bool oldAlternate = options.AlternateScreenOnFullscreen;
+            bool pinned = _settings.PinDesktopLyrics;
+            foreach (bool move in new[] { !oldAlternate, oldAlternate })
+            {
+                alternate.IsChecked = move;
+                Click(alternate);
                 foreach (bool value in new[] { !pinned, pinned })
                 {
                     PinLyricsBox.IsChecked = value;
                     Click(PinLyricsBox);
-                    Expect(_settings.PinDesktopLyrics == value && options.HideOnGame == !display &&
-                        _settings.HideLyricsInGames == !display && gameToggle.IsChecked == display &&
-                        options.HideOnFullscreen == display && _settings.HideLyricsInFullscreen == display &&
-                        fullToggle.IsChecked == !display, "pinning changed a game or fullscreen visibility rule");
+                    Expect(_settings.PinDesktopLyrics == value && options.AlternateScreenOnFullscreen == move &&
+                        alternate.IsChecked == move, "pinning changed display placement");
                 }
             }
             GoToPreference("Layout"); pump(60);
             Children<RadioButton>(editor.LayoutPage).Single(b => AutomationProperties.GetName(b) == "游戏静态").IsChecked = true;
             GoToPreference("Visibility"); pump(60);
-            Expect(!Children<CheckBox>(editor.VisibilityPage).Any(b => Equals(b.Content, gameToggle.Content)),
-                "game layout exposed inactive hide switches");
+            CheckVisibilityPanel();
             GoToPreference("Layout"); pump(60);
             Expect(options.Layout == "Game" && !IsDesktopLyricsEnabled, "offline layout edit");
             Click(DesktopEnabled);
@@ -225,20 +260,15 @@ public partial class MainWindow
             Expect(active.IsVisible && DesktopScreenActive.Visibility == Visibility.Visible, "enable in editor");
             DesktopLocked.IsChecked = true;
             Click(DesktopLocked);
-            Expect(!active.IsHitTestVisible && options.Locked && !DesktopPassThrough.IsEnabled &&
+            Expect(!active.IsHitTestVisible && options.Locked && FindName("DesktopPassThrough") == null &&
                 DesktopEditorHost.Content == editor && !_settings.DesktopLyricsClickThrough, "embedded lock");
             DesktopLocked.IsChecked = false;
             Click(DesktopLocked);
-            Expect(active.IsHitTestVisible && !options.Locked && DesktopPassThrough.IsEnabled, "embedded unlock");
-            DesktopPassThrough.IsChecked = true;
-            Click(DesktopPassThrough);
-            SetDesktopLocked(true);
-            SetDesktopLocked(false);
-            Expect(!active.IsHitTestVisible && DesktopPassThrough.IsChecked == true &&
-                _settings.DesktopLyricsClickThrough, "lock overwrote manual click-through");
-            DesktopPassThrough.IsChecked = false;
-            Click(DesktopPassThrough);
-            Expect(active.IsHitTestVisible, "manual click-through could not be cleared");
+            Expect(active.IsHitTestVisible && !options.Locked && !_settings.DesktopLyricsClickThrough, "embedded unlock");
+            Click(DesktopLyricsLockBtn);
+            Expect(options.Locked && !active.IsHitTestVisible, "lyric toolbar lock");
+            Click(DesktopLyricsLockBtn);
+            Expect(!options.Locked && active.IsHitTestVisible, "one-click unlock");
             active.SelectLayout("Single");
             Expect(DesktopSettingsSummary.Text.Contains("极简单行") && DesktopEditorHost.Content != editor,
                 "toolbar did not refresh embedded editor");

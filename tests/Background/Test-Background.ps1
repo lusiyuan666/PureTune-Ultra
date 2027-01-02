@@ -11,7 +11,7 @@ if ($env:PURETUNE_LAUNCHER -or $env:PURETUNE_DATA) {
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
 $project = Join-Path $repo 'CloudLitePlayer\CloudLitePlayer.csproj'
 $targets = Join-Path $PSScriptRoot 'BackgroundChecks.targets'
-& "$PSScriptRoot\..\Invoke-TestRun.ps1" -Suite PureTune-Background -KeepArtifacts:$KeepArtifacts -OutputDirectory $OutputDirectory -Action {
+& "$PSScriptRoot\..\Invoke-TestRun.ps1" -Disposable -Suite PureTune-Background -KeepArtifacts:$KeepArtifacts -OutputDirectory $OutputDirectory -Action {
     param($run)
     dotnet build $project -c Release --artifacts-path "$run\build" -p:NuGetAudit=false -v:q `
         "-p:CustomBeforeMicrosoftCommonTargets=$targets" -p:OutputType=Exe -p:DisableWinExeOutputInference=true
@@ -33,5 +33,5 @@ $targets = Join-Path $PSScriptRoot 'BackgroundChecks.targets'
         & "$run\build\bin\CloudLitePlayer\release\PureTune.exe" --data-dir $data /NOLAUNCH "--$case"
         if ($LASTEXITCODE -ne 0) { throw "$case checks failed ($LASTEXITCODE) in $run" }
     }
-    Write-Output "Isolated test directory $run"
+    if ($KeepArtifacts) { Write-Output "Isolated test directory $run" }
 }

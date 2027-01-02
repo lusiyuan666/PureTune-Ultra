@@ -2049,10 +2049,17 @@ public sealed partial class QQMusicApiClient : IDisposable
     }
 
     /// <summary>拉"我喜欢" + 自建歌单 + 收藏的他人歌单（只要列表，不含歌曲）。</summary>
-    public async Task<List<PlaylistItem>> GetUserPlaylistsAsync(CancellationToken ct = default)
+    public async Task<List<PlaylistItem>> GetUserPlaylistsAsync(CancellationToken ct = default, bool requireComplete = false)
     {
         var generation = LoginGeneration;
-        bool Current() => generation == LoginGeneration && !ct.IsCancellationRequested && HasCookie;
+        bool Current()
+        {
+            if (generation == LoginGeneration && !ct.IsCancellationRequested && HasCookie) return true;
+            if (requireComplete) throw new OperationCanceledException();
+            return false;
+        }
+        static bool Succeeded(JsonElement root) =>
+            TryField(root, out var code, "req_1", "code") && code.TryGetInt32(out var value) && value == 0;
         if (!Current()) return [];
         var result = new List<PlaylistItem>();
 
@@ -2062,6 +2069,9 @@ public sealed partial class QQMusicApiClient : IDisposable
                 new { uin = _uin }, ct);
             if (!Current()) return [];
 
+            if (requireComplete && (!Succeeded(doc.RootElement) ||
+                !TryField(doc.RootElement, out var owned, "req_1", "data", "v_playlist") || owned.ValueKind != JsonValueKind.Array))
+                throw new InvalidDataException("无法核对 QQ 音乐自建歌单");
             foreach (var p in Children(doc.RootElement, "req_1", "data", "v_playlist"))
             {
                 // 歌单条目里带账号昵称，业务卡拿不到时可以用它兜底
@@ -2106,7 +2116,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                 });
             }
         }
-        catch
+        catch when (!requireComplete)
         {
             // 自建歌单失败不影响收藏列表
         }
@@ -2114,35 +2124,48 @@ public sealed partial class QQMusicApiClient : IDisposable
         if (!Current()) return [];
         try
         {
-            using var doc = await PostAndroidAsync("music.musicasset.PlaylistFavRead", "CgiGetPlaylistFavInfo",
-                new { uin = EncUin, offset = 0, size = 100 }, ct);
-
-            foreach (var p in Children(doc.RootElement, "req_1", "data", "v_list"))
+            var seen = new HashSet<long>();
+            for (int offset = 0; ; offset += 100)
             {
-                long tid = GetLong(p, "tid");
-                var name = GetString(p, "name");
-                if (tid == 0 || string.IsNullOrEmpty(name))
-                    continue;
+                using var doc = await PostAndroidAsync("music.musicasset.PlaylistFavRead", "CgiGetPlaylistFavInfo",
+                    new { uin = EncUin, offset, size = 100 }, ct);
 
-                var cover = GetString(p, "logo");
-                if (string.IsNullOrEmpty(cover))
-                    cover = GetString(p, "albumPicUrl");
-
-                result.Add(new PlaylistItem
+                if (requireComplete && (!Succeeded(doc.RootElement) ||
+                    !TryField(doc.RootElement, out var favorites, "req_1", "data", "v_list") || favorites.ValueKind != JsonValueKind.Array))
+                    throw new InvalidDataException("无法核对 QQ 音乐收藏歌单");
+                int received = 0;
+                foreach (var p in Children(doc.RootElement, "req_1", "data", "v_list"))
                 {
-                    Source = MusicSource.QQ,
-                    Id = -Math.Abs(tid),
-                    ExternalId = tid.ToString(),
-                    ExternalKind = GetInt(p, "dirType"),
-                    Name = name,
-                    CoverUrl = NormalizeImageUrl(cover),
-                    TrackCount = GetInt(p, "songnum"),
-                    CreatorName = GetString(p, "nickname"),
-                    IsMine = false
-                });
+                    received++;
+                    long tid = GetLong(p, "tid");
+                    if (requireComplete && (tid == 0 || string.IsNullOrEmpty(GetString(p, "name")) || !seen.Add(tid)))
+                        throw new InvalidDataException("收藏歌单分页异常");
+                    var name = GetString(p, "name");
+                    if (tid == 0 || string.IsNullOrEmpty(name))
+                        continue;
+
+                    var cover = GetString(p, "logo");
+                    if (string.IsNullOrEmpty(cover))
+                        cover = GetString(p, "albumPicUrl");
+
+                    result.Add(new PlaylistItem
+                    {
+                        Source = MusicSource.QQ,
+                        Id = -Math.Abs(tid),
+                        ExternalId = tid.ToString(),
+                        ExternalKind = GetInt(p, "dirType"),
+                        Name = name,
+                        CoverUrl = NormalizeImageUrl(cover),
+                        TrackCount = GetInt(p, "songnum"),
+                        CreatorName = GetString(p, "nickname"),
+                        IsMine = false
+                    });
+                }
+                if (!requireComplete || received < 100) break;
+                if (!Current()) return [];
             }
         }
-        catch
+        catch when (!requireComplete)
         {
         }
 

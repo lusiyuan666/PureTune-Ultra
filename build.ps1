@@ -16,7 +16,7 @@ if(Test-Path -LiteralPath $localTools){
     $env:PATH=($local.paths -join ';')+';'+$env:PATH
     if(!$PSBoundParameters.ContainsKey('Python')){$Python=$local.python}
     if(!$PSBoundParameters.ContainsKey('Zig')){$Zig=$local.zig}
-    foreach($n in @('GOPATH','GOCACHE','DOTNET_ROOT','DOTNET_CLI_HOME','NUGET_PACKAGES')){
+    foreach($n in @('GOPATH','DOTNET_ROOT','DOTNET_CLI_HOME','NUGET_PACKAGES')){
         if($local.$n){[Environment]::SetEnvironmentVariable($n,$local.$n,'Process')}
     }
 }
@@ -35,6 +35,8 @@ function Set-ReleaseSignature([string]$File) {
     Invoke-CheckedCommand $sign ($flags+@($File))
     Invoke-CheckedCommand $sign @('verify','/pa','/v',$File)
 }
+& "$root\tests\Invoke-TestRun.ps1" -Suite PureTune-Build -Disposable -Action {
+$builtPlayer = !$PlayerPath
 New-Item -ItemType Directory -Force -Path $stage,$out | Out-Null
 $project=[xml][IO.File]::ReadAllText((Join-Path $root 'CloudLitePlayer\CloudLitePlayer.csproj'))
 $version=[string]($project.SelectSingleNode('//PropertyGroup/Version').InnerText)
@@ -135,5 +137,7 @@ Push-Location "$installer\host"
     if($MaxMB -gt 0 -and $file.Length -gt ($MaxMB * 1MB)){throw 'Installer exceeds MaxMB'}
     $checksum=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$out\SHA256SUMS.txt","$checksum  $name`r`n",$utf)
+    & "$installer\Stage-Artifacts.ps1" -Seal -SetupHash $checksum -IncludePlayer:$builtPlayer
     Write-Output "$setup  $($file.Length) bytes  $checksum"
 } finally {Pop-Location}
+}

@@ -45,7 +45,7 @@ public partial class MainWindow
 
     private void LyricsSize_Click(object sender, RoutedEventArgs e)
     {
-        int step = sender == LyricsSizeUp ? 10 : -10;
+        int step = sender == LyricsSizeReset ? 100 - _settings.LyricsSizePercent : sender == LyricsSizeUp ? 10 : -10;
         _settings.LyricsSizePercent = Math.Clamp(_settings.LyricsSizePercent + step, MinLyricsSize, MaxLyricsSize);
         ApplyLyricsTypography(ImmersiveLyricsLayer.RenderSize);
         AppSettingsService.SaveAsync(_settings);
@@ -60,6 +60,7 @@ public partial class MainWindow
             : 1;
         ImmersiveTrackInfoScale.ScaleX = ImmersiveTrackInfoScale.ScaleY = fit;
         _settings.LyricsSizePercent = Math.Clamp(_settings.LyricsSizePercent, MinLyricsSize, MaxLyricsSize);
+        LyricsSizeReset.Content = $"{_settings.LyricsSizePercent}%";
         LyricsSizeDown.IsEnabled = _settings.LyricsSizePercent > MinLyricsSize;
         LyricsSizeUp.IsEnabled = _settings.LyricsSizePercent < MaxLyricsSize;
         LyricsSizeDown.ToolTip = $"缩小歌词（当前 {_settings.LyricsSizePercent}%）";
@@ -165,6 +166,7 @@ public partial class MainWindow
             line.ReleaseHighlight = animate && i == focus - 1 && !_browsingLyrics;
             line.FocusDurationMs = 0;
             line.FocusDelayMs = 0;
+            line.ApproachFps = 0;
             if (animate && distance <= 6 && blurScale > 0 && !_browsingLyrics)
             {
                 // Share the follower's cue compression and stagger. Do not wait for the
@@ -172,6 +174,13 @@ public partial class MainWindow
                 var (travel, delay) = LyricFollowMotion.LineTiming(i - focus, cueMs);
                 line.FocusDurationMs = (int)Math.Round(travel * (distance == 0 ? .62 : distance == 1 ? .68 : .54));
                 line.FocusDelayMs = delay;
+                // Align the small-text focus ramp to a whole number of frames
+                // (160/4, 144/3, 120/3, 60/1). Never cap the singing row.
+                if (i > focus && distance <= 2)
+                {
+                    int hz = Math.Max(1, EffectiveAnimationFps);
+                    line.ApproachFps = hz / Math.Max(1, (hz + 12) / 42);
+                }
             }
             line.IsActive = i == _activeLyricIndex;
             line.IsPast = i < _activeLyricIndex;

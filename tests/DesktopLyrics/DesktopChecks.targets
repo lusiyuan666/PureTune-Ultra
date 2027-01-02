@@ -13,6 +13,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)TitleCheck.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)DuplicationCheck.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LocatorChecks.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ArtworkChecks.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../QueueChecks/PlaylistEditChecks.cs" />
   </ItemGroup>
 </Project>

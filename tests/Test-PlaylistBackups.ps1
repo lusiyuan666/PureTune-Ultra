@@ -7,9 +7,9 @@ if ($env:PURETUNE_LAUNCHER -or $env:PURETUNE_DATA) {
     throw 'Run the checks outside the player launcher in a clean shell.'
 }
 $root = Split-Path -Parent $PSScriptRoot
-& "$PSScriptRoot\Invoke-TestRun.ps1" -Suite playlist-checks -KeepArtifacts:$KeepArtifacts -OutputDirectory $OutputDirectory -Action {
+& "$PSScriptRoot\Invoke-TestRun.ps1" -Disposable -Suite playlist-checks -KeepArtifacts:$KeepArtifacts -OutputDirectory $OutputDirectory -Action {
     param($run)
-    Write-Output "Isolated test directory $run"
+    if ($KeepArtifacts) { Write-Output "Isolated test directory $run" }
 
     $queue = Join-Path $run 'regression'
     $desktop = Join-Path $run 'window'

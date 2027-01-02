@@ -3,7 +3,7 @@ param([Parameter(Mandatory)][string]$Repository, [switch]$KeepArtifacts)
 $ErrorActionPreference='Stop'
 if($env:PURETUNE_LAUNCHER -or $env:PURETUNE_DATA){throw 'Run this check outside of PureTune.'}
 $repo = (Resolve-Path -LiteralPath $Repository).ProviderPath
-& "$PSScriptRoot\..\Invoke-TestRun.ps1" -Suite PureTune-Text -KeepArtifacts:$KeepArtifacts -Action {
+& "$PSScriptRoot\..\Invoke-TestRun.ps1" -Disposable -Suite PureTune-Text -KeepArtifacts:$KeepArtifacts -Action {
     param($run)
     $targets=Join-Path $PSScriptRoot 'Font.targets'
     $project=Join-Path $repo 'CloudLitePlayer\CloudLitePlayer.csproj'
@@ -11,5 +11,5 @@ $repo = (Resolve-Path -LiteralPath $Repository).ProviderPath
     if($LASTEXITCODE){throw 'Text rendering checks failed to build.'}
     & "$run\build\bin\CloudLitePlayer\release\PureTune.exe" --data-dir "$run\samples"
     if($LASTEXITCODE){throw 'Text diagnostic failed.'}
-    Write-Output "Output directory: $run\samples"
+    if ($KeepArtifacts) { Write-Output "Output directory: $run\samples" }
 }
