@@ -15,10 +15,50 @@ internal static class U1Checks
         try
         {
             TestAudio(dir);
+            await TestAudioAudit(dir);
             TestLyrics(dir);
             await TestMerge(dir);
         }
         finally { Directory.Delete(dir,true); }
+    }
+
+    static async Task TestAudioAudit(string dir)
+    {
+        static int Rate(object dsp, string field) => (int)dsp.GetType().GetField(field,
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(dsp)!;
+        var eq = new AudioEqualizerDsp();
+        eq.Configure(true, Enumerable.Repeat(3d, 10).ToArray(), 8000);
+        var space = new AudioSpatialDsp();
+        space.Prepare(8000);
+        space.Configure(SpatialAudioMode.Off, .7, .7, true, 8000);
+        Assert(Rate(eq, "_sampleRate") == 8000 && Rate(space, "_sampleRate") == 8000 &&
+            Rate(space, "_bufferSampleRate") == 8000, "8 kHz setup");
+        foreach (var bad in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+        {
+            float[] broken = [bad, bad];
+            eq.ProcessStereoFloatSpan(broken);
+            float[] good = Enumerable.Range(0, 512).Select(i => .25f * (float)Math.Sin(i * .19)).ToArray();
+            eq.ProcessStereoFloatSpan(good);
+            Assert(broken.All(float.IsFinite) && good.All(float.IsFinite) && good.Max() > .01, "EQ recovery");
+            space.ProcessStereoFloatSpan(good);
+            Assert(good.All(float.IsFinite) && Rate(space, "_bufferSampleRate") == 8000, "8 kHz processing");
+        }
+        var a = new TrackItem { Id = 1, CloudOwnerId = 2, CloudSongId = 3 };
+        var b = new TrackItem { Id = 1, CloudOwnerId = 2, CloudSongId = 4 };
+        Assert(!BassGaplessEngine.SameTrack(a,b), "cloud song");
+        b.CloudSongId = 3;
+        Assert(BassGaplessEngine.SameTrack(a,b), "same song");
+        b.CloudOwnerId = 5;
+        Assert(!BassGaplessEngine.SameTrack(a,b), "cloud owner");
+        using var files = new PlaybackTempFiles(dir);
+        using var body = new System.Net.Http.ByteArrayContent(new byte[2048]);
+        string path = (await files.WriteAsync(body, ".mp3", default))!;
+        using (File.OpenRead(path)) files.Release(path);
+        Assert(File.Exists(path), "locked temporary file");
+        var next = await files.WriteAsync(body, ".mp3", default);
+        Assert(!File.Exists(path) && File.Exists(next), "retry only released streams");
+        files.Release(next);
+        Console.WriteLine("PASS audio audit: nonfinite recovery, 8 kHz, cloud identity and locked file retry");
     }
 
     static void TestAudio(string dir)
@@ -129,7 +169,14 @@ internal static class U1Checks
             fx.Configure(new(){Equalizer=true,Bands=Enumerable.Repeat(-9d,10).ToArray()});
             Read(); Assert(Read()<before*.7,"native EQ");
             fx.Volume=0;Assert(Read()==0,"native mute");
-            Bass.StreamFree(mix);
+            Assert(Bass.ChannelLock(mix, true), "control lock");
+        try
+        {
+            Assert((int)BassMix.ChannelFlags(track, 0, BassFlags.AutoFree) != -1 &&
+                BassMix.MixerRemoveChannel(track) && Bass.StreamFree(track), "transfer ownership before manual free");
+        }
+        finally { Bass.ChannelLock(mix, false); }
+        Bass.StreamFree(mix);
             GC.KeepAlive(fx);
         }
         finally { Bass.Free(); }

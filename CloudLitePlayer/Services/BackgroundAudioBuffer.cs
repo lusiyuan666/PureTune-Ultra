@@ -38,12 +38,12 @@ internal static class BackgroundAudioBuffer
     internal static async Task<FileStream?> TryOpenAsync(
         Func<CancellationToken, Task<HttpResponseMessage>> get, CancellationToken cancellation)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromSeconds(8));
-        var ct = deadline.Token;
         FileStream? file = null;
         try
         {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            deadline.CancelAfter(TimeSpan.FromSeconds(8));
+            var ct = deadline.Token;
             ct.ThrowIfCancellationRequested();
             using var response = await get(ct).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.OK ||

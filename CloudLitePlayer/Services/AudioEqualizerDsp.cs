@@ -102,7 +102,7 @@ public sealed class AudioEqualizerDsp
                 }
             }
 
-            if (sampleRate is > 8000 and <= 768000 && sampleRate.Value != _sampleRate)
+            if (sampleRate is >= 8000 and <= 768000 && sampleRate.Value != _sampleRate)
             {
                 _sampleRate = sampleRate.Value;
                 Interlocked.Exchange(ref _resetStateFlag, 1);
@@ -114,7 +114,7 @@ public sealed class AudioEqualizerDsp
 
     public void UpdateSampleRate(int sampleRate)
     {
-        if (sampleRate is <= 8000 or > 768000) return;
+        if (sampleRate is < 8000 or > 768000) return;
         lock (_configLock)
         {
             if (_sampleRate == sampleRate) return;
@@ -242,6 +242,8 @@ public sealed class AudioEqualizerDsp
             int idx = s * 2;
             double l = samples[idx] * preamp;
             double r = samples[idx + 1] * preamp;
+            if (!double.IsFinite(l)) l = 0;
+            if (!double.IsFinite(r)) r = 0;
 
             for (int b = 0; b < BandCount; b++)
             {
@@ -251,11 +253,15 @@ public sealed class AudioEqualizerDsp
                 double outL = c.B0 * l + _z1L[b];
                 _z1L[b] = c.B1 * l - c.A1 * outL + _z2L[b];
                 _z2L[b] = c.B2 * l - c.A2 * outL;
+                if (!double.IsFinite(outL) || !double.IsFinite(_z1L[b]) || !double.IsFinite(_z2L[b]))
+                    outL = _z1L[b] = _z2L[b] = 0;
                 l = outL;
 
                 double outR = c.B0 * r + _z1R[b];
                 _z1R[b] = c.B1 * r - c.A1 * outR + _z2R[b];
                 _z2R[b] = c.B2 * r - c.A2 * outR;
+                if (!double.IsFinite(outR) || !double.IsFinite(_z1R[b]) || !double.IsFinite(_z2R[b]))
+                    outR = _z1R[b] = _z2R[b] = 0;
                 r = outR;
             }
 
@@ -266,6 +272,7 @@ public sealed class AudioEqualizerDsp
 
     private static double SoftLimit(double x)
     {
+        if (!double.IsFinite(x)) return 0;
         const double knee = 0.94;
         const double headroom = 0.058;
         double ax = Math.Abs(x);

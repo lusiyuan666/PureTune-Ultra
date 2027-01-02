@@ -34,6 +34,7 @@ internal sealed class BassOutput
                 return i;
         return 0; // unavailable, never open the no-sound device as a playback sink
     }
+    private readonly object _sharedGate = new();
     private int _sharedStream;
     private int _sharedDevice = -1;
     private bool _ownsSharedDevice;
@@ -128,7 +129,20 @@ internal sealed class BassOutput
         if (index == 0) return false;
         _ownsSharedDevice = Bass.Init(index, BassGaplessEngine.DefaultRate);
         if (!_ownsSharedDevice && Bass.LastError != Errors.Already) return false;
-        if (!_ownsSharedDevice && index > 0) Bass.CurrentDevice = index;
+        if (!_ownsSharedDevice)
+        {
+            if (index == -1)
+            {
+                for (int i = 1; Bass.GetDeviceInfo(i, out var info); i++)
+                {
+                    if (!info.IsEnabled || info.IsLoopback || !info.IsInitialized) continue;
+                    if (index < 0 || info.IsDefault) index = i;
+                    if (info.IsDefault) break;
+                }
+                if (index < 1) return false;
+            }
+            Bass.CurrentDevice = index;
+        }
         _sharedDevice = Bass.CurrentDevice;
         if (_sharedDevice <= 0 || (index > 0 && _sharedDevice != index)) return false;
         if (SelectedId.Length != 0)
@@ -143,7 +157,8 @@ internal sealed class BassOutput
         int mixer = mixerForRate(SampleRate);
         Bass.CurrentDevice = _sharedDevice;
         if (mixer == 0) return false;
-        _sharedStream = BassMix.CreateMixerStream(SampleRate,
+        lock (_sharedGate)
+            _sharedStream = BassMix.CreateMixerStream(SampleRate,
             BassGaplessEngine.OutputChannels, BassFlags.Float | BassFlags.MixerNonStop);
         Bass.ChannelSetAttribute(mixer, ChannelAttribute.MixerLatency, 0);
         return _sharedStream != 0 && BassMix.MixerAddChannel(_sharedStream, mixer, BassFlags.MixerChanNoRampin)
@@ -182,12 +197,20 @@ internal sealed class BassOutput
 
     internal void FlushSharedBuffer()
     {
-        int output = _sharedStream;
-        if (output != 0) Bass.ChannelSetPosition(output, 0, PositionFlags.Bytes);
+        lock (_sharedGate)
+        {
+            int output = Volatile.Read(ref _sharedStream);
+            if (output != 0) Bass.ChannelSetPosition(output, 0, PositionFlags.Bytes);
+        }
     }
 
     internal bool Close()
     {
+        if (_watchedDevice >= 0)
+        {
+            _watchedDevice = -1;
+            BASS_WASAPI_SetNotify(null, 0);
+        }
         if (_exclusiveDevice >= 0)
         {
             if (BASS_WASAPI_SetDevice(_exclusiveDevice))
@@ -198,17 +221,12 @@ internal sealed class BassOutput
             else if (Bass.LastError != Errors.Init && Bass.LastError != Errors.Device) return false;
             _exclusiveDevice = -1;
         }
-        if (_watchedDevice >= 0)
-        {
-            _watchedDevice = -1;
-            BASS_WASAPI_SetNotify(null, 0);
-        }
         SampleRate = 0;
         ExclusiveFormat = -1;
         Interlocked.Increment(ref _generation);
-        if (_sharedStream != 0)
+        lock (_sharedGate)
         {
-            Bass.StreamFree(_sharedStream);
+            if (_sharedStream != 0) Bass.StreamFree(_sharedStream);
             _sharedStream = 0;
         }
         if (_sharedDevice >= 0 && _ownsSharedDevice)

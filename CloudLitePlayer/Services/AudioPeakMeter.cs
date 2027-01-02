@@ -11,7 +11,7 @@ public sealed class AudioPeakMeter : IDisposable
     private IAudioMeterInformation? _meter;
     private IMMDevice? _device;
     private IMMDeviceEnumerator? _enumerator;
-    private bool _initAttempted;
+    private long _retryAt;
     private bool _disposed;
 
     public float GetPeak()
@@ -19,7 +19,7 @@ public sealed class AudioPeakMeter : IDisposable
         if (_disposed)
             return -1f;
 
-        if (!_initAttempted)
+        if (_meter == null && Environment.TickCount64 >= _retryAt)
             Initialize();
 
         if (_meter == null)
@@ -28,17 +28,16 @@ public sealed class AudioPeakMeter : IDisposable
         try
         {
             int hr = _meter.GetPeakValue(out float peak);
-            return hr == 0 ? Math.Clamp(peak, 0f, 1f) : -1f;
+            if (hr == 0) return Math.Clamp(peak, 0f, 1f);
         }
-        catch
-        {
-            return -1f;
-        }
+        catch (COMException) { }
+        catch (InvalidComObjectException) { }
+        Disconnect();
+        return -1f;
     }
 
     private void Initialize()
     {
-        _initAttempted = true;
         try
         {
             var type = Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"));
@@ -57,11 +56,13 @@ public sealed class AudioPeakMeter : IDisposable
             hr = _device.Activate(ref iidMeter, 23, IntPtr.Zero, out var obj);
             if (hr == 0 && obj is IAudioMeterInformation meter)
                 _meter = meter;
+            else if (obj != null && Marshal.IsComObject(obj)) Marshal.ReleaseComObject(obj);
         }
         catch
         {
             _meter = null;
         }
+        finally { if (_meter == null) Disconnect(); }
     }
 
     public void Dispose()
@@ -69,6 +70,12 @@ public sealed class AudioPeakMeter : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        Disconnect();
+    }
+
+    private void Disconnect()
+    {
+        _retryAt = Environment.TickCount64 + 2000;
 
         if (_meter != null) { try { Marshal.ReleaseComObject(_meter); } catch { } _meter = null; }
         if (_device != null) { try { Marshal.ReleaseComObject(_device); } catch { } _device = null; }

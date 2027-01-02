@@ -10,6 +10,7 @@ internal sealed class PlaybackTempFiles(string tempRoot) : IDisposable
 
     private readonly string _directory = Path.Combine(tempRoot, "Playback");
     private readonly HashSet<string> _owned = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pending = new(StringComparer.Ordinal);
     private bool _disposed;
     private int _swept;
 
@@ -19,7 +20,11 @@ internal sealed class PlaybackTempFiles(string tempRoot) : IDisposable
     {
         ct.ThrowIfCancellationRequested();
         if (!Supports(extension)) throw new ArgumentException("不支持的临时文件类型", nameof(extension));
-        lock (_owned) ObjectDisposedException.ThrowIf(_disposed, this);
+        lock (_owned)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _pending.RemoveWhere(TryDelete);
+        }
         Directory.CreateDirectory(_directory);
         if (IsLink(tempRoot) || IsLink(_directory)) throw new IOException("临时播放目录不能是链接");
         if (Interlocked.Exchange(ref _swept, 1) == 0) SweepOrphans();
@@ -49,7 +54,7 @@ internal sealed class PlaybackTempFiles(string tempRoot) : IDisposable
         }
         finally
         {
-            if (created && !ready) TryDelete(path);
+            if (created && !ready) lock (_owned) if (!TryDelete(path)) _pending.Add(path);
         }
     }
 
@@ -58,8 +63,8 @@ internal sealed class PlaybackTempFiles(string tempRoot) : IDisposable
         if (path == null) return;
         lock (_owned)
         {
-            if (!_owned.Contains(path)) return;
-            if (TryDelete(path)) _owned.Remove(path);
+            _pending.RemoveWhere(TryDelete);
+            if (_owned.Remove(path) && !TryDelete(path)) _pending.Add(path);
         }
     }
 
@@ -69,10 +74,17 @@ internal sealed class PlaybackTempFiles(string tempRoot) : IDisposable
         lock (_owned)
         {
             _disposed = true;
-            paths = _owned.ToArray();
+            paths = _owned.Concat(_pending).ToArray();
+            _pending.Clear();
             _owned.Clear();
         }
-        foreach (var path in paths) TryDelete(path);
+        for (int attempt = 0; paths.Length != 0; attempt++)
+        {
+            paths = paths.Where(path => !TryDelete(path)).ToArray();
+            if (attempt == 5) break;
+            if (paths.Length != 0) Thread.Sleep(40);
+        }
+        lock (_owned) _pending.UnionWith(paths);
     }
 
     // 上次异常退出的文件只在首次缓冲时检查一次。旧版 stream_* 没有专用目录，不据此推断归属。

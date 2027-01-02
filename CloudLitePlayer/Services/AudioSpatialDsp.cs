@@ -328,7 +328,7 @@ public sealed class AudioSpatialDsp
                 _clarity = Math.Clamp(clarity.Value, 0.0, 1.0);
             _loudnessNorm = loudnessNorm;
 
-            if (sampleRate is > 8000 and <= 768000 && sampleRate.Value != _sampleRate)
+            if (sampleRate is >= 8000 and <= 768000 && sampleRate.Value != _sampleRate)
             {
                 _sampleRate = sampleRate.Value;
                 Interlocked.Exchange(ref _resetStateFlag, 1);
@@ -344,7 +344,7 @@ public sealed class AudioSpatialDsp
 
     public void UpdateSampleRate(int sampleRate)
     {
-        if (sampleRate is <= 8000 or > 768000) return;
+        if (sampleRate is < 8000 or > 768000) return;
         lock (_configLock)
         {
             if (_sampleRate == sampleRate) return;
@@ -459,7 +459,7 @@ public sealed class AudioSpatialDsp
     }
 
     // Allocate the delay lines off the audio callback, before attaching this mixer.
-    internal void Prepare(int rate) { UpdateSampleRate(rate); EnsureBuffers(rate); _dry = true; }
+    internal void Prepare(int rate) { UpdateSampleRate(rate); EnsureBuffers(_sampleRate); _dry = true; }
     private int _newTrack;
     internal void ResetTrackLevel() => Interlocked.Exchange(ref _newTrack, 1);
 

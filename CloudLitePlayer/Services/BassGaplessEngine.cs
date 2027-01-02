@@ -18,7 +18,56 @@ public sealed class BassGaplessEngine : IDisposable
     internal const BassFlags DecoderMixFlags = BassFlags.MixerChanNoRampin | BassFlags.AutoFree |
         BassFlags.MixerChanDownMix;
 
+    // Control threads: _outputGate (when needed) -> _lock -> native mixer -> source.
+    // The mixer serializes the state shared with mixtime. That callback must NEVER
+    // take either control gate. Replacement/free only run with the endpoint stopped.
     private readonly object _lock = new();
+    private int _depth;
+    private bool _flushPending;
+
+    private MixerScope EnterMixer()
+    {
+        Monitor.Enter(_lock);
+        try
+        {
+            int mixer = _mixer;
+            if (mixer != 0 && !Bass.ChannelLock(mixer, true))
+                throw new InvalidOperationException($"Cannot lock active mixer: {Bass.LastError}");
+            _depth++;
+            return new MixerScope(this, mixer);
+        }
+        catch { Monitor.Exit(_lock); throw; }
+    }
+
+    private readonly struct MixerScope(BassGaplessEngine engine, int mixer) : IDisposable
+    {
+        public void Dispose()
+        {
+            try
+            {
+                if (mixer != 0) Bass.ChannelLock(mixer, false);
+                // A shared sink pulls from the mixer, never lock it in reverse.
+                if (--engine._depth == 0 && engine._flushPending)
+                {
+                    engine._flushPending = false;
+                    engine._output.FlushSharedBuffer();
+                }
+            }
+            finally { Monitor.Exit(engine._lock); }
+        }
+    }
+
+    private int _inFlight;
+    private sealed class NativeWork : IDisposable
+    {
+        private readonly BassGaplessEngine _engine;
+        internal NativeWork(BassGaplessEngine engine)
+        {
+            _engine = engine;
+            Interlocked.Increment(ref engine._inFlight);
+        }
+        public void Dispose() => Interlocked.Decrement(ref _engine._inFlight);
+    }
     private readonly SyncProcedure _mixtimeEndProc;
 
     private readonly object _outputGate = new();
@@ -74,7 +123,7 @@ public sealed class BassGaplessEngine : IDisposable
             // buffer. Do not discard that part of a seekable file on a device swap.
             int handle;
             long position, revision;
-            lock (_lock)
+            using (EnterMixer())
             {
                 handle = _currentHandle;
                 revision = _seekRevision;
@@ -84,7 +133,7 @@ public sealed class BassGaplessEngine : IDisposable
             if (_output.IsOpen && !_output.Close()) { error = "音频设备释放失败，请重试"; return false; }
             if (position >= 0)
             {
-                lock (_lock)
+                using (EnterMixer())
                 {
                     if (_currentHandle == handle && revision == _seekRevision)
                         BassMix.ChannelSetPosition(handle, position, PositionFlags.Bytes);
@@ -172,7 +221,7 @@ public sealed class BassGaplessEngine : IDisposable
                 if (!_output.Close()) return;
                 _output.SelectedId = "";
                 _preferExclusive = false;
-                OutputFallback?.Invoke(playing ? "输出设备已断开，已暂停。继续播放将使用系统默认设备" :
+                NotifyFallback(playing ? "输出设备已断开，已暂停。继续播放将使用系统默认设备" :
                     "输出设备已断开，下次播放将使用系统默认设备");
                 return;
             }
@@ -180,7 +229,7 @@ public sealed class BassGaplessEngine : IDisposable
             if (!EnsureInitialized(_sourceRate))
             {
                 Pause();
-                OutputFallback?.Invoke("默认设备不可用，已暂停播放");
+                NotifyFallback("默认设备不可用，已暂停播放");
             }
         }
     }
@@ -199,13 +248,13 @@ public sealed class BassGaplessEngine : IDisposable
             {
                 _output.SelectedId = "";
                 _preferExclusive = false;
-                OutputFallback?.Invoke("保存的设备不可用，已切换到系统默认设备");
+                NotifyFallback("保存的设备不可用，已切换到系统默认设备");
             }
             if (_output.Open(MixerForRate, _preferExclusive, sourceRate, out string error)) return true;
             if (!_preferExclusive) return false;
             _preferExclusive = false;
             bool shared = _output.Open(MixerForRate, false, sourceRate, out _);
-            OutputFallback?.Invoke(shared ? $"独占输出不可用（{error}），已使用共享输出" : $"音频输出不可用（{error}）");
+            NotifyFallback(shared ? $"独占输出不可用（{error}），已使用共享输出" : $"音频输出不可用（{error}）");
             return shared;
         }
     }
@@ -234,6 +283,8 @@ public sealed class BassGaplessEngine : IDisposable
     private readonly Dictionary<string, SongLevel> _localGainCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _levelGate = new();
     private volatile int _levelRevision;
+    private SongLevel? _currentLevel;
+
     private void RequestLevelLocked()
     {
         if (!_profile.Normalize || _currentHandle == 0 || _currentTrack is not { IsLocal: true } track) return;
@@ -243,16 +294,21 @@ public sealed class BassGaplessEngine : IDisposable
             SongLevel? level;
             lock (_levelGate) level = ScanLocalFileLoudness(track.LocalFilePath, revision);
             if (level == null) return;
-            lock (_lock)
+            using (EnterMixer())
                 if (!_disposed && _profile.Normalize && revision == _levelRevision && _currentHandle != 0 &&
-                    ReferenceEquals(track, _currentTrack)) _effects?.SetLevel(level);
+                    ReferenceEquals(track, _currentTrack))
+                {
+                    _currentLevel = level;
+                    _effects?.SetLevel(level);
+                }
         });
     }
 
     private void ChangeLevelLocked(TrackItem track)
     {
         ++_levelRevision;
-        _effects?.NewTrack(track.Source == MusicSource.Netease ? track.PlaybackLevel : null);
+        _currentLevel = track.Source == MusicSource.Netease ? track.PlaybackLevel : null;
+        _effects?.NewTrack(_currentLevel);
     }
 
     internal SongLevel? ScanLocalFileLoudness(string filePath, int revision)
@@ -361,7 +417,7 @@ public sealed class BassGaplessEngine : IDisposable
 
     internal void ApplyEffects(ListeningProfile profile)
     {
-        lock (_lock)
+        using (EnterMixer())
         {
             bool wasEnabled = _profile.Normalize;
             _profile = profile.Normalized();
@@ -390,7 +446,7 @@ public sealed class BassGaplessEngine : IDisposable
 
     internal bool UpdateOpeningSeek(TrackItem track, long generation, TimeSpan position)
     {
-        lock (_lock)
+        using (EnterMixer())
         {
             if (_disposed || _openingSeek is not { } open || open.Generation != generation ||
                 !SameTrack(open.Track, track)) return false;
@@ -434,10 +490,25 @@ public sealed class BassGaplessEngine : IDisposable
     internal event Action<TrackItem, TimeSpan, long, long>? StreamStalledOrDroppedForPlayback;
     internal event Action<TrackItem, string, string, long>? PlaybackFailedForPlayback;
 
+    private void NotifyFallback(string message) => AfterOutput(() => OutputFallback?.Invoke(message));
+
+    private void AfterOutput(Action notify)
+    {
+        if (!Monitor.IsEntered(_outputGate)) { notify(); return; }
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            lock (_outputGate) { if (_disposed) return; }
+            notify();
+        });
+    }
+
     private void ReportPlaybackFailure(TrackItem track, string url, string error, long generation)
     {
-        PlaybackFailedForPlayback?.Invoke(track, url, error, generation);
-        PlaybackFailed?.Invoke(track, url, error);
+        AfterOutput(() =>
+        {
+            PlaybackFailedForPlayback?.Invoke(track, url, error, generation);
+            PlaybackFailed?.Invoke(track, url, error);
+        });
     }
 
     public BassGaplessEngine()
@@ -470,19 +541,19 @@ public sealed class BassGaplessEngine : IDisposable
     public bool IsPlaying => _isPlaying;
     public bool CurrentIsLocalFile
     {
-        get { lock (_lock) return _currentIsLocalFile; }
+        get { using (EnterMixer()) return _currentIsLocalFile; }
     }
 
     internal bool IsCurrentTransition(long transition)
     {
-        lock (_lock) return !_disposed && transition == _transition;
+        using (EnterMixer()) return !_disposed && transition == _transition;
     }
 
     public TimeSpan Position
     {
         get
         {
-            lock (_lock)
+            using (EnterMixer())
             {
                 if (_currentHandle == 0) return TimeSpan.Zero;
                 if (_pausedPosition is { } paused) return paused;
@@ -498,7 +569,7 @@ public sealed class BassGaplessEngine : IDisposable
     {
         get
         {
-            lock (_lock)
+            using (EnterMixer())
             {
                 if (_currentDurationSec > 0)
                     return TimeSpan.FromSeconds(_currentDurationSec);
@@ -523,13 +594,13 @@ public sealed class BassGaplessEngine : IDisposable
     // 保留上游按 ID 查询的接口；内部路径使用 Source + Id 的强身份版本。
     public bool HasPreloaded(long trackId)
     {
-        lock (_lock)
+        using (EnterMixer())
             return _nextHandle != 0 && _nextTrack?.Id == trackId && _nextIsValid?.Invoke() != false;
     }
 
     public bool HasPreloaded(TrackItem track)
     {
-        lock (_lock)
+        using (EnterMixer())
         {
             return _nextHandle != 0 && SameTrack(_nextTrack, track) && _nextIsValid?.Invoke() != false;
         }
@@ -537,20 +608,20 @@ public sealed class BassGaplessEngine : IDisposable
 
     public bool HasLoadedTrack(long trackId)
     {
-        lock (_lock)
+        using (EnterMixer())
             return _currentHandle != 0 && _currentTrack?.Id == trackId;
     }
 
     public bool HasLoadedTrack(TrackItem track)
     {
-        lock (_lock)
+        using (EnterMixer())
         {
             return _currentHandle != 0 && SameTrack(_currentTrack, track);
         }
     }
 
-    private static bool SameTrack(TrackItem? left, TrackItem right) =>
-        left != null && left.Id == right.Id && left.Source == right.Source;
+    internal static bool SameTrack(TrackItem? left, TrackItem right) =>
+        AudioPlayerService.SameSong(left, right);
 
     private bool EnsureMixer()
     {
@@ -618,6 +689,7 @@ public sealed class BassGaplessEngine : IDisposable
             int old = _mixer;
             var oldEffects = _effects;
             var nextEffects = new MixerEffects(rate, _profile);
+            if (_currentHandle != 0) nextEffects.SetLevel(_currentLevel);
             if (Bass.ChannelSetDSP(replacement, nextEffects.Callback, IntPtr.Zero, 10) == 0)
             {
                 Bass.StreamFree(replacement);
@@ -712,11 +784,12 @@ public sealed class BassGaplessEngine : IDisposable
     public async Task<bool> PreloadNextAsync(TrackItem track, string url, bool isLocalFile, CancellationToken ct,
         Func<bool>? isValid = null, Func<CancellationToken, Task<FileStream?>>? prepare = null)
     {
+        using var work = new NativeWork(this);
         if (_disposed || string.IsNullOrEmpty(url))
             return false;
 
         long generation;
-        lock (_lock)
+        using (EnterMixer())
         {
             generation = _preloadGeneration;
             if (ct.IsCancellationRequested || _disposed || isValid?.Invoke() == false) return false;
@@ -732,7 +805,7 @@ public sealed class BassGaplessEngine : IDisposable
         {
             if (ct.IsCancellationRequested || _disposed) return;
             using var buffered = !isLocalFile && prepare != null ? await prepare(ct).ConfigureAwait(false) : null;
-            lock (_lock)
+            using (EnterMixer())
                 if (ct.IsCancellationRequested || _disposed || generation != _preloadGeneration || isValid?.Invoke() == false) return;
             lock (_outputGate) if (_disposed || ct.IsCancellationRequested || !EnsureMixer()) return;
             if (buffered != null)
@@ -760,7 +833,7 @@ public sealed class BassGaplessEngine : IDisposable
         bool native = _output.Accepts(nextRate);
         int oldNext = 0;
         bool committed = false;
-        lock (_lock)
+        using (EnterMixer())
         {
             if (!ct.IsCancellationRequested && !_disposed && generation == _preloadGeneration && isValid?.Invoke() != false)
             {
@@ -797,7 +870,7 @@ public sealed class BassGaplessEngine : IDisposable
         // Register play/pause intent synchronously. Waiting for an endpoint change,
         // opening the mixer and attaching a preloaded track must not stall the UI.
         var open = new OpeningSeek(track, playbackGeneration, startPosition);
-        lock (_lock)
+        using (EnterMixer())
         {
             if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) return Task.FromResult(false);
             ++_seekRevision;
@@ -809,7 +882,7 @@ public sealed class BassGaplessEngine : IDisposable
             try { return await OpenTrackAsync(track, url, isLocalFile, open, ct, isValid, playbackGeneration).ConfigureAwait(false); }
             finally
             {
-                lock (_lock)
+                using (EnterMixer())
                 {
                     if (_openingSeek == open)
                     {
@@ -824,6 +897,7 @@ public sealed class BassGaplessEngine : IDisposable
     private async Task<bool> OpenTrackAsync(TrackItem track, string url, bool isLocalFile, OpeningSeek open,
         CancellationToken ct, Func<bool>? isValid, long playbackGeneration)
     {
+        using var work = new NativeWork(this);
         lock (_outputGate)
         {
             if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) return false;
@@ -839,7 +913,7 @@ public sealed class BassGaplessEngine : IDisposable
         if (Interlocked.Read(ref open.Ticks) == 0)
         {
             int staleNext;
-            lock (_lock)
+            using (EnterMixer())
             {
                 staleNext = DetachInvalidPreloadLocked();
                 if (!ct.IsCancellationRequested && !_disposed && isValid?.Invoke() != false &&
@@ -886,7 +960,6 @@ public sealed class BassGaplessEngine : IDisposable
         }
 
         }
-        int prevCur = 0;
         int dupNext = 0;
         int sourceRate = Bass.ChannelGetInfo(newHandle).Frequency;
         long applied = 0;
@@ -928,29 +1001,29 @@ public sealed class BassGaplessEngine : IDisposable
             {
                 if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false || (_playWhenReady && !EnsureInitialized(sourceRate)))
                 {
-                    Bass.StreamFree(newHandle);
+                    FreeChannelDetached(newHandle);
                     if (!_disposed && !ct.IsCancellationRequested && isValid?.Invoke() != false) ReportPlaybackFailure(track, url, "音频输出初始化失败", playbackGeneration);
                     return false;
                 }
-                lock (_lock)
+                using (EnterMixer())
                 {
-                    if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) { Bass.StreamFree(newHandle); ReleaseIdleEndpoint(); return false; }
+                    if (_disposed || ct.IsCancellationRequested || isValid?.Invoke() == false) { FreeChannelDetached(newHandle); ReleaseIdleEndpoint(); return false; }
                     if (_openingSeek != open)
                     {
-                        Bass.StreamFree(newHandle);
+                        FreeChannelDetached(newHandle);
+                        ReleaseIdleEndpoint();
                         return false;
                     }
                     // The last click may have arrived while opening the audio device.
                     // Check under the same lock as UpdateOpeningSeek before enabling output.
                     if (requested != Interlocked.Read(ref open.Ticks)) continue;
-                    prevCur = _currentHandle;
                     // Attach paused so that a failed format change cannot silently
                     // detach the previous song, or mix the two songs together.
                     if (!BassMix.MixerAddChannel(_mixer, newHandle,
                         DecoderMixFlags | BassFlags.MixerChanPause))
                     {
                         var reason = Bass.LastError;
-                        Bass.StreamFree(newHandle);
+                        FreeChannelDetached(newHandle);
                         ReleaseIdleEndpoint();
                     ReportPlaybackFailure(track, url, $"无法连接音频混音器（{reason}）", playbackGeneration);
                         return false;
@@ -972,7 +1045,6 @@ public sealed class BassGaplessEngine : IDisposable
             }
             break;
         }
-        if (prevCur != 0) FreeChannelDetached(prevCur);
         if (dupNext != 0) Bass.StreamFree(dupNext);
         DiagnosticLogger.Info("BASS", $"PlayAsync started: {track.Name} ({track.Source}, local={isLocalFile}, handle={newHandle})");
         return true;
@@ -982,7 +1054,7 @@ public sealed class BassGaplessEngine : IDisposable
         bool startPlaying, long playbackGeneration)
     {
         if (_currentHandle != 0)
-            BassMix.MixerRemoveChannel(_currentHandle);
+            DetachAndFree(_currentHandle);
 
         ++_seekRevision;
         _waitingForSeek = false;
@@ -1002,7 +1074,7 @@ public sealed class BassGaplessEngine : IDisposable
         if (startPlaying)
             BassMix.ChannelFlags(handle, 0, BassFlags.MixerChanPause);
         // 清空混音器旧残留缓冲，切歌/定位瞬时生效，同时声卡保持常开
-        _output.FlushSharedBuffer();
+        _flushPending = true;
         ApplyMixerVolume();
     }
 
@@ -1020,7 +1092,7 @@ public sealed class BassGaplessEngine : IDisposable
         TrackItem? droppedTrack = null;
         double droppedPosSec = 0;
 
-        lock (_lock)
+        // BASS already serializes this mixtime callback with EnterMixer().
         {
             if (channel != _currentHandle || _disposed)
                 return;
@@ -1055,7 +1127,7 @@ public sealed class BassGaplessEngine : IDisposable
                 finishedSecs = (int)Math.Max(0, _currentDurationSec);
 
                 int invalidNext = DetachInvalidPreloadLocked();
-                if (invalidNext != 0) Bass.StreamFree(invalidNext);
+                if (invalidNext != 0) FreeChannelDetached(invalidNext);
                 // Never tear down a WASAPI endpoint on its own mix thread.
                 // Leave a different-rate preload for the normal playback worker.
                 bool changeFormat = _output.IsExclusive && _nextNative && _nextRate != _mixerRate;
@@ -1092,7 +1164,7 @@ public sealed class BassGaplessEngine : IDisposable
                     }
                     else
                     {
-                        Bass.StreamFree(nextH);
+                        FreeChannelDetached(nextH);
                         _currentHandle = 0;
                         _currentTrack = null;
                         _currentDurationSec = 0;
@@ -1117,7 +1189,7 @@ public sealed class BassGaplessEngine : IDisposable
         {
             if (promotedTrack is { IsLocal: true })
             {
-                lock (_lock) if (!_disposed && ReferenceEquals(_currentTrack, promotedTrack)) RequestLevelLocked();
+                using (EnterMixer()) if (!_disposed && ReferenceEquals(_currentTrack, promotedTrack)) RequestLevelLocked();
             }
             if (promotedTrack == null || !_isPlaying) ReleaseIdleEndpoint();
             if (droppedTrack != null)
@@ -1148,7 +1220,7 @@ public sealed class BassGaplessEngine : IDisposable
 
     internal void SetPlaybackIntent(bool playWhenReady)
     {
-        lock (_lock)
+        using (EnterMixer())
         {
             if (playWhenReady) _pausedPosition = null;
             else if (_currentHandle != 0) _pausedPosition ??= Position;
@@ -1173,7 +1245,7 @@ public sealed class BassGaplessEngine : IDisposable
 
     public void Pause()
     {
-        lock (_lock)
+        using (EnterMixer())
         {
             if (_currentHandle != 0) _pausedPosition ??= Position;
             _playWhenReady = false;
@@ -1187,7 +1259,7 @@ public sealed class BassGaplessEngine : IDisposable
     internal async Task<bool> ResumeAsync()
     {
         int handle;
-        lock (_lock)
+        using (EnterMixer())
         {
             _playWhenReady = true;
             handle = _currentHandle;
@@ -1199,7 +1271,7 @@ public sealed class BassGaplessEngine : IDisposable
             {
                 if (_disposed || !_playWhenReady || _currentHandle != handle) return false;
                 if (!EnsureInitialized(_sourceRate)) return false;
-                lock (_lock)
+                using (EnterMixer())
                 {
                     if (_playWhenReady && _currentHandle == handle)
                     {
@@ -1219,7 +1291,7 @@ public sealed class BassGaplessEngine : IDisposable
     public void SilenceAndDetachCurrent()
     {
         int oldCur;
-        lock (_lock)
+        using (EnterMixer())
         {
             _playWhenReady = false;
             _isPlaying = false;
@@ -1233,13 +1305,12 @@ public sealed class BassGaplessEngine : IDisposable
             _currentDurationSec = 0;
             _currentIsLocalFile = false;
             if (oldCur != 0)
-                BassMix.MixerRemoveChannel(oldCur);
+                DetachAndFree(oldCur);
             if (_mixer != 0)
-                _output.FlushSharedBuffer();
+                _flushPending = true;
         }
         ReleaseIdleEndpoint();
-        if (oldCur != 0)
-            _ = Task.Run(() => Bass.StreamFree(oldCur));
+
     }
 
     private int DetachInvalidPreloadLocked()
@@ -1258,15 +1329,18 @@ public sealed class BassGaplessEngine : IDisposable
     public bool ClearInvalidPreload()
     {
         int stale;
-        lock (_lock) stale = DetachInvalidPreloadLocked();
-        if (stale != 0) _ = Task.Run(() => Bass.StreamFree(stale));
+        using (EnterMixer())
+        {
+            stale = DetachInvalidPreloadLocked();
+            if (stale != 0) FreeChannelDetached(stale);
+        }
         return stale != 0;
     }
 
     public void ClearPreload(TrackItem? preserveTrack = null)
     {
         int oldNext;
-        lock (_lock)
+        using (EnterMixer())
         {
             ++_preloadGeneration;
             if (preserveTrack != null && _nextHandle != 0 && SameTrack(_nextTrack, preserveTrack) && _nextIsValid?.Invoke() != false)
@@ -1278,9 +1352,8 @@ public sealed class BassGaplessEngine : IDisposable
             _nextUrl = null;
             _nextIsValid = null;
             _nextIsLocalFile = false;
+            if (oldNext != 0) FreeChannelDetached(oldNext);
         }
-        if (oldNext != 0)
-            _ = Task.Run(() => Bass.StreamFree(oldNext));
     }
 
     // A large FLAC can still be making progress after the old fixed 12 second timeout.
@@ -1325,7 +1398,7 @@ public sealed class BassGaplessEngine : IDisposable
 
     internal Task<bool> SeekWhenBufferedAsync(TimeSpan position)
     {
-        lock (_lock)
+        using (EnterMixer())
         {
             long revision = ++_seekRevision;
             int handle = _currentHandle;
@@ -1346,7 +1419,7 @@ public sealed class BassGaplessEngine : IDisposable
             {
                 BassMix.ChannelFlags(handle, BassFlags.MixerChanPause, BassFlags.MixerChanPause);
                 _waitingForSeek = true;
-                _output.FlushSharedBuffer();
+                _flushPending = true;
             }
             return FinishNetworkSeekAsync(handle, revision, bytes, target);
         }
@@ -1358,7 +1431,7 @@ public sealed class BassGaplessEngine : IDisposable
         {
             return await WaitForSeekAsync(() =>
             {
-                lock (_lock)
+                using (EnterMixer())
                 {
                     if (_disposed || handle != _currentHandle || revision != _seekRevision) return (false, -1L);
                     if (SeekLocked(handle, bytes, target)) return (true, 0L);
@@ -1368,7 +1441,7 @@ public sealed class BassGaplessEngine : IDisposable
         }
         finally
         {
-            lock (_lock)
+            using (EnterMixer())
                 if (!_disposed && handle == _currentHandle && revision == _seekRevision) EndSeekHoldLocked();
         }
     }
@@ -1386,7 +1459,7 @@ public sealed class BassGaplessEngine : IDisposable
         if (!BassMix.ChannelSetPosition(handle, bytes, PositionFlags.Bytes)) return false;
         _effects?.Reset();
         if (!_playWhenReady || !_isPlaying) _pausedPosition = TimeSpan.FromSeconds(seconds);
-        if (_mixer != 0) _output.FlushSharedBuffer();
+        if (_mixer != 0) _flushPending = true;
         return true;
     }
 
@@ -1394,7 +1467,7 @@ public sealed class BassGaplessEngine : IDisposable
     {
         get
         {
-            lock (_lock)
+            using (EnterMixer())
             {
                 if (_currentHandle == 0 || _disposed) return "";
                 var info = Bass.ChannelGetInfo(_currentHandle);
@@ -1406,16 +1479,23 @@ public sealed class BassGaplessEngine : IDisposable
         }
     }
 
-    private static void FreeChannelDetached(int handle)
+    private void DetachAndFree(int handle)
     {
-        _ = Task.Run(() =>
+        // Transfer ownership from BASSmix before detaching. Never free a stale
+        // numeric handle if the mixer has already removed the source.
+        if ((int)BassMix.ChannelFlags(handle, 0, BassFlags.AutoFree) == -1) return;
+        if (BassMix.MixerRemoveChannel(handle)) FreeChannelDetached(handle);
+        else BassMix.ChannelFlags(handle, BassFlags.AutoFree, BassFlags.AutoFree);
+    }
+
+    private void FreeChannelDetached(int handle)
+    {
+        var work = new NativeWork(this);
+        ThreadPool.QueueUserWorkItem(_ =>
         {
-            try
-            {
-                BassMix.MixerRemoveChannel(handle);
-                Bass.StreamFree(handle);
-            }
+            try { Bass.StreamFree(handle); }
             catch { }
+            finally { work.Dispose(); }
         });
     }
 
@@ -1426,15 +1506,34 @@ public sealed class BassGaplessEngine : IDisposable
         finally { Monitor.Exit(_outputGate); }
     }
 
+    private void RetainNativeCallbacks()
+    {
+        // Failed shutdown: native code may still execute DSP/sync delegates.
+        // Keep their owner alive until process exit instead of unloading BASS.
+        System.Runtime.InteropServices.GCHandle.Alloc(this);
+        DiagnosticLogger.Warn("BASS", "Output or native work still active; retaining engine until process exit");
+    }
+
     public void Dispose()
     {
         lock (_outputGate)
         {
             if (_disposed) return;
             _disposed = true;
-            if (_initialized) _output.Close();
+            _isPlaying = false;
+            if (_initialized && !_output.Close())
+            {
+                RetainNativeCallbacks();
+                return;
+            }
         }
-        _isPlaying = false;
+        // No gate held while pending opens unwind or worker frees complete.
+        lock (_lock) { } // drain control calls that owned a detached handle
+        if (!SpinWait.SpinUntil(() => Volatile.Read(ref _inFlight) == 0, 1500))
+        {
+            RetainNativeCallbacks();
+            return;
+        }
 
         lock (_levelGate)
         lock (_lock)
