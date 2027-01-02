@@ -37,7 +37,7 @@ public static class DiagnosticLogger
                     File.Move(LogFile, PrevLogFile);
                 }
 
-                string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] [{category}] {message}{Environment.NewLine}";
+                string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] [{category}] {message.ReplaceLineEndings(" ")}{Environment.NewLine}";
                 File.AppendAllText(LogFile, line, Encoding.UTF8);
             }
         }

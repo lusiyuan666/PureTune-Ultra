@@ -1,3 +1,5 @@
+//go:build !provision
+
 package main
 
 import (
@@ -261,7 +263,10 @@ func register(o options) error {
 	exe := join(o.dir, appExe)
 	un := "\"" + join(o.dir, uninstallExe) + "\""
 	s := map[string]string{"DisplayName": appTitle, "DisplayVersion": version, "Publisher": publisher, "DisplayIcon": "\"" + exe + "\",0", "InstallLocation": o.dir, "UninstallString": un, "QuietUninstallString": un + " /S", "InstallDate": time.Now().Format("20060102")}
-	info, _ := os.Stat(join(source, appExe))
+	info, err := os.Stat(exe)
+	if err != nil {
+		return err
+	}
 	if e := setRegistration(s, map[string]uint32{"NoModify": 1, "NoRepair": 1, "EstimatedSize": uint32(info.Size()/1024 + 4096)}); e != nil {
 		return e
 	}
@@ -563,6 +568,17 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return e
 	}
 	defer unlock()
+	sid, err := ownerSID()
+	if err != nil {
+		return err
+	}
+	if o.inApp != "" {
+		var installed metadata
+		if !equal(clean(regstr(registry.CURRENT_USER, arp, "InstallLocation", 0)), o.dir) ||
+			readMeta(o.dir, &installed) != nil || (installed.OwnerSID != "" && installed.OwnerSID != sid) {
+			return fail("应用内升级须使用原安装账号，请在原账号下重试")
+		}
+	}
 	if exists(join(o.dir, journalName)) {
 		if err = closePlayer(o); err != nil {
 			return err
@@ -710,6 +726,25 @@ func doInstall(o options, report func(int, string)) (err error) {
 		return fail("主程序 SHA-256 校验失败")
 	}
 	// The in-app updater logs under Data. Keep that file stable until commit.
+	unHash := uninstallDigest
+	// Restores use the signed-off digest from the verified recovery point.
+	if restore != nil {
+		unHash = ""
+		for _, entry := range restore.Files {
+			if equal(entry.Path, uninstallExe) {
+				unHash = entry.SHA256
+			}
+		}
+	}
+	locked, err := lockPayload(join(source, uninstallExe), unHash)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if locked != nil {
+			locked.Close()
+		}
+	}()
 	originalLog := o.log
 	if o.log != "" && (overlap(o.log, j.SrcData) || overlap(o.log, j.DestData) || overlap(o.log, join(o.dir, "Config"))) {
 		o.log = ""
@@ -896,6 +931,11 @@ func doInstall(o options, report func(int, string)) (err error) {
 	if err = copyFile(join(source, uninstallExe), join(o.dir, uninstallExe), nil); err != nil {
 		return err
 	}
+	// The source may itself be the oldest point retired by finishCommitted.
+	if err = locked.Close(); err != nil {
+		return err
+	}
+	locked = nil
 	if !equal(checksum(join(o.dir, appExe)), digest) {
 		return fail("安装后的主程序校验失败")
 	}
@@ -922,7 +962,7 @@ func doInstall(o options, report func(int, string)) (err error) {
 		// Keep the original ownership token paired with .puretune-owned.
 		installedAt = prior.InstalledAt
 	}
-	if err = writeJSON(join(o.dir, "version.json"), metadata{product, version, digest, data, installedAt, o.desktop, o.menu, o.auto}); err != nil {
+	if err = writeJSON(join(o.dir, "version.json"), metadata{product, version, digest, data, installedAt, o.desktop, o.menu, o.auto, sid}); err != nil {
 		return err
 	}
 	if err = step(92, "正在创建快捷方式"); err != nil {
@@ -952,7 +992,7 @@ func doInstall(o options, report func(int, string)) (err error) {
 	}
 	var after metadata
 	if readMeta(o.dir, &after) != nil || after.Version != version || !equal(after.SHA256, digest) || !equal(dataDir(o.dir), j.DestData) ||
-		regstr(registry.CURRENT_USER, arp, "DisplayVersion", 0) != version || !equal(checksum(join(o.dir, uninstallExe)), checksum(join(source, uninstallExe))) {
+		regstr(registry.CURRENT_USER, arp, "DisplayVersion", 0) != version || !equal(checksum(join(o.dir, uninstallExe)), unHash) {
 		return fail("更新后版本或目录校验失败")
 	}
 	if o.inApp != "" && (!equal(o.actualData(), j.SrcData) || compare(fileVersion(join(o.dir, appExe)), o.inApp) != 0) {

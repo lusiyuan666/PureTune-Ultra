@@ -7,7 +7,11 @@ Unicode true                              ; 支持中文和 Unicode 文件名
 !include "x64.nsh"                        ; CPU 架构检测
 !include "build\version.nsh"              ; 读取主项目统一版本
 Name "${PRODUCT}"                           ; 窗口名称
+!ifdef MAKE_UNINSTALL
+OutFile "build\make-remove.exe"
+!else
 OutFile "..\dist\PureTune-${VERSION}-Setup-x64.exe" ; 唯一发布程序
+!endif
 RequestExecutionLevel user                ; 默认 asInvoker，受限目录由独立助手提权
 ManifestLongPathAware true                ; 支持长路径
 ManifestDPIAware true                     ; 支持高 DPI
@@ -28,10 +32,51 @@ CRCCheck force                            ; 归档损坏即中止
 SilentInstall silent                      ; 显示内置原生向导，隐藏默认向导
 SilentUnInstall silent                    ; 卸载交互由原生助手负责
 AutoCloseWindow true                      ; 转发助手退出状态
-!ifdef SIGN                                ; 仅在指定证书时签署内部卸载器
- !uninstfinalize 'sign.cmd "%1"' = 0       ; 签名失败则构建失败
-!endif                                    ; 完成可选签名
-# 向导由原生子进程显示，只有明确要求静默时才压制引导错误。
+Var Stage
+!macro PrepareStage
+  StrLen $4 $CMDLINE
+  ${If} $4 >= 1000
+    Quit
+  ${EndIf}
+  System::Call 'shell32::IsUserAnAdmin() i.r4'
+  ${If} $4 != 0
+    System::Call 'kernel32::GetCurrentProcessId() i.r4'
+    StrCpy $Stage "$PROGRAMFILES64\PureTune-Stage-$4"
+    System::Call 'advapi32::ConvertStringSecurityDescriptorToSecurityDescriptorW(w "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", i 1, *p .r5, p 0) i.r6'
+    ${If} $6 == 0
+      Quit
+    ${EndIf}
+    System::Call '*(i 12, p r5, i 0) p.r7'
+    System::Call 'kernel32::CreateDirectoryW(w "$Stage", p r7) i.r6'
+    System::Free $7
+    System::Call 'kernel32::LocalFree(p r5)'
+    ${If} $6 == 0
+      Quit
+    ${EndIf}
+  ${Else}
+    InitPluginsDir
+    StrCpy $Stage "$PLUGINSDIR"
+  ${EndIf}
+  SetOutPath "$Stage"
+!macroend
+
+!macro CleanStage
+  SetOutPath "$TEMP"
+  Delete "$Stage\SetupHost.exe"
+  Delete "$Stage\Provision.exe"
+  Delete "$Stage\LICENSE.txt"
+  Delete "$Stage\PureTune.exe"
+  Delete "$Stage\uninstall.exe"
+  RMDir "$Stage"
+!macroend
+
+!ifdef MAKE_UNINSTALL
+Section
+  WriteUninstaller "$EXEDIR\uninstall.exe"
+  IfErrors 0 +2
+  SetErrorLevel 1603
+SectionEnd
+!else
 Function BootstrapError                   ; 栈顶为中文错误提示
   Pop $2                                  ; 提示文案
   ClearErrors                             ; 清空上次查找状态
@@ -53,18 +98,23 @@ Section "PureTune"                        ; 安装入口
     Call BootstrapError                   ; 告知用户最低版本
     Quit                                  ; 拒绝执行
   ${EndIf}                                ; 系统检查结束
-  InitPluginsDir                          ; NSIS 每次独立的临时目录
-  SetOutPath "$PLUGINSDIR"                ; 不将辅助工具常驻在用户目录
-  ClearErrors                             ; 检查临时文件写入
-  File "build\SetupHost.exe"              ; 自绘六页向导和事务处理
-  File "build\Provision.exe"              ; 仅为新建受保护目录提权
-  File "build\LICENSE.txt"                ; 完整许可文本
-  WriteUninstaller "$PLUGINSDIR\uninstall.exe" ; 交给事务层原子安装
-  SetCompress auto                        ; 仅在安装包压缩，运行时程序集可直接映射
-  File "build\PureTune.exe"               ; 带标准和兼容引擎的自包含程序
-  IfErrors failed                         ; 临时磁盘满时退出
-  ExecWait '"$PLUGINSDIR\SetupHost.exe" --install $0' $1 ; 交互或静默安装
-  IfErrors failed                         ; 助手启动失败
+  !insertmacro PrepareStage
+  ClearErrors
+  File "build\Provision.exe"
+  File "build\LICENSE.txt"
+  File "build\uninstall.exe"
+  SetCompress auto
+  File "build\PureTune.exe"
+  File "build\SetupHost.exe"
+  IfErrors failed
+  StrCpy $8 '"$Stage\SetupHost.exe" --install $0'
+  StrLen $9 $8
+  ${If} $9 >= 1000
+    Goto failed
+  ${EndIf}
+  ExecWait $8 $1
+  IfErrors failed
+  !insertmacro CleanStage
   ${If} $1 == 1223                         ; 用户主动取消，保留对外退出码
     SetErrorLevel 2
     Quit
@@ -80,17 +130,28 @@ Section "PureTune"                        ; 安装入口
   SetErrorLevel $1
   Quit                                    ; NSIS 自动清理临时目录
   failed:                                 ; 仅引导失败走此分支
+  !insertmacro CleanStage
   Push "无法展开安装程序，请检查临时目录空间和写入权限。" ; 可操作提示
   Call BootstrapError                     ; 告知用户检查空间和权限
   SetErrorLevel 1603                      ; 安装失败
 SectionEnd                                ; 安装结束
+!endif
+!ifdef MAKE_UNINSTALL
 Section "Uninstall"                       ; 卸载器会自动复制到临时目录运行
   ${GetParameters} $0                     ; 支持 /S 与 /KEEPDATA
   SetErrorLevel 1603                      ; 默认失败
-  InitPluginsDir                          ; 使用临时目录
-  SetOutPath "$PLUGINSDIR"                ; 释放安装目录占用
-  File "build\SetupHost.exe"              ; 嵌入独立卸载逻辑
-  ExecWait '"$PLUGINSDIR\SetupHost.exe" --remove "$INSTDIR" $0' $1 ; 校验路径和注册信息
-  IfErrors +2                             ; 保留失败退出码
-  SetErrorLevel $1                        ; 转发卸载结果
-SectionEnd                                ; 卸载结束
+  !insertmacro PrepareStage
+  ClearErrors
+  File "build\SetupHost.exe"
+  IfErrors cleanup
+  StrCpy $8 '"$Stage\SetupHost.exe" --remove "$INSTDIR" $0'
+  StrLen $9 $8
+  ${If} $9 < 1000
+    ExecWait $8 $1
+    IfErrors cleanup
+    SetErrorLevel $1
+  ${EndIf}
+  cleanup:
+  !insertmacro CleanStage
+SectionEnd
+!endif

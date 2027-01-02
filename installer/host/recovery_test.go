@@ -446,7 +446,7 @@ func TestNamedLock(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer free()
-	h, e := windows.CreateMutex(nil, false, ptr("Global\\PureTune-Install-"+instanceKey(strings.ToLower(o.dir))))
+	h, e := windows.CreateMutex(nil, false, ptr("Local\\PureTune-Install-"+instanceKey(strings.ToLower(o.dir))))
 	if h != 0 {
 		windows.CloseHandle(h)
 	}

@@ -1,3 +1,5 @@
+//go:build !provision
+
 package main
 
 import (

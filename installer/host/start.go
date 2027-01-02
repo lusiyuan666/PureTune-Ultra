@@ -1,3 +1,5 @@
+//go:build !provision
+
 package main
 
 import (
@@ -46,9 +48,6 @@ func start() int {
 	if len(args) == 0 {
 		return 1603
 	}
-	if args[0] == "--prepare" {
-		return provision(args[1:])
-	}
 	removing := args[0] == "--remove"
 	if !removing && args[0] != "--install" && args[0] != wizardWorker {
 		return 1603
@@ -70,7 +69,7 @@ func start() int {
 	if e != nil {
 		return code(o, e)
 	}
-	if version == "" || digest == "" {
+	if version == "" || digest == "" || (!removing && (provisionDigest == "" || uninstallDigest == "")) {
 		return code(o, fail("安装包版本信息缺失"))
 	}
 	if windows.RtlGetVersion().BuildNumber < 17763 {
@@ -136,7 +135,8 @@ func uninstall(o options, nested bool) error {
 	}
 	// A copied uninstaller cannot be used to erase an unrelated directory.
 	var info metadata
-	if e := readMeta(d, &info); e != nil || info.Product != product || !equal(clean(regstr(registry.CURRENT_USER, arp, "InstallLocation", 0)), d) {
+	sid, sidErr := ownerSID()
+	if e := readMeta(d, &info); e != nil || sidErr != nil || (info.OwnerSID != "" && info.OwnerSID != sid) || info.Product != product || !equal(clean(regstr(registry.CURRENT_USER, arp, "InstallLocation", 0)), d) {
 		return fail("此卸载器与登记的 PureTune 安装目录不一致")
 	}
 	if !o.silent {
@@ -231,32 +231,8 @@ func readMeta(d string, m *metadata) error {
 // Only a fresh, dedicated PureTune subfolder may be provisioned. Never
 // grant permissions on a parent, existing install, junction or volume root.
 func protected(d string) bool {
-	return equal(filepath.Base(d), product) && equal(filepath.Base(filepath.Dir(d)), "Program Files") && len(filepath.Dir(filepath.Dir(d))) == 3
-}
-func provision(a []string) int {
-	if len(a) != 2 || !protected(clean(a[0])) || !windows.GetCurrentProcessToken().IsElevated() {
-		return 1603
-	}
-	d := clean(a[0])
-	sid, e := windows.StringToSid(a[1])
-	if e != nil || !strings.HasPrefix(sid.String(), "S-1-5-21-") {
-		return 1603
-	}
-	if _, e = volume(d); e != nil || regularPath(d) != nil || exists(d) {
-		return 1603
-	}
-	if e = os.MkdirAll(filepath.Dir(d), 0755); e != nil {
-		return 1603
-	}
-	if e = os.Mkdir(d, 0755); e != nil {
-		return 1603
-	}
-	sys, _ := windows.GetSystemDirectory()
-	if e = hidden(join(sys, "icacls.exe"), d, "/grant", "*"+sid.String()+":(OI)(CI)M").Run(); e != nil {
-		remove(d)
-		return 1603
-	}
-	return 0
+	root := known(windows.FOLDERID_ProgramFiles)
+	return root != "" && equal(clean(d), join(root, product))
 }
 func ensureAccess(o options) error {
 	if _, e := volume(o.dir); e != nil {
@@ -272,6 +248,11 @@ func ensureAccess(o options) error {
 	if e != nil {
 		return e
 	}
+	locked, err := lockPayload(join(source, "Provision.exe"), provisionDigest)
+	if err != nil {
+		return err
+	}
+	defer locked.Close()
 	params := fmt.Sprintf("--prepare \"%s\" %s", o.dir, u.User.Sid.String())
 	if !win.ShellExecute(window, ptr("runas"), ptr(join(source, "Provision.exe")), ptr(params), nil, 0) {
 		return cancel

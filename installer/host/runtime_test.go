@@ -41,6 +41,9 @@ func TestRuntime(t *testing.T) {
 			t.Fatal(e)
 		}
 		for _, s := range imports {
+			if file == join(dir, "..", "build", appExe) && strings.HasSuffix(strings.ToLower(s), ":bcrypt.dll") {
+				t.Fatal("static bcrypt import")
+			}
 			if strings.Contains(strings.ToLower(s), "vcruntime") || strings.Contains(strings.ToLower(s), "msvcp1") {
 				t.Fatal(s)
 			}
@@ -51,6 +54,7 @@ func TestRuntime(t *testing.T) {
 	if e := copyFile(join(dir, "..", "build", appExe), player, nil); e != nil {
 		t.Fatal(e)
 	}
+	put(t, join(root, "data.path"), "\xef\xbb\xbf  "+join(root, "Data")+" \r\n")
 	for _, compat := range []bool{false, true} {
 		data := join(root, "Data")
 		mode := "Standard"

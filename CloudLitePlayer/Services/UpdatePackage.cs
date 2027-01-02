@@ -185,16 +185,54 @@ internal static class UpdatePackage
         }
         else
         {
-            await Task.Run(() => CheckPublisher(file.Name, verified.Signer), token);
+            await Task.Run(() => CheckPublisher(file, verified.Signer), token);
         }
     }
 
-    internal static void CheckPublisher(string file, string expected)
+    internal static string FinalPath(FileStream file)
+    {
+        var buffer = new char[32768];
+        uint n = GetFinalPathNameByHandleW(file.SafeFileHandle, buffer, (uint)buffer.Length, 0);
+        if (n == 0 || n >= buffer.Length) throw new UpdateError("无法核对安装包路径。");
+        var actual = new string(buffer, 0, (int)n);
+        if (actual.StartsWith(@"\\?\", StringComparison.Ordinal)) actual = actual[4..];
+        if (!string.Equals(actual, Path.GetFullPath(file.Name), StringComparison.OrdinalIgnoreCase))
+            throw new UpdateError("安装包实际位置与下载位置不符。");
+        for (string? part = actual; part != null; part = Path.GetDirectoryName(part))
+            if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0)
+                throw new UpdateError("更新路径不能包含链接或挂载点。");
+        return actual;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle file,
+        [Out] char[] path, uint length, uint flags);
+
+    internal static void CheckPublisher(string path, string expected)
+    {
+        using var locked = File.OpenRead(path);
+        CheckPublisher(locked, expected);
+    }
+
+    private static void CheckPublisher(FileStream locked, string expected)
+    {
+        var file = FinalPath(locked);
+        var handle = locked.SafeFileHandle;
+        bool retained = false;
+        try
+        {
+            handle.DangerousAddRef(ref retained);
+            CheckPublisher(file, handle.DangerousGetHandle(), expected);
+        }
+        finally { if (retained) handle.DangerousRelease(); }
+    }
+
+    private static void CheckPublisher(string file, IntPtr handle, string expected)
     {
         // VERIFY_V2 checks the PE signature and Windows trust chain. Keep FileShare.Read
         // on the same package from hashing through CreateProcess to prevent replacement.
         var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
-        var entry = new TrustFile { Size = (uint)Marshal.SizeOf<TrustFile>(), Path = Marshal.StringToCoTaskMemUni(file) };
+        var entry = new TrustFile { Handle = handle, Size = (uint)Marshal.SizeOf<TrustFile>(), Path = Marshal.StringToCoTaskMemUni(file) };
         var data = new TrustData { Size = (uint)Marshal.SizeOf<TrustData>(), UI = 2, Revocation = 1,
             Choice = 1, File = Marshal.AllocHGlobal((int)entry.Size), StateAction = 1, Flags = 0x80 | 0x2000 };
         try

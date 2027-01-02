@@ -78,7 +78,23 @@ internal static class UpdateChecks
             !UpdateFeed.Available(patchRelease, "12.7.1.0") && !UpdateFeed.Available(patchRelease, "12.7.2"));
         Console.WriteLine("PASS 12.7 label, previous stable upgrade, same build and patch ordering");
         Require(UpdateFeed.Available(item, "1.2.9") && !UpdateFeed.Available(item, "1.2.10.0"));
-        Require(!UpdateFeed.Available(item, "1.2.11") && UpdateFeed.Available(item with { Force = true }, "1.2.11"));
+        var rollback = item with { Force = true, ExpiresAt = now.AddDays(1), ForceMaxVersion = "1.2.11" };
+        Require(!UpdateFeed.Available(item, "1.2.11") && UpdateFeed.Available(rollback, "1.2.11"));
+        Require(!UpdateFeed.Available(item with { Force = true }, "1.2.11") &&
+                !UpdateFeed.Available(rollback with { ExpiresAt = null }, "1.2.11") &&
+                !UpdateFeed.Available(rollback with { ForceMaxVersion = null }, "1.2.11") &&
+                !UpdateFeed.Available(rollback with { ExpiresAt = now.AddMinutes(-1) }, "1.2.11") &&
+                !UpdateFeed.Available(rollback with { ExpiresAt = now.AddDays(31) }, "1.2.11") &&
+                !UpdateFeed.Available(rollback, "1.2.12"));
+        var history = Directory.CreateTempSubdirectory("pt-update-").FullName;
+        try
+        {
+            UpdateFeed.AcceptPublished(rollback, "1.2.11", history);
+            UpdateFeed.AcceptPublished(item with { PublishedAt = now.AddMinutes(1) }, "1.2.11", history);
+            await Reject<UpdateError>(() => { UpdateFeed.AcceptPublished(rollback, "1.2.11", history); return Task.CompletedTask; });
+        }
+        finally { Directory.Delete(history, true); }
+        Console.WriteLine("PASS signed rollback policy, expiry, ceiling and persistent replay protection");
         using var key = RSA.Create(2048);
         SignedFeed Sign(byte[] json)
         {
@@ -89,6 +105,7 @@ internal static class UpdateChecks
             return new(json, JsonSerializer.SerializeToUtf8Bytes(proof, UpdateConfig.Json));
         }
         var signed = Sign(JsonSerializer.SerializeToUtf8Bytes(item, UpdateConfig.Json));
+        Require(UpdateFeed.Verify(Sign(JsonSerializer.SerializeToUtf8Bytes(rollback, UpdateConfig.Json)), "stable", key).Item == rollback);
         // A project-signed executable has a separate signature over its SHA-256.
         var detached = key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         async Task CheckSignature(byte[] sig, HttpStatusCode status = HttpStatusCode.OK)
@@ -243,6 +260,7 @@ internal static class UpdateChecks
                 }));
                 await UpdatePackage.Download(client, item, path, new Progress<Transfer>(), default);
                 await using var file = File.OpenRead(path);
+                Require(string.Equals(UpdatePackage.FinalPath(file), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
                 await UpdatePackage.CheckHash(file, item, default);
                 file.Position = 0;
                 await Reject<InvalidDataException>(() => UpdatePackage.CheckHash(file, item with { Sha256 = new string('1', 64) }, default));

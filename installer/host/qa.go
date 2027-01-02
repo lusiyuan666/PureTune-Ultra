@@ -1,4 +1,4 @@
-//go:build setupqa
+//go:build setupqa && !provision
 
 package main
 

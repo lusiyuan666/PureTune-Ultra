@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows && !provision
 
 package main
 
@@ -65,6 +65,7 @@ type install struct {
 type metadata struct {
 	Product, Version, SHA256, Data, InstalledAt string
 	Desktop, Menu, AutoStart                    bool
+	OwnerSID                                    string
 }
 
 func exists(p string) bool { _, e := os.Stat(p); return e == nil }
@@ -96,7 +97,10 @@ func onC(p string) bool { return equal(filepath.VolumeName(p), "C:") }
 func dataDir(dir string) string {
 	b, e := os.ReadFile(join(dir, "data.path"))
 	if e == nil && len(b) > 0 {
-		d := strings.TrimSpace(string(b))
+		d := strings.TrimSpace(strings.TrimPrefix(string(b), "\ufeff"))
+		if d == "" {
+			return join(dir, "Data")
+		}
 		if !filepath.IsAbs(d) {
 			d = join(dir, d)
 		}
@@ -372,6 +376,9 @@ func required() uint64 {
 }
 func validate(o options) error {
 	dir, data := o.dir, o.actualData()
+	if len(windows.StringToUTF16(dir+o.data+o.log)) > 900 || len(windows.StringToUTF16(data)) > 900 {
+		return fail("安装、数据与日志路径过长，请缩短路径")
+	}
 	for _, p := range []string{dir, data} {
 		if _, e := volume(p); e != nil {
 			return e

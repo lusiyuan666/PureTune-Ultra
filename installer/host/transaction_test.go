@@ -22,6 +22,7 @@ func fixture(t *testing.T) options {
 	t.Cleanup(func() { startupCheck = savedCheck })
 	savedA, savedB, savedK, savedD := arp, arpBase, runKey, known
 	oldVer, oldHash, oldSource, oldStamp := version, digest, source, stamp
+	oldUninstall := uninstallDigest
 	key := fmt.Sprintf("Software\\PureTuneTest-%d-%d", os.Getpid(), time.Now().UnixNano())
 	arpBase = key + "\\"
 	arp = arpBase + product
@@ -46,6 +47,7 @@ func fixture(t *testing.T) options {
 		}
 		arp, arpBase, runKey, known = savedA, savedB, savedK, savedD
 		version, digest, source, stamp = oldVer, oldHash, oldSource, oldStamp
+		uninstallDigest = oldUninstall
 		stopping.Store(false)
 	})
 	version = "1.2.0"
@@ -57,6 +59,7 @@ func fixture(t *testing.T) options {
 	}
 	put(t, join(source, appExe), strings.Repeat("A", 1100000))
 	put(t, join(source, uninstallExe), "test file only")
+	uninstallDigest = checksum(join(source, uninstallExe))
 	digest = checksum(join(source, appExe))
 	return options{dir: join(base, "中文 空格", "PureTune"), noLaunch: true, silent: true, desktop: true, menu: true}
 }

@@ -115,6 +115,7 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
             var source = JsonSerializer.Deserialize<SignedFeed>(File.ReadAllBytes(path)) ?? throw new JsonException();
             File.Delete(path);
             var offer = UpdateFeed.Verify(source, args[4]);
+            UpdateFeed.AcceptPublished(offer.Item, BuildInfo.Version, UpdateConfig.DirectoryPath);
             if (offer.Signer == UpdateFeed.VersionOnly) throw new UpdateError("此版本仅提供手动安装。");
             if (!UpdateFeed.Available(offer.Item, BuildInfo.Version)) throw new UpdateError("此版本无需更新。");
             var window = new UpdateWindow(offer, new UpdateSession(pid, args[1], Path.GetFullPath(args[3])));
@@ -194,7 +195,12 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
             throw new UpdateError("当前版本不适用于此更新。");
         // Do not release this handle between verification and installer exit.
         await using var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072, true);
+        var target = Path.Combine(UpdateConfig.DirectoryPath, offer.Item.Sha256.ToLowerInvariant() + ".exe");
+        path = UpdatePackage.FinalPath(locked);
+        if (!string.Equals(path, Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+            throw new UpdateError("安装包不在指定的更新目录中。");
         await UpdatePackage.VerifyReleaseAsync(locked, offer, token);
+        UpdateFeed.AcceptPublished(offer.Item, BuildInfo.Version, UpdateConfig.DirectoryPath);
         UpdateConfig.Log("安装包校验通过 v" + offer.Item.Version);
         await VerifyInstallation(BuildInfo.Version);
         if (UpdateFeed.Number(FileVersionInfo.GetVersionInfo(path).FileVersion ?? "") != UpdateFeed.Number(offer.Item.Version))
@@ -215,6 +221,8 @@ internal sealed class UpdateSession(int parentId, string id, string installDir)
         int code;
         try
         {
+            UpdateFeed.AcceptPublished(offer.Item, BuildInfo.Version, UpdateConfig.DirectoryPath);
+            UpdatePackage.FinalPath(locked);
             using var installer = Process.Start(info) ?? throw new UpdateError("无法启动安装程序。");
             await installer.WaitForExitAsync();
             code = installer.ExitCode;

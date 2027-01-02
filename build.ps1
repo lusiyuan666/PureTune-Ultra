@@ -89,9 +89,6 @@ try {
             if($TimestampUrl -notmatch '^https?://[A-Za-z0-9./_-]+$'){throw 'Invalid timestamp URL'}
             $flags+=@('/tr',$TimestampUrl,'/td','SHA256')
         }
-        $defines+='/DSIGN'
-        $line='@"'+$sign+'" '+($flags -join ' ')+' "%~1"'
-        [IO.File]::WriteAllText("$installer\sign.cmd",$line,[Text.Encoding]::Default)
     } else {Write-Warning 'Unsigned build. No code signing certificate was supplied.'}
     Set-ReleaseSignature $player
     $hash=(Get-FileHash -LiteralPath $player -Algorithm SHA256).Hash
@@ -127,8 +124,36 @@ Push-Location "$installer\host"
             if($component -eq 'Provision'){$template=$template.Replace('asInvoker','requireAdministrator')}
             [IO.File]::WriteAllText("$stage\app.manifest",$template,$utf)
             Invoke-CheckedCommand 'rsrc' @('-arch','amd64','-ico',"$root\CloudLitePlayer\Assets\app.ico",'-manifest',"$stage\app.manifest",'-o','resources.syso')
-            Invoke-CheckedCommand 'go' @('build','-trimpath','-ldflags',"-s -w -H=windowsgui -X main.version=$version -X main.digest=$hash $brandFlags",'-o',"$stage\$component.exe",'.')
-            Set-ReleaseSignature "$stage\$component.exe"
+            if ($component -eq 'Provision') {
+                Invoke-CheckedCommand 'go' @('build','-trimpath','-tags','provision','-ldflags','-s -w -H=windowsgui','-o',"$stage\Provision.exe",'.')
+                Set-ReleaseSignature "$stage\Provision.exe"
+                $provisionHash=(Get-FileHash -LiteralPath "$stage\Provision.exe" -Algorithm SHA256).Hash
+                continue
+            }
+            $hostFlags="-s -w -H=windowsgui -X main.version=$version -X main.digest=$hash -X main.provisionDigest=$provisionHash $brandFlags"
+            Invoke-CheckedCommand 'go' @('build','-trimpath','-ldflags',$hostFlags,'-o',"$stage\SetupHost.exe",'.')
+            Set-ReleaseSignature "$stage\SetupHost.exe"
+            Push-Location $installer
+            try {
+                Invoke-CheckedCommand 'makensis.exe' ($defines+@('/DMAKE_UNINSTALL','PureTune.nsi'))
+                # The NSIS generator is a GUI executable. A normal & invocation can
+                # return before WriteUninstaller finishes and leave LASTEXITCODE stale.
+                $uninstaller=Join-Path $stage 'uninstall.exe'
+                [IO.File]::Delete($uninstaller)
+                $generator=Start-Process -FilePath "$stage\make-remove.exe" -ArgumentList '/S' -WorkingDirectory $stage -WindowStyle Hidden -PassThru -Wait
+                try {
+                    if ($generator.ExitCode -ne 0) { throw "Uninstaller generation failed ($($generator.ExitCode))" }
+                } finally { $generator.Dispose() }
+                $generated=Get-Item -LiteralPath $uninstaller -ErrorAction Stop
+                if ($generated.Length -le 0 -or $generated.VersionInfo.FileVersion -ne "$version.0") {
+                    throw 'Generated uninstaller is empty or has the wrong version'
+                }
+                Write-Output "Verified uninstaller $($generated.VersionInfo.FileVersion) ($($generated.Length) bytes)"
+            } finally { Pop-Location }
+            Set-ReleaseSignature $uninstaller
+            $uninstallHash=(Get-FileHash -LiteralPath $uninstaller -Algorithm SHA256).Hash
+            Invoke-CheckedCommand 'go' @('build','-trimpath','-ldflags',"$hostFlags -X main.uninstallDigest=$uninstallHash",'-o',"$stage\SetupHost.exe",'.')
+            Set-ReleaseSignature "$stage\SetupHost.exe"
         }
     } finally {Pop-Location}
     Invoke-CheckedCommand 'makensis.exe' ($defines+@('PureTune.nsi'))

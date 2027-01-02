@@ -7,6 +7,8 @@ param(
     [ValidateSet("stable","beta")][string]$Channel="stable",
     [string]$MinVersion="1.2.13",
     [DateTimeOffset]$PublishedAt=[DateTimeOffset]::UtcNow,
+    [DateTimeOffset]$ExpiresAt=$PublishedAt.AddDays(7),
+    [string]$ForceMaxVersion,
     [switch]$Force
 )
 $ErrorActionPreference='Stop'
@@ -34,6 +36,14 @@ try {
         version=$version;channel=$Channel;publishedAt=$PublishedAt.ToUniversalTime().ToString("o");notes=$Notes
         installerUrl="https://github.com/$repo/releases/download/v$version/$($file.Name)"
         sha256=[Convert]::ToHexString($packageHash).ToLowerInvariant();size=$locked.Length;minVersion=$MinVersion;force=$Force.IsPresent
+    }
+    if ($Force) {
+        if ($ExpiresAt -le [DateTimeOffset]::UtcNow -or $ExpiresAt -le $PublishedAt -or $ExpiresAt -gt $PublishedAt.AddDays(30) -or
+            $ForceMaxVersion -notmatch '^\d{1,5}(\.\d{1,5}){2,3}$' -or [version]$ForceMaxVersion -lt [version]$version) {
+            throw 'Provide a valid -ForceMaxVersion and an expiry within 30 days of publication.'
+        }
+        $manifest.expiresAt=$ExpiresAt.ToUniversalTime().ToString("o")
+        $manifest.forceMaxVersion=$ForceMaxVersion
     }
     $json=[Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json))
     $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($json)).ToLowerInvariant()

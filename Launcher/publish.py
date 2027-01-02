@@ -74,7 +74,7 @@ def package(work, zig, normal, compat):
     subprocess.run([
         zig, "cc", "-target", "x86_64-windows-gnu", "-Os", "-s", "-municode",
         "-Wl,--subsystem,windows", "-Wall", "launcher.c", "launcher.res",
-        "-lbcrypt", "-lshell32", "-o", "PureTune.exe",
+        "-lshell32", "-o", "PureTune.exe",
     ], cwd=work, check=True)
     return work / "PureTune.exe"
 

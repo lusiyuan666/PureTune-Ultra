@@ -10,7 +10,8 @@ using System.Text.RegularExpressions;
 namespace CloudLitePlayer.Services;
 
 internal sealed record UpdateItem(string Version, string Channel, DateTimeOffset PublishedAt, string Notes,
-    string InstallerUrl, string Sha256, long Size, string MinVersion, bool Force);
+    string InstallerUrl, string Sha256, long Size, string MinVersion, bool Force,
+    DateTimeOffset? ExpiresAt = null, string? ForceMaxVersion = null);
 internal sealed record UpdateProof(string Sha256, string SignerSha256, string Signature);
 internal sealed record SignedFeed(byte[] Payload, byte[] Proof);
 internal sealed record UpdateOffer(UpdateItem Item, string Signer, SignedFeed Source)
@@ -101,8 +102,45 @@ internal sealed class UpdateFeed(HttpClient http)
             throw new UpdateError("安装包必须来自指定仓库的 HTTPS 发布页。");
     }
 
-    internal static bool Available(UpdateItem item, string current) =>
-        Number(item.Version) > Number(current) || (item.Force && Number(item.Version) < Number(current));
+    internal static bool Available(UpdateItem item, string current)
+    {
+        var installed = Number(current);
+        var offered = Number(item.Version);
+        if (offered >= installed) return offered > installed;
+        if (!item.Force || item.ExpiresAt is not { } expires || expires <= DateTimeOffset.UtcNow ||
+            expires <= item.PublishedAt || expires - item.PublishedAt > TimeSpan.FromDays(30) ||
+            string.IsNullOrEmpty(item.ForceMaxVersion)) return false;
+        return installed <= Number(item.ForceMaxVersion);
+    }
+
+    // Call only after signature verification. Do not update the watermark for an invalid rollback.
+    internal static void AcceptPublished(UpdateItem item, string current, string directory)
+    {
+        CheckFields(item, item.Channel);
+        bool rollback = item.Force && Number(item.Version) < Number(current);
+        if (rollback && !Available(item, current)) throw new UpdateError("此回退授权缺失、已过期或不适用于当前版本。");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "published-" + item.Channel);
+        using var lease = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        long last = 0;
+        try
+        {
+            if (!long.TryParse(File.ReadAllText(path), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out last) || last <= 0)
+                throw new UpdateError("无法确认更新清单的发布时间记录。");
+        }
+        catch (FileNotFoundException) { }
+        long ticks = item.PublishedAt.UtcTicks;
+        if (rollback && ticks < last) throw new UpdateError("此回退清单早于已验证的清单。");
+        if (ticks <= last) return;
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            File.Move(temp, path, true);
+        }
+        finally { File.Delete(temp); }
+    }
 
     private async Task<byte[]?> Read(string address, int limit, CancellationToken token, bool rawApi = false)
     {
@@ -293,6 +331,7 @@ internal sealed class UpdateFeed(HttpClient http)
             if (latest == null) throw new UpdateError("暂时无法获取版本信息，GitHub 可能已限流。");
             return new UpdateResult(latest, null);
         }
+        AcceptPublished(selected.Item, BuildInfo.Version, UpdateConfig.DirectoryPath);
         if (latest != null && Number(latest) > Number(selected.Item.Version) && !selected.Item.Force)
             return new UpdateResult(latest, null);
         if (selected.Signer == VersionOnly && Available(selected.Item, BuildInfo.Version))

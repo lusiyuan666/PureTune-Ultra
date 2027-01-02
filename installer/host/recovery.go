@@ -1,3 +1,5 @@
+//go:build !provision
+
 package main
 
 import (
@@ -65,7 +67,7 @@ func validID(s string) bool {
 	return len(s) == 32 && e == nil && s == strings.ToLower(s)
 }
 func lockInstance(dir string) (func(), error) {
-	h, err := windows.CreateMutex(nil, false, ptr("Global\\PureTune-Install-"+instanceKey(dir)))
+	h, err := windows.CreateMutex(nil, false, ptr("Local\\PureTune-Install-"+instanceKey(dir)))
 	if err != nil || h == 0 {
 		if h != 0 {
 			windows.CloseHandle(h)
@@ -175,7 +177,11 @@ func storeCatalog(d string, c catalog) error {
 		return e
 	}
 	if missing(root) {
-		if e := os.Mkdir(root, 0700); e != nil {
+		sid, err := ownerSID()
+		if err != nil {
+			return err
+		}
+		if e := privateDirectory(long(root), sid, "FA"); e != nil {
 			return e
 		}
 	}
@@ -263,6 +269,12 @@ func planBackup(d, base, data, from, to, id string, seq uint64) (*recoveryPlan, 
 			if e = checkCancel(); e != nil {
 				return e
 			}
+			if name == "Data" && equal(base, d) && !de.IsDir() {
+				switch strings.ToLower(de.Name()) {
+				case "session.json", "session.json.tmp", "qq_cookie.txt", "qq_cookie.txt.tmp", "qq_renewal.bin", "qq_renewal.dat":
+					return nil
+				}
+			}
 			skip, e := pruneTree(p, de, path)
 			if e != nil {
 				return e
@@ -336,7 +348,12 @@ func sumFile(name string, buf []byte, canCancel bool) (string, error) {
 
 func (m *recoveryPlan) materialize(stage string, advance func(int)) error {
 	if stage != "" {
-		if e := os.Mkdir(stage, 0700); e != nil {
+		// A same-volume move into the catalog can retain the staging DACL.
+		sid, err := ownerSID()
+		if err != nil {
+			return err
+		}
+		if e := privateDirectory(long(stage), sid, "FA"); e != nil {
 			return e
 		}
 	}
