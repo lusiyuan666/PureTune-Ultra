@@ -43,12 +43,15 @@ internal sealed class LocalGroup(string key, string name, string subtitle, strin
 
 internal static class LocalMusicCatalog
 {
-    private static readonly Regex Credits = new(@"\s*(?:[/、，;；]|,\s+|\s+&\s+|\s+(?:feat\.?|ft\.?)\s+)\s*",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Credits = new(@"[/、，;；]|,\s+|\s+(?:&|feat\.?|ft\.?)\s+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(200));
 
     public static string[] Artists(string text)
     {
-        var names = Credits.Split(text).Select(n => n.Trim()).Where(n => n.Length > 0)
+        string[] parts;
+        try { parts = Credits.Split(text); }
+        catch (RegexMatchTimeoutException) { return [text]; }
+        var names = parts.Select(n => n.Trim()).Where(n => n.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return names.Length == 0 ? ["未知艺术家"] : names;
     }

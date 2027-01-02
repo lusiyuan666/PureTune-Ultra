@@ -81,7 +81,9 @@ internal static class SessionChecks
                 Check(qq.LoginGeneration == login && qq.AccountId == "123", "no account switch");
                 Check(await qq.LoadProfileAsync() && transport.LastProfileTicket == "rotated" &&
                     transport.Renewals == 1, "next QQ request did not use the renewed ticket");
-                var raw = File.ReadAllText(Path.Combine(dir, "qq_cookie.txt"));
+                var cookieFile = Path.Combine(dir, "qq_cookie.txt");
+                var raw = LoginFile.Read(cookieFile, out bool wasPlaintext);
+                Check(!wasPlaintext && !File.ReadAllText(cookieFile).Contains("rotated"), "encrypted session");
                 Check(raw.Contains("rotated") && !raw.Contains("Fixture") &&
                     File.Exists(Path.Combine(dir, "qq_renewal.bin")), "rotate and protect");
             }

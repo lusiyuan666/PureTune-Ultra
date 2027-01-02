@@ -37,12 +37,19 @@ internal sealed partial class SongFileStore(string dataDirectory)
         return EnoughSpace(new DriveInfo(root).AvailableFreeSpace, bytes);
     }
 
+    internal static string LocalFolder(string folder)
+    {
+        if (!Path.IsPathFullyQualified(folder) || folder.StartsWith('\\') || folder.StartsWith('/'))
+            throw new IOException("请选择本机目录");
+        folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (folder.Length < 3 || !char.IsAsciiLetter(folder[0]) || folder[1] != ':' || folder[2] != '\\')
+            throw new IOException("请选择本机目录");
+        return folder;
+    }
+
     internal string DownloadFolder(string? selected)
     {
-        string folder = string.IsNullOrWhiteSpace(selected) ? DefaultFolder : selected;
-        if (!Path.IsPathFullyQualified(folder) || folder.StartsWith(@"\\", StringComparison.Ordinal))
-            throw new IOException("请选择本机下载目录");
-        folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        string folder = LocalFolder(string.IsNullOrWhiteSpace(selected) ? DefaultFolder : selected);
         if (folder.Equals(_cache, StringComparison.OrdinalIgnoreCase) ||
             folder.StartsWith(_cache + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new IOException("下载目录不能放在播放缓存内");

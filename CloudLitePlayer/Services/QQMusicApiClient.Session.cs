@@ -65,6 +65,10 @@ public sealed partial class QQMusicApiClient
         if (key.Length == 0) return;
         var first = new Cookie("qm_keyst", key, "/", ".qq.com");
         var second = new Cookie("qqmusic_key", key, "/", ".qq.com");
+        first.Secure = second.Secure = true;
+        var validated = new CookieContainer();
+        validated.Add(first);
+        validated.Add(second);
         foreach (Cookie c in _cookies.GetCookies(new Uri(MusicuUrl)))
             if (c.Name is "qm_keyst" or "qqmusic_key") c.Expired = true;
         _cookies.Add(first);

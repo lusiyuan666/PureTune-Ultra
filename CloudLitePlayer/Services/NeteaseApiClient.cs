@@ -148,10 +148,13 @@ public partial class NeteaseApiClient : IDisposable
         try
         {
             if (!File.Exists(_sessionFilePath)) return;
-            var values = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(_sessionFilePath));
+            var values = JsonSerializer.Deserialize<Dictionary<string, string>>(LoginFile.Read(_sessionFilePath, out var legacy));
             if (values == null) return;
+            var parsed = new CookieContainer();
             foreach (var entry in values)
-                if (!string.IsNullOrEmpty(entry.Value)) AddCookie(_cookies, entry.Key, entry.Value);
+                if (!string.IsNullOrEmpty(entry.Value)) AddCookie(parsed, entry.Key, entry.Value);
+            _cookies = parsed;
+            if (legacy) SaveSession();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or CookieException)
         {
@@ -168,11 +171,7 @@ public partial class NeteaseApiClient : IDisposable
             {
                 var values = new Dictionary<string, string>();
                 foreach (Cookie cookie in _cookies.GetCookies(new Uri(BaseUrl))) values[cookie.Name] = cookie.Value;
-                var directory = Path.GetDirectoryName(Path.GetFullPath(_sessionFilePath));
-                if (directory != null) Directory.CreateDirectory(directory);
-                var temporary = _sessionFilePath + ".tmp";
-                File.WriteAllText(temporary, JsonSerializer.Serialize(values));
-                File.Move(temporary, _sessionFilePath, overwrite: true);
+                LoginFile.Save(_sessionFilePath, JsonSerializer.Serialize(values));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
@@ -191,7 +190,7 @@ public partial class NeteaseApiClient : IDisposable
             ClearUrlCache();
             try
             {
-                if (_sessionFilePath != null && File.Exists(_sessionFilePath)) File.Delete(_sessionFilePath);
+                if (_sessionFilePath != null) LoginFile.Clear(_sessionFilePath);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
@@ -472,6 +471,13 @@ public partial class NeteaseApiClient : IDisposable
                 SaveSession();
             }
             return (803, "登录成功。");
+        }
+        catch (Exception ex) when (candidate?.Confirmed == true && !ct.IsCancellationRequested &&
+            ex is HttpRequestException or IOException or TimeoutException or OperationCanceledException)
+        {
+            lock (_sessionLock)
+                return ReferenceEquals(candidate, _qrCandidate) && candidate.IdentityGeneration == _identityGeneration
+                    ? (802, "已确认，正在重试获取账号资料。") : (800, "二维码已失效，请刷新。");
         }
         catch
         {

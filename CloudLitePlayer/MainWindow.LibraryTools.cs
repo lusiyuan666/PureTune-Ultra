@@ -31,7 +31,8 @@ public partial class MainWindow
             FileSystemWatcher? next = null;
             if (path.Length > 0)
             {
-                if (!Directory.Exists(path) || path.StartsWith(@"\\") || LocalMusicLibraryService.HasLinkedAncestor(path)
+                path = SongFileStore.LocalFolder(path);
+                if (!Directory.Exists(path) || LocalMusicLibraryService.HasLinkedAncestor(path)
                     || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException();
                 next = new(path) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size };
                 next.Created += ScheduleImport;

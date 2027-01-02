@@ -40,10 +40,14 @@ public static class LocalCacheService
     {
         lock (IoLock)
         {
-            string temp = path + ".tmp";
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllText(temp, json);
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(System.Text.Encoding.UTF8.GetBytes(json));
+                    stream.Flush(true);
+                }
                 File.Move(temp, path, overwrite: true);
             }
             finally { try { File.Delete(temp); } catch (IOException) { } }
@@ -92,11 +96,23 @@ public static class LocalCacheService
         OfflineArtwork.Restore(songs, PlaylistsDir, MusicSource.QQ, scopes.Qq, ct);
     }
 
+    internal static string PlaylistPath(string key)
+    {
+        if (key is not { Length: >= 1 and <= 128 } || !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            throw new InvalidDataException("无效的歌单缓存标识");
+        var root = Path.GetFullPath(PlaylistsDir);
+        var path = Path.GetFullPath(Path.Combine(root, key + ".json"));
+        if (Path.GetDirectoryName(path) != root || LocalMusicLibraryService.HasLinkedAncestor(path) ||
+            (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
+            throw new IOException("无效的歌单缓存路径");
+        return path;
+    }
+
     public static List<TrackItem>? LoadPlaylistTracks(string cacheKey)
     {
         try
         {
-            var path = Path.Combine(PlaylistsDir, $"{cacheKey}.json");
+            var path = PlaylistPath(cacheKey);
             if (!File.Exists(path))
                 return null;
             string json;
@@ -113,8 +129,8 @@ public static class LocalCacheService
     {
         try
         {
+            var path = PlaylistPath(cacheKey);
             Directory.CreateDirectory(PlaylistsDir);
-            var path = Path.Combine(PlaylistsDir, $"{cacheKey}.json");
             if (tracks.Any(t => t.IsImported)) throw new InvalidDataException("只允许缓存原平台歌单");
             WriteSnapshot(path, JsonSerializer.Serialize(tracks));
         }

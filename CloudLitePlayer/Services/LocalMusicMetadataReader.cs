@@ -305,12 +305,13 @@ internal static partial class LocalMusicMetadataReader
         offset += 4 + (int)vendorLength;
         if (offset + 4 > bytes.Length) return;
         uint count = U32(bytes, offset);
+        var artists = new StringBuilder(result.Artist);
         offset += 4;
         for (uint i = 0; i < count && offset + 4 <= bytes.Length; i++)
         {
             uint length = U32(bytes, offset);
             offset += 4;
-            if (length > bytes.Length - offset) return;
+            if (length > bytes.Length - offset) break;
             if (length > MaxCommentBytes && !picture) { offset += (int)length; continue; }
             string comment = Encoding.UTF8.GetString(bytes, offset, (int)length);
             offset += (int)length;
@@ -319,7 +320,12 @@ internal static partial class LocalMusicMetadataReader
             string key = comment[..equals], value = comment[(equals + 1)..].Trim();
             if (key.Equals("TITLE", StringComparison.OrdinalIgnoreCase)) result.Title = value;
             else if (key.Equals("ARTIST", StringComparison.OrdinalIgnoreCase))
-                result.Artist = string.IsNullOrEmpty(result.Artist) ? value : result.Artist + " / " + value;
+            {
+                int left = 4096 - artists.Length;
+                if (artists.Length > 0 && left > 3 && value.Length > 0) { artists.Append(" / "); left -= 3; }
+                else if (artists.Length > 0) continue;
+                artists.Append(value, 0, Math.Min(left, value.Length));
+            }
             else if (key.Equals("ALBUM", StringComparison.OrdinalIgnoreCase)) result.Album = value;
             else if (key.Equals("ALBUMARTIST", StringComparison.OrdinalIgnoreCase) || key.Equals("ALBUM ARTIST", StringComparison.OrdinalIgnoreCase)) result.AlbumArtist = value;
             else if (key.Equals("DATE", StringComparison.OrdinalIgnoreCase)) result.Date = value;
@@ -337,6 +343,7 @@ internal static partial class LocalMusicMetadataReader
                 catch (FormatException) { } // A corrupt artwork tag does not invalidate the audio.
             }
         }
+        result.Artist = artists.ToString();
     }
 
     private static LocalMusicMetadata ReadMpeg(FileStream stream, bool picture)

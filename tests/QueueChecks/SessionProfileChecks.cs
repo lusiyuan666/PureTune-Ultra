@@ -247,7 +247,7 @@ internal static class SessionProfileChecks
         check((await qq.PollWeChatQrLoginAsync()).Status == QqQrStatus.Success && qq.AccountId == "77889", "scan failed");
         check(!await qq.TryRefreshSessionAsync(true) && calls == 2 &&
             !File.Exists(Path.Combine(dir, "qq_renewal.bin")) &&
-            !File.ReadAllText(Path.Combine(dir, "qq_cookie.txt")).Contains("old"), "old credentials survived scan");
+            !LoginFile.Read(Path.Combine(dir, "qq_cookie.txt"), out _).Contains("old"), "old credentials survived scan");
         using (var restored = new QQMusicApiClient(reply, true, dir))
             check(restored.AccountId == "77889" && !await restored.TryRefreshSessionAsync(true) && calls == 2,
                 "old renewal restored on restart");

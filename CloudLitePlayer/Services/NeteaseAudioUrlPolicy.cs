@@ -33,7 +33,7 @@ public sealed class NeteaseAudioUrlPolicy : IDisposable
     // keep the strict, public-address-only contract unless explicitly configured.
     private readonly Func<Uri, Uri?>? _proxyFor;
     private readonly object _proxyLock = new();
-    private (Uri? Endpoint, HttpClient? Client) _relay;
+    private readonly Dictionary<Uri, HttpClient> _relays = new();
 
     public NeteaseAudioUrlPolicy() : this(
         async (host, ct) => await Dns.GetHostAddressesAsync(host, ct), ConnectSocketAsync, uri => HttpClient.DefaultProxy.GetProxy(uri)) { }
@@ -109,21 +109,26 @@ public sealed class NeteaseAudioUrlPolicy : IDisposable
     {
         lock (_proxyLock)
         {
-            if (_relay.Endpoint == endpoint && _relay.Client != null) return _relay.Client;
-            _relay.Client?.Dispose();
+            if (_relays.TryGetValue(endpoint, out var cached)) return cached;
             var client = new HttpClient(new SocketsHttpHandler
             {
                 UseCookies = false, AllowAutoRedirect = false, UseProxy = true,
                 Proxy = new WebProxy(endpoint), PooledConnectionLifetime = TimeSpan.FromMinutes(1)
             }) { Timeout = TimeSpan.FromSeconds(30) };
-            _relay = (endpoint, client);
+            // Dropping a cache reference must not cancel an active download.
+            if (_relays.Count >= 4) _relays.Remove(_relays.Keys.First());
+            _relays.Add(endpoint, client);
             return client;
         }
     }
 
     public void Dispose()
     {
-        lock (_proxyLock) _relay.Client?.Dispose();
+        lock (_proxyLock)
+        {
+            foreach (var client in _relays.Values) client.Dispose();
+            _relays.Clear();
+        }
     }
 
     internal static bool IsPublicAddress(IPAddress address)
@@ -179,7 +184,7 @@ public sealed class NeteaseAudioUrlPolicy : IDisposable
         throw new HttpRequestException("Audio connection failed.", failure);
     }
 
-    private static async ValueTask<Stream> ConnectSocketAsync(IPAddress address, int port, CancellationToken ct)
+    internal static async ValueTask<Stream> ConnectSocketAsync(IPAddress address, int port, CancellationToken ct)
     {
         var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try

@@ -57,6 +57,16 @@ internal static class PlaybackTempFileChecks
             Require(File.Exists(misleading) && File.Exists(unrelated) && File.Exists(locked) && !File.Exists(orphan),
                 "only stale, unlocked buffers in the dedicated folder should be removed");
 
+            using var sink = new MemoryStream();
+            using var bounded = new PlaybackTempFiles.LimitedOutput(sink, 8);
+            bounded.Write(new byte[3], 0, 3);
+            await bounded.WriteAsync(new byte[5]);
+            try
+            {
+                await bounded.WriteAsync(new byte[1]);
+                throw new InvalidOperationException("missing actual payload limit");
+            }
+            catch (InvalidDataException) { Require(sink.Length == 8, "over-limit chunk was written"); }
             using var tiny = new ByteArrayContent(new byte[100]);
             using var truncated = new ByteArrayContent(new byte[2048]);
             truncated.Headers.ContentLength = 8192;

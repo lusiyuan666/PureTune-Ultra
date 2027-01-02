@@ -16,6 +16,42 @@ internal sealed class PlaybackTempFiles(string tempRoot) : IDisposable
 
     private static bool Supports(string extension) => extension is ".mp3" or ".m4a" or ".ogg" or ".flac";
 
+    // HttpContent owns the input stream, which may be cached between calls.
+    internal sealed class LimitedOutput(Stream output, long remaining) : Stream
+    {
+        private void Reserve(int count)
+        {
+            if (count > remaining) throw new InvalidDataException("临时音频超过大小限制");
+            remaining -= count;
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Reserve(count);
+            output.Write(buffer, offset, count);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken token)
+            => WriteAsync(buffer.AsMemory(offset, count), token).AsTask();
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default)
+        {
+            token.ThrowIfCancellationRequested();
+            Reserve(buffer.Length);
+            return output.WriteAsync(buffer, token);
+        }
+
+        public override void Flush() => output.Flush();
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => output.Length;
+        public override long Position { get => output.Position; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
     internal async Task<string?> WriteAsync(HttpContent content, string extension, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -38,7 +74,11 @@ internal sealed class PlaybackTempFiles(string tempRoot) : IDisposable
                 FileShare.None, 65536, FileOptions.Asynchronous))
             {
                 created = true;
-                await content.CopyToAsync(stream, ct).ConfigureAwait(false);
+                const long limit = 512L * 1024 * 1024;
+                if (content.Headers.ContentLength > limit) return null;
+                using var bounded = new LimitedOutput(stream, limit);
+                try { await content.CopyToAsync(bounded, ct).ConfigureAwait(false); }
+                catch (InvalidDataException) { return null; }
                 ct.ThrowIfCancellationRequested();
                 if (stream.Length <= 1024 || (content.Headers.ContentLength is long expected && stream.Length != expected))
                     return null;

@@ -178,7 +178,7 @@ internal sealed class CacheTransfers(int intervalMs = 120)
             var lane = For(source);
             lane.Errors = Math.Min(lane.Errors + 1, 5);
             var now = Environment.TickCount64;
-            var wait = Math.Max(500 << lane.Errors, retry?.TotalMilliseconds ?? 0);
+            var wait = Math.Max(500 << lane.Errors, Math.Clamp(retry?.TotalMilliseconds ?? 0, 0, 60_000));
             lane.Next = Math.Max(lane.Next, now + (long)wait);
             lane.LimitedUntil = lane.Next + 10000;
             Wake();

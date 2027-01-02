@@ -48,13 +48,31 @@ public sealed class ImageCacheService : IDisposable
     private readonly object _lock = new();
 
     public ImageCacheService() : this(Path.Combine(AppPaths.DataDirectory, "covers"),
-        new ReadFallback(new SocketsHttpHandler
-        {
-            PooledConnectionLifetime = TimeSpan.FromMinutes(3),
-            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45),
-            MaxConnectionsPerServer = 6,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-        }, art: true)) { }
+        ImageHandler()) { }
+
+    private static SocketsHttpHandler ImageHandler()
+    {
+        var handler = QqMediaCheck.PublicHandler();
+        handler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45);
+        handler.MaxConnectionsPerServer = 6;
+        handler.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+        return handler;
+    }
+
+    private readonly CancellationTokenSource _shutdown = new();
+    private int _disposed;
+
+    internal static Uri? ArtworkUri(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+            !uri.IsDefaultPort || uri.UserInfo.Length != 0 || url.Contains('\\')) return null;
+        string host = uri.IdnHost;
+        if (host is not ("music.163.com" or "music.126.net") &&
+            !host.EndsWith(".music.126.net", StringComparison.Ordinal) &&
+            !host.EndsWith(".gtimg.cn", StringComparison.Ordinal) && !host.EndsWith(".qpic.cn", StringComparison.Ordinal) &&
+            !host.EndsWith(".qlogo.cn", StringComparison.Ordinal) && !host.EndsWith(".qq.com", StringComparison.Ordinal)) return null;
+        return uri.Scheme == "https" ? uri : new UriBuilder(uri) { Scheme = "https", Port = -1 }.Uri;
+    }
 
     internal ImageCacheService(string directory, HttpMessageHandler handler)
     {
@@ -240,6 +258,7 @@ public sealed class ImageCacheService : IDisposable
 
     private Task<BitmapImage?> GetSizedImageAsync(string sizedUrl, int decodeSize, CancellationToken ct)
     {
+        if (Volatile.Read(ref _disposed) != 0) return Task.FromResult<BitmapImage?>(null);
         var cacheKey = $"{sizedUrl}#{decodeSize}";
         var task = _inFlight.GetOrAdd(cacheKey, _ =>
             new Lazy<Task<BitmapImage?>>(() => Task.Run(() => FetchAndDecodeCoreAsync(sizedUrl, cacheKey, decodeSize)))).Value;
@@ -253,7 +272,7 @@ public sealed class ImageCacheService : IDisposable
             BitmapImage? bmp;
             if (LocalArtwork.IsLocal(sizedUrl))
             {
-                await _decodeGate.WaitAsync().ConfigureAwait(false);
+                await _decodeGate.WaitAsync(_shutdown.Token).ConfigureAwait(false);
                 try { bmp = DecodeLocal(sizedUrl, decodeSize); }
                 finally { _decodeGate.Release(); }
             }
@@ -262,7 +281,7 @@ public sealed class ImageCacheService : IDisposable
                 var path = Path.Combine(_diskCacheDir, $"{HashKey(cacheKey)}.jpg");
                 bmp = await ReadOrFetchAsync(sizedUrl, path, decodeSize).ConfigureAwait(false);
             }
-            if (bmp == null) return null;
+            if (bmp == null || _shutdown.IsCancellationRequested) return null;
 
             if (decodeSize > MaxDecodeSize)
                 return bmp;
@@ -332,8 +351,9 @@ public sealed class ImageCacheService : IDisposable
 
     private async Task<BitmapImage?> TryDecodeAsync(byte[] bytes, int size, CancellationToken ct = default)
     {
-        if (bytes.Length == 0) return null;
-        await _decodeGate.WaitAsync(ct).ConfigureAwait(false);
+        if (bytes.Length == 0 || _shutdown.IsCancellationRequested) return null;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+        await _decodeGate.WaitAsync(linked.Token).ConfigureAwait(false);
         try { return DecodeBitmap(bytes, size); }
         catch (Exception ex) when (ex is IOException or FormatException or NotSupportedException or
             ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
@@ -365,8 +385,23 @@ public sealed class ImageCacheService : IDisposable
         {
             try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4.5));
-                var data = await _http.GetByteArrayAsync(url, cts.Token).ConfigureAwait(false);
+                if (ArtworkUri(url) is not { } address || _shutdown.IsCancellationRequested) return null;
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+                cts.CancelAfter(TimeSpan.FromSeconds(4.5));
+                using var request = new HttpRequestMessage(HttpMethod.Get, address);
+                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+                const int maxBytes = 16 * 1024 * 1024;
+                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maxBytes) continue;
+                await using var input = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+                using var buffer = new MemoryStream();
+                byte[] chunk = new byte[32768];
+                int count;
+                while ((count = await input.ReadAsync(chunk, cts.Token).ConfigureAwait(false)) != 0)
+                {
+                    if (buffer.Length + count > maxBytes) return null;
+                    buffer.Write(chunk, 0, count);
+                }
+                var data = buffer.ToArray();
                 if (await TryDecodeAsync(data, size).ConfigureAwait(false) is not { } image) continue;
                 await SaveToDiskAsync(path, data).ConfigureAwait(false);
                 return image;
@@ -379,7 +414,7 @@ public sealed class ImageCacheService : IDisposable
     private static List<string> BuildCdnCandidates(string url)
     {
         var list = new List<string>(3) { url };
-        if (url.Contains(".music.126.net", StringComparison.OrdinalIgnoreCase))
+        if (ArtworkUri(url)?.IdnHost.EndsWith(".music.126.net", StringComparison.Ordinal) == true)
         {
             var alt1 = SwapCdnHost(url, "p1.music.126.net");
             var alt2 = SwapCdnHost(url, "p2.music.126.net");
@@ -521,7 +556,7 @@ public sealed class ImageCacheService : IDisposable
 
     private static string AppendResizeParam(string url, int size)
     {
-        if (url.Contains("music.126.net", StringComparison.OrdinalIgnoreCase))
+        if (ArtworkUri(url)?.IdnHost.EndsWith(".music.126.net", StringComparison.Ordinal) == true)
         {
             int idx = url.IndexOf("?param=", StringComparison.OrdinalIgnoreCase);
             if (idx >= 0) url = url[..idx];
@@ -592,7 +627,9 @@ public sealed class ImageCacheService : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _shutdown.Cancel();
         _http.Dispose();
-        _decodeGate.Dispose();
+        // Active workers still release the managed semaphore in their finally blocks.
     }
 }

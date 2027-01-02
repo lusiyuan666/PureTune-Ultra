@@ -15,12 +15,11 @@ internal static class BackgroundAudioBuffer
     internal static string Location => string.IsNullOrWhiteSpace(DirectoryOverride) ? AppPaths.AudioTempDirectory : DirectoryOverride;
     private const int MaxBytes = 128 * 1024 * 1024;
     private static readonly Lazy<HttpClient> QqAudio = new(() =>
-        new HttpClient(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false }));
+        new HttpClient(QqMediaCheck.PublicHandler()));
 
     internal static Func<CancellationToken, Task<FileStream?>>? Prepare(string url, NeteaseApiClient api)
     {
-        if (PlaybackPreparation.IsQqCdnUrl(url) && Uri.TryCreate(url, UriKind.Absolute, out var qq) &&
-            qq.IsDefaultPort && qq.UserInfo.Length == 0 && qq.Fragment.Length == 0)
+        if (QqMediaCheck.TryMediaUri(url, out var qq))
             return ct => TryOpenAsync(token => OpenQqAsync(qq, token), ct);
         if (NeteaseAudioUrlPolicy.TryGetTrustedUri(url, out var netease))
             return ct => TryOpenAsync(token => api.OpenAudioResponseAsync(netease, token), ct);

@@ -25,8 +25,9 @@ internal sealed class SongComments(QQMusicApiClient qq)
     {
         UseCookies = false, AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30)
-    }) { MaxResponseContentBufferSize = 2 * 1024 * 1024 };
+    }) { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
 
     internal async Task<SongCommentPage> ReadAsync(TrackItem song, int page, CancellationToken token)
     {

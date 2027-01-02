@@ -88,7 +88,7 @@ internal sealed class NcmAudioService : IDisposable
 
         using var source = OpenSource(path, asynchronous: true);
         Require(source.Length == stamp.Length, "The NCM source changed before decoding.");
-        Header header = ReadHeader(source);
+        Header header = ReadHeader(source, ct: token);
         token.ThrowIfCancellationRequested();
         Directory.CreateDirectory(_cacheDirectory);
         string name = Guid.NewGuid().ToString("N");
@@ -135,7 +135,7 @@ internal sealed class NcmAudioService : IDisposable
         FileShare.ReadWrite | FileShare.Delete, BufferSize,
         FileOptions.SequentialScan | (asynchronous ? FileOptions.Asynchronous : FileOptions.None));
 
-    private static Header ReadHeader(FileStream source, bool picture = false)
+    private static Header ReadHeader(FileStream source, bool picture = false, CancellationToken ct = default)
     {
         var magic = ReadBlock(source, 10);
         Require(magic.AsSpan(0, 8).SequenceEqual("CTENFDAM"u8), "Invalid NCM signature.");
@@ -166,7 +166,7 @@ internal sealed class NcmAudioService : IDisposable
             metadata.Picture = ReadBlock(source, (int)imageLength);
         source.Position = imageStart + coverCapacity; // The frame may reserve more bytes than the actual image occupies.
         long audioOffset = source.Position;
-        string extension = DetectExtension(source, audioOffset, mask);
+        string extension = DetectExtension(source, audioOffset, mask, ct);
         return new Header(audioOffset, mask, metadata, extension);
     }
 
@@ -243,7 +243,7 @@ internal sealed class NcmAudioService : IDisposable
         for (int i = 0; i < bytes.Length; i++) bytes[i] ^= mask[(int)((position + i) & 255)];
     }
 
-    private static string DetectExtension(FileStream source, long audioOffset, byte[] mask)
+    private static string DetectExtension(FileStream source, long audioOffset, byte[] mask, CancellationToken ct)
     {
         long length = source.Length - audioOffset;
         Require(length >= 4, "The NCM audio payload is missing or truncated.");
@@ -254,8 +254,11 @@ internal sealed class NcmAudioService : IDisposable
                 "The NCM FLAC header is truncated or invalid.");
             long offset = 4;
             bool last;
+            int blocks = 0;
             do
             {
+                ct.ThrowIfCancellationRequested();
+                Require(++blocks <= 128, "Too many FLAC metadata blocks.");
                 byte[] block = ReadAudio(source, audioOffset, mask, offset, 4);
                 last = (block[0] & 0x80) != 0;
                 int size = (block[1] << 16) | (block[2] << 8) | block[3];

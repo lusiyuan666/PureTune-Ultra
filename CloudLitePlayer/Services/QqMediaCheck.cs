@@ -11,10 +11,26 @@ internal static class QqMediaCheck
 {
     private const int Block = 32 * 1024;
     private const int MaxBytes = 256 * 1024 * 1024;
-    private static readonly HttpClient Transport = new(new HttpClientHandler
+    private static readonly HttpClient Transport = new(PublicHandler()) { Timeout = TimeSpan.FromSeconds(12) };
+
+    internal static SocketsHttpHandler PublicHandler() => new()
     {
-        AllowAutoRedirect = false, UseCookies = false
-    });
+        AllowAutoRedirect = false, UseCookies = false, UseProxy = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectCallback = async (context, ct) =>
+        {
+            var endpoint = context.DnsEndPoint;
+            var ips = await System.Net.Dns.GetHostAddressesAsync(endpoint.Host, ct).ConfigureAwait(false);
+            if (ips.Length == 0 || !ips.All(NeteaseAudioUrlPolicy.IsPublicAddress))
+                throw new HttpRequestException("媒体地址不可用");
+            foreach (var ip in ips)
+            {
+                try { return await NeteaseAudioUrlPolicy.ConnectSocketAsync(ip, endpoint.Port, ct).ConfigureAwait(false); }
+                catch (System.Net.Sockets.SocketException) { ct.ThrowIfCancellationRequested(); }
+            }
+            throw new HttpRequestException("媒体连接失败");
+        }
+    };
 
     internal static bool Supports(TrackItem song) =>
         song.Source == MusicSource.QQ && ValidId(song.ExternalId) &&
@@ -25,7 +41,16 @@ internal static class QqMediaCheck
     internal static bool TryAddress(string url, string fileId, [NotNullWhen(true)] out Uri? media)
     {
         media = null;
-        if (!ValidId(fileId) || !Uri.TryCreate(url, UriKind.Absolute, out var u) ||
+        if (!ValidId(fileId) || !TryMediaUri(url, out var u)) return false;
+        if (u.AbsolutePath != $"/C400{fileId}.m4a" && u.AbsolutePath != $"/M500{fileId}.mp3") return false;
+        media = u;
+        return true;
+    }
+
+    internal static bool TryMediaUri(string url, [NotNullWhen(true)] out Uri? media)
+    {
+        media = null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) ||
             u.Scheme is not ("http" or "https") || !u.IsDefaultPort || u.UserInfo.Length != 0 ||
             u.Fragment.Length != 0 || u.HostNameType != UriHostNameType.Dns || url.Contains('\\')) return false;
         var host = u.IdnHost;
@@ -33,7 +58,6 @@ internal static class QqMediaCheck
             host != "isure.stream.qqmusic.qq.com" && host != "ws.stream.qqmusic.qq.com" &&
             host != "dl.stream.qqmusic.qq.com" && host != "ws6.stream.qqmusic.qq.com" &&
             host != "isure6.stream.qqmusic.qq.com") return false;
-        if (u.AbsolutePath != $"/C400{fileId}.m4a" && u.AbsolutePath != $"/M500{fileId}.mp3") return false;
         media = u.Scheme == "https" ? u : new UriBuilder(u) { Scheme = "https", Port = -1 }.Uri;
         return true;
     }

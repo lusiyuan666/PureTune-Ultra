@@ -22,7 +22,9 @@ public sealed partial class QQMusicApiClient : IDisposable
     private string ProfilePath => Path.Combine(_sessionDirectory!, "qq_profile.json");
 
     private CookieContainer _cookies = new();
-    private HttpClient _http;
+    private readonly HttpClient _http;
+    private static readonly HttpClient MediaClient = new(QqMediaCheck.PublicHandler()) { Timeout = TimeSpan.FromSeconds(20) };
+    private HttpClient MediaTransport => _injectedHandler == null ? MediaClient : _http;
     private readonly HttpMessageHandler? _injectedHandler;
     private QQMusicApiClient? _qrCandidate;
     private bool _qrIsWeChat, _qrReady, _qrPolling;
@@ -70,7 +72,7 @@ public sealed partial class QQMusicApiClient : IDisposable
     public bool IsVip => _isVip && !NeedsLogin;
     internal bool IsSuperVip => IsVip && (VipLabel.Contains("超级", StringComparison.OrdinalIgnoreCase) ||
         VipLabel.Contains("黑钻", StringComparison.OrdinalIgnoreCase));
-    internal string AccountId => HasCookie && _uin != "0" ? _uin : "";
+    internal string AccountId { get { lock (_renewLock) return HasCookie && _uin != "0" ? _uin : ""; } }
     internal bool NeedsLogin { get; private set; }
     private long _loginGeneration;
     internal long LoginGeneration => Interlocked.Read(ref _loginGeneration);
@@ -135,7 +137,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         _sessionDirectory = sessionDirectory ?? (loadSavedState ? AppPaths.DataDirectory : null);
         _injectedHandler = handler;
         bool injected = handler != null;
-        _http = CreateSessionClient(_cookies, handler, disposeHandler);
+        _http = CreateSessionClient(handler, disposeHandler);
         _reportTransport = injected ? _http : ReportClient;
         // A late refresh must not auto-apply Set-Cookie to the active account.
         _renewHttp = injected ? _http : new HttpClient(new HttpClientHandler
@@ -150,12 +152,12 @@ public sealed partial class QQMusicApiClient : IDisposable
         }
     }
 
-    private static HttpClient CreateSessionClient(CookieContainer cookies, HttpMessageHandler? handler = null,
+    private static HttpClient CreateSessionClient(HttpMessageHandler? handler = null,
         bool disposeHandler = true)
     {
         var client = new HttpClient(handler ?? new ReadFallback(new HttpClientHandler
         {
-            CookieContainer = cookies,
+            UseCookies = false, AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.All
         }), handler == null || disposeHandler) { Timeout = TimeSpan.FromSeconds(20) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(
@@ -164,14 +166,38 @@ public sealed partial class QQMusicApiClient : IDisposable
         return client;
     }
 
-    // HttpClientHandler 在 await 恢复前已经处理 Set-Cookie。换号必须替换整个容器，
-    // 仅清空原容器仍会被上一账号迟到的响应改写。
-    private void ReplaceCookies(CookieContainer cookies)
+    // Swaps and request snapshots share _renewLock. No live handler owns a session.
+    private void ReplaceCookies(CookieContainer cookies) => _cookies = cookies;
+
+    private sealed record RequestSession(string Uin, int LoginType, string EncryptedUin, string Key,
+        string? OpenId, string Header);
+
+    private RequestSession Snapshot()
     {
-        var previous = _http;
-        if (_injectedHandler == null) _http = CreateSessionClient(cookies);
-        _cookies = cookies;
-        if (!ReferenceEquals(previous, _http)) previous.Dispose();
+        lock (_renewLock)
+            return new(_uin, _loginType, EncUin, MusicKey, ReadCookie("wxopenid", MusicuUrl),
+                _cookies.GetCookieHeader(new Uri(MusicuUrl)));
+    }
+
+    private async Task<HttpResponseMessage> SendSessionAsync(HttpRequestMessage request, CancellationToken ct,
+        bool login = false, RequestSession? session = null)
+    {
+        var uri = request.RequestUri!;
+        CookieContainer jar;
+        string header;
+        lock (_renewLock)
+        {
+            jar = _cookies;
+            header = session?.Header ?? jar.GetCookieHeader(uri);
+        }
+        if (header.Length > 0) request.Headers.Add("Cookie", header);
+        var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        // Only a private scan candidate may accept response cookies.
+        if (login && response.Headers.TryGetValues("Set-Cookie", out var values))
+            lock (_renewLock)
+                foreach (var value in values)
+                    try { jar.SetCookies(uri, value); } catch (CookieException) { }
+        return response;
     }
 
     // ---------- 账号资料 ----------
@@ -559,8 +585,18 @@ public sealed partial class QQMusicApiClient : IDisposable
         {
             if (!File.Exists(CookiePath))
                 return;
-            var raw = File.ReadAllText(CookiePath).Trim();
-            if (raw.Length > 0 && !ApplyCookieString(raw))
+            var raw = LoginFile.Read(CookiePath, out var legacy).Trim();
+            if (raw.Length == 0) return;
+            if (ApplyCookieString(raw))
+            {
+                if (legacy)
+                {
+                    RestoreRenewal();
+                    if (_renewal != null) SaveRenewal();
+                    PersistCookies(saveRenewal: false);
+                }
+            }
+            else
             {
                 ReplaceCookies(new CookieContainer());
                 _uin = "0";
@@ -595,8 +631,7 @@ public sealed partial class QQMusicApiClient : IDisposable
 
         try
         {
-            if (_sessionDirectory != null && File.Exists(CookiePath))
-                File.Delete(CookiePath);
+            if (_sessionDirectory != null) LoginFile.Clear(CookiePath);
         }
         catch { }
 
@@ -632,7 +667,8 @@ public sealed partial class QQMusicApiClient : IDisposable
 
             try
             {
-                _cookies.Add(new Cookie(name, value, "/", ".qq.com"));
+                if (name.Equals("p_skey", StringComparison.OrdinalIgnoreCase) || name.Equals("skey", StringComparison.OrdinalIgnoreCase)) continue;
+                _cookies.Add(new Cookie(name, value, "/", ".qq.com") { Secure = true });
             }
             catch
             {
@@ -765,7 +801,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         var url = string.Format(PtqrshowUrl, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + Random.Shared.Next(1000));
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Referrer = new Uri("https://xui.ptlogin2.qq.com/");
-        using var resp = await _http.SendAsync(req, ct);
+        using var resp = await SendSessionAsync(req, ct, login: true);
         if (!resp.IsSuccessStatusCode)
             return null;
 
@@ -792,7 +828,7 @@ public sealed partial class QQMusicApiClient : IDisposable
 
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Referrer = new Uri("https://xui.ptlogin2.qq.com/");
-        using var resp = await _http.SendAsync(req, ct);
+        using var resp = await SendSessionAsync(req, ct, login: true);
         var text = await resp.Content.ReadAsStringAsync(ct);
 
         var code = Extract(text, @"ptuiCB\('(\d+)'");
@@ -821,12 +857,21 @@ public sealed partial class QQMusicApiClient : IDisposable
     }
 
     /// <summary>扫码确认后的三步：check_sig 拿 p_skey → oauth2 authorize 拿 code → QQLogin 换音乐站票据。</summary>
+    internal static bool ValidLoginUri(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == "https" &&
+        uri.IsDefaultPort && uri.UserInfo.Length == 0 && uri.IdnHost is
+        "ssl.ptlogin2.qq.com" or "ptlogin2.graph.qq.com" or "graph.qq.com" or "ssl.ptlogin2.graph.qq.com" or "ptlogin2.qq.com";
+
     private async Task<bool> CompleteLoginAsync(string checkSigUrl, CancellationToken ct)
     {
-        // 1) check_sig：顺着 302 走完，收集 .qq.com 下的 p_skey / p_uin
-        using (var r1 = await _http.GetAsync(checkSigUrl, ct))
+        if (!Uri.TryCreate(checkSigUrl, UriKind.Absolute, out var next)) return false;
+        for (int hops = 0; ; hops++)
         {
-            _ = r1.StatusCode;
+            if (hops > 5 || !ValidLoginUri(next)) return false;
+            using var request = new HttpRequestMessage(HttpMethod.Get, next);
+            using var response = await SendSessionAsync(request, ct, login: true);
+            if (response.IsSuccessStatusCode) break;
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308) ||
+                response.Headers.Location is not { } redirect || !Uri.TryCreate(next, redirect, out next)) return false;
         }
 
         var pSkey = ReadCookie("p_skey", "https://graph.qq.com")
@@ -841,19 +886,6 @@ public sealed partial class QQMusicApiClient : IDisposable
                                ?? _uin);
 
         // 2) authorize：必须拿到 302 里的 code（关掉自动跳转才读得到 Location）
-        using var noRedirect = _injectedHandler != null ? new HttpClient(_injectedHandler, disposeHandler: false)
-            : new HttpClient(new HttpClientHandler
-        {
-            CookieContainer = _cookies,
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.All
-        })
-        {
-            Timeout = TimeSpan.FromSeconds(20)
-        };
-        noRedirect.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-
         var form = new List<KeyValuePair<string, string>>
         {
             new("response_type", "code"),
@@ -876,7 +908,7 @@ public sealed partial class QQMusicApiClient : IDisposable
             Content = new FormUrlEncodedContent(form)
         };
         authReq.Headers.Referrer = new Uri("https://graph.qq.com/");
-        using var authResp = await noRedirect.SendAsync(authReq, ct);
+        using var authResp = await SendSessionAsync(authReq, ct, login: true);
 
         var location = authResp.Headers.Location?.ToString() ?? string.Empty;
         var code = Extract(location, @"code=([0-9A-Za-z]+)");
@@ -896,7 +928,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         };
 
         long beforeLogin = LoginGeneration;
-        using (var doc = await PostJsonAsync(body, ct))
+        using (var doc = await PostJsonAsync(body, ct, login: true))
         {
             if (!doc.RootElement.TryGetProperty("req_1", out var req1) ||
                 !req1.TryGetProperty("code", out var codeEl) ||
@@ -1021,7 +1053,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         };
 
         long beforeLogin = LoginGeneration;
-        using var doc = await PostJsonAsync(body, ct);
+        using var doc = await PostJsonAsync(body, ct, login: true);
         if (!TryPath(doc.RootElement, out var req1, "req_1") || req1.ValueKind != JsonValueKind.Object ||
             !req1.TryGetProperty("code", out var code) || code.ValueKind != JsonValueKind.Number ||
             !code.TryGetInt32(out var status) || status != 0) return false;
@@ -1077,12 +1109,12 @@ public sealed partial class QQMusicApiClient : IDisposable
     }
 
     /// <summary>把内存里的音乐站 Cookie 序列化落盘，下次启动直接复用。</summary>
-    private void PersistCookies()
+    private void PersistCookies(bool saveRenewal = true)
     {
         if (_sessionDirectory == null) return;
         var parts = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var host in new[] { "https://u.y.qq.com", "https://y.qq.com", "https://graph.qq.com" })
+        foreach (var host in new[] { "https://u.y.qq.com", "https://y.qq.com" })
         {
             CookieCollection jar;
             try { jar = _cookies.GetCookies(new Uri(host)); }
@@ -1090,6 +1122,7 @@ public sealed partial class QQMusicApiClient : IDisposable
 
             foreach (Cookie c in jar)
             {
+                if (c.Name.Equals("p_skey", StringComparison.OrdinalIgnoreCase) || c.Name.Equals("skey", StringComparison.OrdinalIgnoreCase)) continue;
                 if (c.Name is "refresh_key" or "refresh_token" or "psrf_qqrefresh_token") continue;
                 if (string.IsNullOrEmpty(c.Value) || !seen.Add(c.Name))
                     continue;
@@ -1102,10 +1135,8 @@ public sealed partial class QQMusicApiClient : IDisposable
 
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(CookiePath)!);
-            File.WriteAllText(CookiePath + ".tmp", string.Join("; ", parts));
-            File.Move(CookiePath + ".tmp", CookiePath, true);
-            SaveRenewal();
+            LoginFile.Save(CookiePath, string.Join("; ", parts));
+            if (saveRenewal) SaveRenewal();
         }
         catch { }
     }
@@ -1160,7 +1191,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         var sbUrl = $"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key={Uri.EscapeDataString(keyword.Trim())}&format=json";
         using var sbReq = new HttpRequestMessage(HttpMethod.Get, sbUrl);
         sbReq.Headers.Referrer = new Uri("https://y.qq.com/");
-        using var sbResp = await _http.SendAsync(sbReq, ct);
+        using var sbResp = await SendSessionAsync(sbReq, ct);
         sbResp.EnsureSuccessStatusCode();
         var sbJson = await sbResp.Content.ReadAsStringAsync(ct);
 
@@ -1271,7 +1302,7 @@ public sealed partial class QQMusicApiClient : IDisposable
             var sbUrl = $"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key={Uri.EscapeDataString(keyword.Trim())}&format=json";
             using var req = new HttpRequestMessage(HttpMethod.Get, sbUrl);
             req.Headers.Referrer = new Uri("https://y.qq.com/");
-            using var resp = await _http.SendAsync(req, ct);
+            using var resp = await SendSessionAsync(req, ct);
             if (resp.IsSuccessStatusCode)
             {
                 var json = await resp.Content.ReadAsStringAsync(ct);
@@ -1390,7 +1421,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                 var url = $"https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={Uri.EscapeDataString(songMid)}&format=json&nobase64=0";
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
                 req.Headers.Referrer = new Uri("https://y.qq.com/");
-                using var resp = await _http.SendAsync(req, ct);
+                using var resp = await SendSessionAsync(req, ct);
                 if (resp.IsSuccessStatusCode)
                 {
                     using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
@@ -1772,15 +1803,15 @@ public sealed partial class QQMusicApiClient : IDisposable
             AudioQuality.Spatial => "臻品全景声未通过多声道音源校验",
             _ => "音频文件未通过高解析度校验"
         };
-        if (!PlaybackPreparation.IsQqCdnUrl(url)) return "无法确认音源地址";
+        if (!QqMediaCheck.TryMediaUri(url, out var address)) return "无法确认音源地址";
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
         probe.CancelAfter(TimeSpan.FromSeconds(6));
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var request = new HttpRequestMessage(HttpMethod.Get, address);
             request.Headers.Referrer = new Uri("https://y.qq.com/");
             request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 41);
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, probe.Token);
+            using var response = await MediaTransport.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, probe.Token);
             if (response.StatusCode == HttpStatusCode.NotFound) return "QQ 当前音源文件不可用（404）";
             if (!response.IsSuccessStatusCode) return $"QQ 音源请求失败（{(int)response.StatusCode}）";
             await using var stream = await response.Content.ReadAsStreamAsync(probe.Token);
@@ -1816,12 +1847,13 @@ public sealed partial class QQMusicApiClient : IDisposable
     {
         try
         {
+            var session = Snapshot();
             var param = new Dictionary<string, object?>
             {
                 ["guid"] = "10000",
                 ["songmid"] = new[] { songMid },
                 ["songtype"] = new[] { 0 },
-                ["uin"] = HasCookie ? _uin : "0",
+                ["uin"] = session.Key.Length > 0 ? session.Uin : "0",
                 ["loginflag"] = 1,
                 ["platform"] = "20"
             };
@@ -1835,7 +1867,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                 {
                     ["comm"] = new Dictionary<string, object?>
                     {
-                        ["uin"] = HasCookie ? _uin : "0",
+                        ["uin"] = session.Key.Length > 0 ? session.Uin : "0",
                         ["format"] = "json",
                         ["ct"] = 24,
                         ["cv"] = 0
@@ -1847,12 +1879,12 @@ public sealed partial class QQMusicApiClient : IDisposable
                         ["param"] = param
                     }
                 };
-                doc = await PostJsonAsync(webPayload, ct);
+                doc = await PostJsonAsync(webPayload, ct, session);
             }
             else
             {
                 // 使用安卓登录信封（带 authst / tmeAppID / tmeLoginType），确保服务端正确识别已购数字专辑与会员权益
-                doc = await PostAndroidAsync("vkey.GetVkeyServer", "CgiGetVkey", param, ct);
+                doc = await PostAndroidAsync("vkey.GetVkeyServer", "CgiGetVkey", param, ct, session);
             }
 
             using (doc)
@@ -1895,7 +1927,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                         if (purl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                             purl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                         {
-                            return (purl, result);
+                            return (QqMediaCheck.TryMediaUri(purl, out var address) ? address.AbsoluteUri : null, result);
                         }
 
                         var sip = string.Empty;
@@ -1918,7 +1950,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                         if (string.IsNullOrEmpty(sip))
                             sip = "https://dl.stream.qqmusic.qq.com/";
 
-                        return (sip + purl, result);
+                        return (QqMediaCheck.TryMediaUri(sip + purl, out var combined) ? combined.AbsoluteUri : null, result);
                     }
                 }
 
@@ -1937,7 +1969,7 @@ public sealed partial class QQMusicApiClient : IDisposable
     }
 
     /// <summary>
-    /// 使用 QQ 音乐专用 HttpClient（带 y.qq.com Referer 与 QQ Cookie）下载音频到临时文件，
+    /// 使用 QQ 音乐专用 HttpClient（仅带 y.qq.com Referer，不发送 Cookie）下载音频到临时文件，
     /// 避免走网易云 HttpClient（带 music.163.com Referer）被 QQ 音乐 CDN 403 拦截。
     /// </summary>
     public async Task<string?> DownloadAudioToTempFileAsync(string url, long songId, CancellationToken ct = default)
@@ -1949,14 +1981,10 @@ public sealed partial class QQMusicApiClient : IDisposable
             else if (url.Contains(".ogg", StringComparison.OrdinalIgnoreCase)) ext = ".ogg";
             else if (url.Contains(".m4a", StringComparison.OrdinalIgnoreCase)) ext = ".m4a";
 
-            // 构造候选地址：原地址 + http/https 协议切换 + 备用 QQ CDN 节点，避免单节点 TLS/403 导致免费曲缓冲失败
-            var urls = new List<string> { url };
-            if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                urls.Add("http://" + url.Substring(8));
-            else if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-                urls.Add("https://" + url.Substring(7));
-
-            if (Uri.TryCreate(url, UriKind.Absolute, out var parsed) && !string.IsNullOrEmpty(parsed.PathAndQuery))
+            // 构造候选地址：HTTPS 原地址 + 备用 QQ CDN 节点，避免单节点 TLS/403 导致免费曲缓冲失败
+            if (!QqMediaCheck.TryMediaUri(url, out var parsed)) return null;
+            var urls = new List<string> { parsed.AbsoluteUri };
+            if (!string.IsNullOrEmpty(parsed.PathAndQuery))
             {
                 var mirror = "https://ws.stream.qqmusic.qq.com" + parsed.PathAndQuery;
                 if (!urls.Contains(mirror, StringComparer.OrdinalIgnoreCase))
@@ -1969,7 +1997,7 @@ public sealed partial class QQMusicApiClient : IDisposable
                 {
                     using var req = new HttpRequestMessage(HttpMethod.Get, candidateUrl);
                     req.Headers.Referrer = new Uri("https://y.qq.com/");
-                    using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                    using var resp = await MediaTransport.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
                     if (!resp.IsSuccessStatusCode)
                     {
                         DiagnosticLogger.Info("QQDownload", $"HTTP {(int)resp.StatusCode} for {candidateUrl.Split('?')[0]}");
@@ -2007,7 +2035,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         ?? _uin;
 
     /// <summary>安卓身份信封：歌单/收藏/取直链类接口用这套 comm（微信登录时自动附带 openid）。</summary>
-    private Dictionary<string, object?> AndroidEnvelope(string module, string method, object param)
+    private Dictionary<string, object?> AndroidEnvelope(string module, string method, object param, RequestSession session)
     {
         var comm = new Dictionary<string, object?>
         {
@@ -2016,15 +2044,13 @@ public sealed partial class QQMusicApiClient : IDisposable
             ["v"] = 14090008,
             ["chid"] = "10003505",
             ["tmeAppID"] = "qqmusic",
-            ["qq"] = _uin,
-            ["uin"] = _uin,
-            ["authst"] = ReadCookie("qm_keyst", "https://u.y.qq.com")
-                          ?? ReadCookie("qqmusic_key", "https://u.y.qq.com")
-                          ?? string.Empty,
-            ["tmeLoginType"] = _loginType,
+            ["qq"] = session.Uin,
+            ["uin"] = session.Uin,
+            ["authst"] = session.Key,
+            ["tmeLoginType"] = session.LoginType,
             ["format"] = "json"
         };
-        var openId = ReadCookie("wxopenid", "https://u.y.qq.com");
+        var openId = session.OpenId;
         if (!string.IsNullOrEmpty(openId))
             comm["openid"] = openId;
 
@@ -2040,12 +2066,13 @@ public sealed partial class QQMusicApiClient : IDisposable
         };
     }
 
-    private async Task<JsonDocument> PostAndroidAsync(string module, string method, object param, CancellationToken ct)
+    private async Task<JsonDocument> PostAndroidAsync(string module, string method, object param, CancellationToken ct, RequestSession? session = null)
     {
-        if (!HasCookie)
+        session ??= Snapshot();
+        if (session.Key.Length == 0)
             throw new InvalidOperationException("QQ 音乐需要先扫码登录");
 
-        return await PostJsonAsync(AndroidEnvelope(module, method, param), ct);
+        return await PostJsonAsync(AndroidEnvelope(module, method, param, session), ct, session);
     }
 
     /// <summary>拉"我喜欢" + 自建歌单 + 收藏的他人歌单（只要列表，不含歌曲）。</summary>
@@ -2065,8 +2092,9 @@ public sealed partial class QQMusicApiClient : IDisposable
 
         try
         {
+            var session = Snapshot();
             using var doc = await PostAndroidAsync("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin",
-                new { uin = _uin }, ct);
+                new { uin = session.Uin }, ct, session);
             if (!Current()) return [];
 
             if (requireComplete && (!Succeeded(doc.RootElement) ||
@@ -2124,11 +2152,12 @@ public sealed partial class QQMusicApiClient : IDisposable
         if (!Current()) return [];
         try
         {
+            var favSession = Snapshot();
             var seen = new HashSet<long>();
             for (int offset = 0; ; offset += 100)
             {
                 using var doc = await PostAndroidAsync("music.musicasset.PlaylistFavRead", "CgiGetPlaylistFavInfo",
-                    new { uin = EncUin, offset, size = 100 }, ct);
+                    new { uin = favSession.EncryptedUin, offset, size = 100 }, ct, favSession);
 
                 if (requireComplete && (!Succeeded(doc.RootElement) ||
                     !TryField(doc.RootElement, out var favorites, "req_1", "data", "v_list") || favorites.ValueKind != JsonValueKind.Array))
@@ -2183,6 +2212,7 @@ public sealed partial class QQMusicApiClient : IDisposable
     {
         bool liked = string.Equals(externalId, "liked", StringComparison.OrdinalIgnoreCase);
         long disstid = liked ? 0 : long.TryParse(externalId, out var d) ? d : 0;
+        var session = Snapshot();
 
         var param = new Dictionary<string, object?>
         {
@@ -2193,7 +2223,7 @@ public sealed partial class QQMusicApiClient : IDisposable
             ["song_num"] = PageSize,
             ["userinfo"] = true,
             ["orderlist"] = true,
-            ["enc_host_uin"] = EncUin
+            ["enc_host_uin"] = session.EncryptedUin
         };
 
         // 歌单是分页的：一页最多 100 首，一直翻到 total_song_num 为止，
@@ -2207,7 +2237,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         {
             param["song_begin"] = begin;
 
-            using var doc = await PostAndroidAsync("music.srfDissInfo.DissInfo", "CgiGetDiss", param, ct);
+            using var doc = await PostAndroidAsync("music.srfDissInfo.DissInfo", "CgiGetDiss", param, ct, session);
 
             int code = GetInt(doc.RootElement, "req_1", "code");
             if (code != 0)
@@ -2266,6 +2296,7 @@ public sealed partial class QQMusicApiClient : IDisposable
         {
             bool liked = string.Equals(externalId, "liked", StringComparison.OrdinalIgnoreCase);
             long disstid = liked ? 0 : long.TryParse(externalId, out var d) ? d : 0;
+            var session = Snapshot();
             var param = new Dictionary<string, object?>
             {
                 ["disstid"] = disstid,
@@ -2275,9 +2306,9 @@ public sealed partial class QQMusicApiClient : IDisposable
                 ["song_num"] = 3,
                 ["userinfo"] = false,
                 ["orderlist"] = true,
-                ["enc_host_uin"] = EncUin
+                ["enc_host_uin"] = session.EncryptedUin
             };
-            using var doc = await PostAndroidAsync("music.srfDissInfo.DissInfo", "CgiGetDiss", param, ct);
+            using var doc = await PostAndroidAsync("music.srfDissInfo.DissInfo", "CgiGetDiss", param, ct, session);
             if (GetInt(doc.RootElement, "req_1", "code") != 0)
                 return null;
 
@@ -2437,27 +2468,25 @@ public sealed partial class QQMusicApiClient : IDisposable
     // ---------- 首页推荐 / 新歌 / 漫游 / 榜单（匿名即可用） ----------
 
     /// <summary>公开位信封：匿名也能调；已登录时自动带上票据，拿到的是个性化内容。</summary>
-    private Dictionary<string, object?> PublicEnvelope(string module, string method, object param)
+    private Dictionary<string, object?> PublicEnvelope(string module, string method, object param, RequestSession session)
     {
         var comm = new Dictionary<string, object?>
         {
             ["format"] = "json"
         };
 
-        if (HasCookie)
+        if (session.Key.Length > 0)
         {
             comm["ct"] = 11;
             comm["cv"] = 14090008;
             comm["v"] = 14090008;
             comm["chid"] = "10003505";
             comm["tmeAppID"] = "qqmusic";
-            comm["qq"] = _uin;
-            comm["uin"] = _uin;
-            comm["authst"] = ReadCookie("qm_keyst", "https://u.y.qq.com")
-                              ?? ReadCookie("qqmusic_key", "https://u.y.qq.com")
-                              ?? string.Empty;
-            comm["tmeLoginType"] = _loginType;
-            var openId = ReadCookie("wxopenid", "https://u.y.qq.com");
+            comm["qq"] = session.Uin;
+            comm["uin"] = session.Uin;
+            comm["authst"] = session.Key;
+            comm["tmeLoginType"] = session.LoginType;
+            var openId = session.OpenId;
             if (!string.IsNullOrEmpty(openId))
                 comm["openid"] = openId;
         }
@@ -2480,7 +2509,10 @@ public sealed partial class QQMusicApiClient : IDisposable
     }
 
     private Task<JsonDocument> PostPublicAsync(string module, string method, object param, CancellationToken ct)
-        => PostJsonAsync(PublicEnvelope(module, method, param), ct);
+    {
+        var session = Snapshot();
+        return PostJsonAsync(PublicEnvelope(module, method, param, session), ct, session);
+    }
 
     /// <summary>Web 公开信封（ct=24, cv=0）：部分 musichall 接口（如歌手专辑、专辑歌曲）在带安卓登录信封时会返回 104403，必须走 Web 公开信封。</summary>
     private Task<JsonDocument> PostWebPublicAsync(string module, string method, object param, CancellationToken ct)
@@ -2834,8 +2866,9 @@ public sealed partial class QQMusicApiClient : IDisposable
         if (!HasCookie) return result;
         try
         {
+            var session = Snapshot();
             using var doc = await PostAndroidAsync("music.musicasset.AlbumFavRead", "GetAlbumFavInfo",
-                new { uin = EncUin, offset = 0, size = limit }, ct);
+                new { uin = session.EncryptedUin, offset = 0, size = limit }, ct, session);
 
             foreach (var al in Children(doc.RootElement, "req_1", "data", "v_list"))
             {
@@ -3015,15 +3048,16 @@ public sealed partial class QQMusicApiClient : IDisposable
         if (report.StartedAt <= 0) return false;
         var item = new { id = id.ToString(System.Globalization.CultureInfo.InvariantCulture),
             type = 2, lastTime = report.StartedAt, listenCnt = 1, auxillaryID = target.Mid };
+        var session = Snapshot();
         var body = AndroidEnvelope("music.musicasset.PlayRecentlyWrite", "ReportPlayRecentlyInfo",
-            new { data = new[] { item } });
+            new { data = new[] { item } }, session);
         using var request = new HttpRequestMessage(HttpMethod.Post, MusicuUrl)
         {
             Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
         };
         request.Headers.Referrer = new Uri("https://y.qq.com/");
         request.Headers.UserAgent.ParseAdd(_http.DefaultRequestHeaders.UserAgent.ToString());
-        var cookies = _cookies.GetCookieHeader(new Uri(MusicuUrl));
+        var cookies = session.Header;
         if (string.IsNullOrEmpty(cookies) || target != CaptureListenTarget(target.Id, target.Mid)) return false;
         request.Headers.Add("Cookie", cookies);
         ct.ThrowIfCancellationRequested();
@@ -3141,11 +3175,12 @@ public sealed partial class QQMusicApiClient : IDisposable
         return long.TryParse(GetString(el, name), out var parsed) ? parsed : 0;
     }
 
-    private async Task<JsonDocument> PostJsonAsync(object body, CancellationToken ct)
+    private async Task<JsonDocument> PostJsonAsync(object body, CancellationToken ct, RequestSession? session = null, bool login = false)
     {
         var json = JsonSerializer.Serialize(body);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var resp = await _http.PostAsync(MusicuUrl, content, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, MusicuUrl) { Content = content };
+        using var resp = await SendSessionAsync(request, ct, login, session);
         resp.EnsureSuccessStatusCode();
         var text = await resp.Content.ReadAsStringAsync(ct);
         return JsonDocument.Parse(text);

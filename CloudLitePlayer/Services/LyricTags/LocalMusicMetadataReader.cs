@@ -674,7 +674,8 @@ internal static class LocalMusicMetadataReader
     {
         if (depth > 8) return;
         long pos = start;
-        while (pos + 8 <= end)
+        int objects = 0;
+        while (end - pos >= 8 && objects++ < 4096)
         {
             var hdr = ReadAt(stream, pos, 8);
             ulong size = Be32(hdr, 0);
@@ -690,7 +691,7 @@ internal static class LocalMusicMetadataReader
                 size = (ulong)(end - pos);
             }
 
-            if (size < (ulong)headerLen || pos + (long)size > end)
+            if (size < (ulong)headerLen || size > (ulong)(end - pos))
                 break;
 
             long boxEnd = pos + (long)size;
@@ -945,11 +946,12 @@ internal static class LocalMusicMetadataReader
         long pos = 30;
         long end = (long)totalSize;
 
-        while (pos + 24 <= end)
+        int objects = 0;
+        while (end - pos >= 24 && objects++ < 4096)
         {
             var oh = ReadAt(stream, pos, 24);
             ulong objSize = BinaryPrimitives.ReadUInt64LittleEndian(oh.AsSpan(16, 8));
-            if (objSize < 24 || pos + (long)objSize > end) break;
+            if (objSize < 24 || objSize > (ulong)(end - pos)) break;
             int bodyLen = (int)(objSize - 24);
 
             if (oh.AsSpan(0, 16).SequenceEqual(AsfContentDescGuid) && bodyLen >= 10 && bodyLen <= MaxCommentBytes)
