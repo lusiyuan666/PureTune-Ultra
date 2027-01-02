@@ -1,10 +1,10 @@
-<a href="https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.8"><img src="docs/screenshots/ultra-1278.svg" width="100%" alt="PureTune Ultra 12.7.8 · 1.4.2 U1，Windows 跨平台歌单与十段均衡器"></a>
+<a href="https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10"><img src="docs/screenshots/ultra-12710.svg" width="100%" alt="PureTune Ultra 12.7.10 · 1.4.2 U2，Windows 跨平台歌单与十段均衡器"></a>
 
 # PureTune Ultra
 
 **把 QQ 音乐、网易云音乐和本地歌曲排在一起听。** 选几张歌单，先看哪些歌重复，再合并到本机。原歌单留在各自的平台上。换到耳机或音箱，播放器会记住为这个输出设备调好的均衡器、响度平衡和空间音效。
 
-[**下载 12.7.8 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.8/PureTune-12.7.8-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.8)　·　[完整图集](docs/Gallery.md)　·　[升级与数据](#升级与数据)　·　[相比原版](#相比原版)
+[**下载 12.7.10 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.10/PureTune-12.7.10-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10)　·　[完整图集](docs/Gallery.md)　·　[升级与数据](#升级与数据)　·　[相比原版](#相比原版)
 
 基于 [i-han9 的 PureTune](https://github.com/i-han9/PureTune) 独立开发，由 [@lusiyuan666](https://github.com/lusiyuan666) 维护。适用于 Windows 10 1809 及以上版本和 Windows 11。
 
@@ -25,7 +25,7 @@
 
 <a href="docs/screenshots/ultra-lyrics.png?raw=true"><img src="docs/screenshots/preview/lyrics.jpg" width="100%" alt="《晴天》演示画面，左侧为封面、Hi-Res 音质和播放控制，右侧为逐字高亮示例"></a>
 
-**沉浸歌词**　点击播放栏封面进入，按 `F11` 切换全屏。当前行逐渐变清晰，未唱到的字和前后两行使用相同的底色。歌词版本不对时，点「匹配歌词」换一个版本，歌曲从当前位置继续播放。
+**沉浸歌词**　点击播放栏封面进入，按 `F11` 切换全屏。当前行逐渐变清晰，未唱到的字和前后两行使用相同的底色。歌词版本不对时，在「歌词选项」中点「匹配歌词」换一个版本，歌曲从当前位置继续播放。
 
 <table>
 <tr>
@@ -41,14 +41,16 @@
 
 ## 更新说明
 
-**12.7.8 · 2027 年 1 月 2 日**　[完整更新日志](CHANGELOG.md) · [所有版本](https://github.com/lusiyuan666/PureTune-Ultra/releases)
+**12.7.10 · 2027 年 1 月 2 日**　[完整更新日志](CHANGELOG.md) · [所有版本](https://github.com/lusiyuan666/PureTune-Ultra/releases)
 
-本版界面显示 **1.4.2 · U1**，安装包和自动更新沿用 Ultra 的 **12.7.8** 版本号。
+本版界面显示 **1.4.2 · U2**，Windows 安装包和自动更新使用 **12.7.10**。
 
-- **响度平衡与 EQ**　打开「偏好设置 → 播放与音质 → 音效与均衡器」，可启用智能响度平衡、十段均衡器和空间音效。设置按输出设备保存，首次使用默认关闭。
-- **本地歌词**　支持音频文件内嵌歌词、双语和增强 LRC，兼容 UTF-8、UTF-16 和 GB18030。可在歌曲同目录或 Lyrics、lrc 子目录查找同名歌词，手动匹配优先。
-- **多歌单合并导入**　在本机歌单中点「合并导入」，可选多个网易云、QQ 音乐和本机歌单，或粘贴歌单链接、数字 ID。先预览新增和重复数量，再确认导入。合并结果保存在本机，不改动云端原歌单。
-- **歌单封面**　可用歌曲封面自动拼图，也可选择自定义封面，随时切回自动生成。
+- **桌面歌词**　开启后默认在游戏和其他全屏窗口中保持显示。锁定或鼠标穿透时，将鼠标停在歌词上约一秒即可看到解锁按钮。部分独占全屏游戏仍会限制桌面叠加显示。
+- **歌词与播放控制**　顶栏集中管理歌词选项，喜欢、评论和桌面歌词保留独立入口。点「＋」可下载歌曲、添加到歌单或切换封面律动。移除了迷你播放窗口。
+- **歌曲定位与封面**　改进跨歌单定位和封面回退，减少列表有图、播放栏或歌词页空白的情况。
+- **播放稳定性**　修复切歌、拖动进度和退出时的音频资源竞争，改善输出设备切换、音效处理和队列恢复。
+- **登录与本机数据**　使用 Windows 当前用户保护登录文件，兼容旧登录态迁移。加强图片、媒体请求和本地文件解析检查，修复快照和本机歌单并发写入问题。
+- **安装与更新**　校验安装组件、启动路径和更新清单。新建托管恢复点不再收录登录凭据，恢复后可能需要重新登录。已有恢复点保持原样。
 
 ### 游戏里怎么看歌词
 
@@ -57,12 +59,12 @@
 <table>
 <tr>
 <td valign="top" width="33%"><a href="docs/screenshots/ultra-desktop.jpg?raw=true"><img src="docs/screenshots/preview/desktop.jpg" width="100%" alt="布局"></a><br><b>布局</b><br>六种布局可选，长句可跟随进度。</td>
-<td valign="top" width="33%"><a href="docs/screenshots/ultra-visibility.jpg?raw=true"><img src="docs/screenshots/preview/visibility.jpg" width="100%" alt="显隐"></a><br><b>显隐</b><br>游戏与其他全屏窗口分别控制。</td>
+<td valign="top" width="33%"><a href="docs/screenshots/ultra-visibility.jpg?raw=true"><img src="docs/screenshots/preview/visibility.jpg" width="100%" alt="显隐"></a><br><b>显隐</b><br>全屏自动置顶，可选临时移到副屏。</td>
 <td valign="top" width="33%"><a href="docs/screenshots/ultra-game.jpg?raw=true"><img src="docs/screenshots/preview/game.jpg" width="100%" alt="游戏静态"></a><br><b>游戏静态</b><br>换回普通布局，原有动效随之恢复。</td>
 </tr>
 </table>
 
-> **全屏时看不到歌词？** 普通布局下先在「显隐」里检查两个显示开关。未识别的无边框游戏按其他全屏窗口处理。部分独占全屏游戏会绕过桌面合成，单屏建议改用无边框全屏，双屏可开启「全屏时临时将歌词移到另一块屏幕」。
+> **全屏时看不到歌词？** 请先确认播放栏的桌面歌词已打开。进入全屏时会自动置顶并穿透鼠标，切出后恢复。部分独占全屏游戏会绕过桌面合成，单屏建议改用无边框全屏，双屏可开启「全屏时临时将歌词移到另一块屏幕」。
 
 [查看桌面逐字、HDR、液态玻璃与缓存设置的高清图](docs/Gallery.md)
 

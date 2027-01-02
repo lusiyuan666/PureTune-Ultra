@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 630" width="1600" height="630" role="img" aria-labelledby="name info">
+<title id="name">PureTune Ultra · 12.7.10</title>
+<desc id="info">Windows 桌面音乐播放器，跨平台歌单、响度平衡与十段均衡器。右侧为 EQ 示意。</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2=".6"><stop stop-color="#121527"/><stop offset=".5" stop-color="#281b39"/><stop offset="1" stop-color="#332654"/></linearGradient>
+  <radialGradient id="pink"><stop stop-color="#ff674b"/><stop offset=".48" stop-color="#e82063" stop-opacity=".78"/><stop offset="1" stop-color="#ed1455" stop-opacity="0"/></radialGradient>
+  <radialGradient id="blue"><stop stop-color="#8076ff"/><stop offset="1" stop-color="#4231cc" stop-opacity="0"/></radialGradient>
+  <linearGradient id="wave"><stop stop-color="#ff628d"/><stop offset=".57" stop-color="#ffb9a8"/><stop offset="1" stop-color="#99c8ff"/></linearGradient>
+  <linearGradient id="plate" x2=".85" y2="1"><stop stop-color="#fff" stop-opacity=".17"/><stop offset=".5" stop-color="#ffe0ff" stop-opacity=".055"/><stop offset="1" stop-color="#fff" stop-opacity=".14"/></linearGradient>
+  <linearGradient id="rim" x2=".85" y2="1"><stop stop-color="white" stop-opacity=".62"/><stop offset=".6" stop-color="white" stop-opacity=".16"/><stop offset="1" stop-color="white" stop-opacity=".44"/></linearGradient>
+  <linearGradient id="rod" x2="0" y2="1"><stop stop-color="#ffb4a3"/><stop offset="1" stop-color="#ff5278"/></linearGradient>
+  <linearGradient id="brand" x2=".42" y2="1"><stop stop-color="#ff5866"/><stop offset="1" stop-color="#fa2049"/></linearGradient>
+  <clipPath id="frame"><rect width="1600" height="630" rx="36"/></clipPath>
+</defs>
+<g clip-path="url(#frame)" font-family="Segoe UI, Helvetica Neue, Arial, Microsoft YaHei, PingFang SC, sans-serif" fill="white">
+<rect width="1600" height="630" fill="url(#bg)"/>
+<g transform="translate(0 0)">
+<ellipse cx="1530" cy="142" rx="720" ry="660" fill="url(#blue)"/>
+<ellipse cx="682" cy="715" rx="790" ry="510" fill="url(#pink)" opacity=".89"/>
+<ellipse cx="930" cy="75" rx="595" ry="412" fill="url(#pink)" opacity=".46"/>
+<g fill="none" stroke="url(#wave)" stroke-width="1.25">
+<path opacity="0.085" d="M-60 406 C 330 776 590 676 827 270 S 1278 245 1680 51"/>
+<path opacity="0.090" d="M-60 411 C 330 772 590 669 827 278 S 1278 256 1680 59"/>
+<path opacity="0.095" d="M-60 416 C 330 768 590 662 827 286 S 1278 267 1680 67"/>
+<path opacity="0.100" d="M-60 421 C 330 764 590 655 827 294 S 1278 278 1680 75"/>
+<path opacity="0.105" d="M-60 426 C 330 760 590 648 827 302 S 1278 289 1680 83"/>
+<path opacity="0.110" d="M-60 431 C 330 756 590 641 827 310 S 1278 300 1680 91"/>
+<path opacity="0.115" d="M-60 436 C 330 752 590 634 827 318 S 1278 311 1680 99"/>
+<path opacity="0.120" d="M-60 441 C 330 748 590 627 827 326 S 1278 322 1680 107"/>
+<path opacity="0.125" d="M-60 446 C 330 744 590 620 827 334 S 1278 333 1680 115"/>
+<path opacity="0.130" d="M-60 451 C 330 740 590 613 827 342 S 1278 344 1680 123"/>
+<path opacity="0.135" d="M-60 456 C 330 736 590 606 827 350 S 1278 355 1680 131"/>
+<path opacity="0.140" d="M-60 461 C 330 732 590 599 827 358 S 1278 366 1680 139"/>
+<path opacity="0.145" d="M-60 466 C 330 728 590 592 827 366 S 1278 377 1680 147"/>
+<path opacity="0.150" d="M-60 471 C 330 724 590 585 827 374 S 1278 388 1680 155"/>
+<path opacity="0.155" d="M-60 476 C 330 720 590 578 827 382 S 1278 399 1680 163"/>
+<path opacity="0.160" d="M-60 481 C 330 716 590 571 827 390 S 1278 410 1680 171"/>
+<path opacity="0.165" d="M-60 486 C 330 712 590 564 827 398 S 1278 421 1680 179"/>
+<path opacity="0.170" d="M-60 491 C 330 708 590 557 827 406 S 1278 432 1680 187"/>
+<path opacity="0.175" d="M-60 496 C 330 704 590 550 827 414 S 1278 443 1680 195"/>
+<path opacity="0.180" d="M-60 501 C 330 700 590 543 827 422 S 1278 454 1680 203"/>
+<path opacity="0.185" d="M-60 506 C 330 696 590 536 827 430 S 1278 465 1680 211"/>
+<path opacity="0.190" d="M-60 511 C 330 692 590 529 827 438 S 1278 476 1680 219"/>
+<path opacity="0.195" d="M-60 516 C 330 688 590 522 827 446 S 1278 487 1680 227"/>
+<path opacity="0.200" d="M-60 521 C 330 684 590 515 827 454 S 1278 498 1680 235"/>
+<path opacity="0.205" d="M-60 526 C 330 680 590 508 827 462 S 1278 509 1680 243"/>
+<path opacity="0.210" d="M-60 531 C 330 676 590 501 827 470 S 1278 520 1680 251"/>
+<path opacity="0.215" d="M-60 536 C 330 672 590 494 827 478 S 1278 531 1680 259"/>
+<path opacity="0.220" d="M-60 541 C 330 668 590 487 827 486 S 1278 542 1680 267"/>
+<path opacity="0.225" d="M-60 546 C 330 664 590 480 827 494 S 1278 553 1680 275"/>
+<path opacity="0.230" d="M-60 551 C 330 660 590 473 827 502 S 1278 564 1680 283"/>
+<path opacity="0.235" d="M-60 556 C 330 656 590 466 827 510 S 1278 575 1680 291"/>
+<path opacity="0.240" d="M-60 561 C 330 652 590 459 827 518 S 1278 586 1680 299"/>
+<path opacity="0.245" d="M-60 566 C 330 648 590 452 827 526 S 1278 597 1680 307"/>
+<path opacity="0.250" d="M-60 571 C 330 644 590 445 827 534 S 1278 608 1680 315"/>
+<path opacity="0.255" d="M-60 576 C 330 640 590 438 827 542 S 1278 619 1680 323"/>
+<path opacity="0.260" d="M-60 581 C 330 636 590 431 827 550 S 1278 630 1680 331"/>
+<path opacity="0.265" d="M-60 586 C 330 632 590 424 827 558 S 1278 641 1680 339"/>
+<path opacity="0.270" d="M-60 591 C 330 628 590 417 827 566 S 1278 652 1680 347"/>
+<path opacity="0.275" d="M-60 596 C 330 624 590 410 827 574 S 1278 663 1680 355"/>
+<path opacity="0.280" d="M-60 601 C 330 620 590 403 827 582 S 1278 674 1680 363"/>
+<path opacity="0.285" d="M-60 606 C 330 616 590 396 827 590 S 1278 685 1680 371"/>
+<path opacity="0.290" d="M-60 611 C 330 612 590 389 827 598 S 1278 696 1680 379"/>
+<path opacity="0.295" d="M-60 616 C 330 608 590 382 827 606 S 1278 707 1680 387"/>
+</g>
+<g transform="translate(92 112)">
+  <rect width="96" height="96" rx="27" fill="url(#brand)"/>
+  <path d="M24 43V54 M36 34V63 M48 24V73 M60 37V60 M72 42V55" stroke="white" stroke-width="7" stroke-linecap="round" fill="none"/>
+</g>
+<text x="215" y="157" font-size="28" letter-spacing="4.8" font-weight="600">WINDOWS</text>
+<text x="215" y="192" font-size="24" letter-spacing="2" fill="#f1dce9">12.7.10　/　1.4.2 · U2</text>
+<text x="86" y="333" font-size="96" letter-spacing="-4" font-weight="700">PureTune <tspan font-weight="350" fill="#ffbcca">Ultra</tspan></text>
+<text x="96" y="419" fill="#fff5f7" font-size="38" font-weight="500" letter-spacing="1">跨平台歌单，按设备调音</text>
+<text x="97" y="495" font-size="24" fill="#ffedf5" letter-spacing="1">QQ 音乐　 /　 网易云音乐　 /　 本地音乐</text>
+<rect x="849" y="98" width="678" height="434" rx="44" fill="#100e24" opacity=".56"/>
+<rect x="849" y="98" width="678" height="434" rx="44" fill="url(#plate)" stroke="url(#rim)" stroke-width="2"/>
+<text x="904" y="173" font-size="30" font-weight="600" letter-spacing="1">十段均衡器</text>
+<text x="1465" y="171" text-anchor="end" font-size="19" letter-spacing="3" fill="#fff" opacity=".86">EQUALIZER</text>
+<g fill="#fff5ff" font-size="19" font-weight="500">
+<g transform="translate(918 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="254" width="6" height="172" rx="3" fill="url(#rod)"/><circle cy="254" r="13" fill="#fff"/><circle cy="254" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">31</text></g>
+<g transform="translate(978 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="281" width="6" height="145" rx="3" fill="url(#rod)"/><circle cy="281" r="13" fill="#fff"/><circle cy="281" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">62</text></g>
+<g transform="translate(1038 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="319" width="6" height="107" rx="3" fill="url(#rod)"/><circle cy="319" r="13" fill="#fff"/><circle cy="319" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">125</text></g>
+<g transform="translate(1098 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="341" width="6" height="85" rx="3" fill="url(#rod)"/><circle cy="341" r="13" fill="#fff"/><circle cy="341" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">250</text></g>
+<g transform="translate(1158 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="317" width="6" height="109" rx="3" fill="url(#rod)"/><circle cy="317" r="13" fill="#fff"/><circle cy="317" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">500</text></g>
+<g transform="translate(1218 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="295" width="6" height="131" rx="3" fill="url(#rod)"/><circle cy="295" r="13" fill="#fff"/><circle cy="295" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">1K</text></g>
+<g transform="translate(1278 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="270" width="6" height="156" rx="3" fill="url(#rod)"/><circle cy="270" r="13" fill="#fff"/><circle cy="270" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">2K</text></g>
+<g transform="translate(1338 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="285" width="6" height="141" rx="3" fill="url(#rod)"/><circle cy="285" r="13" fill="#fff"/><circle cy="285" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">4K</text></g>
+<g transform="translate(1398 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="317" width="6" height="109" rx="3" fill="url(#rod)"/><circle cy="317" r="13" fill="#fff"/><circle cy="317" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">8K</text></g>
+<g transform="translate(1458 0)"><rect y="224" x="-3" width="6" height="202" rx="3" fill="#ffffff" opacity=".19"/><rect x="-3" y="297" width="6" height="129" rx="3" fill="url(#rod)"/><circle cy="297" r="13" fill="#fff"/><circle cy="297" r="6" fill="#ff7474"/><text x="0" y="467" text-anchor="middle">16K</text></g>
+</g>
+</g>
+</g>
+</svg>
