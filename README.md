@@ -1,10 +1,25 @@
+<a href="https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.8"><img src="docs/screenshots/ultra-1278.svg" width="100%" alt="PureTune Ultra 12.7.8 · 1.4.2 U1，Windows 跨平台歌单与十段均衡器"></a>
+
 # PureTune Ultra
 
-**一张歌单，三个来源。** 把 QQ 音乐、网易云音乐和本地文件排在一起听。在现有歌单里补上另一平台的歌，手机上的原歌单保持不变。也可以直接新建本机歌单。
+**把 QQ 音乐、网易云音乐和本地歌曲排在一起听。** 选几张歌单，先看哪些歌重复，再合并到本机。原歌单留在各自的平台上。换到耳机或音箱，播放器会记住为这个输出设备调好的均衡器、响度平衡和空间音效。
 
-[**下载 12.7.8 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.8/PureTune-12.7.8-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.8)　·　[相比原版](#相比原版)　·　[完整图集](docs/Gallery.md)　·　[更新说明](#更新说明)　·　[升级与数据](#升级与数据)
+[**下载 12.7.8 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.8/PureTune-12.7.8-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.8)　·　[完整图集](docs/Gallery.md)　·　[升级与数据](#升级与数据)　·　[相比原版](#相比原版)
 
 基于 [i-han9 的 PureTune](https://github.com/i-han9/PureTune) 独立开发，由 [@lusiyuan666](https://github.com/lusiyuan666) 维护。适用于 Windows 10 1809 及以上版本和 Windows 11。
+
+## 这版可以这样用
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 换歌时少调几次音量 | 在「偏好设置 → 播放与音质 → 音效与均衡器」打开智能响度平衡。十段 EQ 支持预设和自定义，每段可调 ±12 dB。 |
+| 把几张歌单合成一张 | 进入本机歌单，点「合并导入」。选好来源后预览新增和重复数量，再确认导入。 |
+| 给本地歌曲配上歌词 | 将同名 LRC 放在歌曲旁边，或放入 Lyrics、lrc 子目录。也能读取内嵌歌词，支持双语与逐字显示。 |
+| 工作或游戏时看歌词 | 在主窗口右上角打开迷你播放，或在播放栏打开桌面歌词。六种桌面布局可单独设置，游戏静态模式支持原位换句。 |
+
+<a href="docs/screenshots/ultra-effects-1278.png?raw=true"><img src="docs/screenshots/ultra-effects-1278.png" width="100%" alt="音效与均衡器实机界面，展示智能响度平衡、空间音效和十段 EQ"></a>
+
+<sub>12.7.8 实机界面，左下角显示 1.4.2 · U1。图中音效开关已关闭，保留了自定义曲线。首次使用默认关闭音效。</sub>
 
 ## 界面预览
 
@@ -22,7 +37,7 @@
 
 图中「耳机里的夏天」在 QQ 音乐里有 **10 首**。加上本机保存的 **4 首**其他来源的歌曲，Ultra 可连播 **14 首**。点「仅看跨平台」就能找到这 4 首。
 
-<sub>以上为 12.7.5 界面，示例曲目为周杰伦《晴天》。昵称、歌单、评论、播放状态与歌词文字均用于演示。点击预览可查看原图。</sub>
+<sub>本节沿用 12.7.5 演示图，示例曲目为周杰伦《晴天》。昵称、歌单、评论、播放状态与歌词文字均用于演示。点击预览可查看原图。</sub>
 
 ## 更新说明
 
