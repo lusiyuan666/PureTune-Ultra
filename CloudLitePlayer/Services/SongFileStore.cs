@@ -121,7 +121,12 @@ internal sealed partial class SongFileStore(string dataDirectory)
     // Only files with our generated names in the private cache can be evicted.
     // Turning caching off or lowering its limit must never behave like an explicit clear.
     internal SongCacheUsage MeasureCache() => ScanCache(clear: false);
-    internal SongCacheUsage ClearCache() => ScanCache(clear: true);
+    internal SongCacheUsage ClearCache()
+    {
+        _singleCommit.Wait();
+        try { return ScanCache(clear: true); }
+        finally { _singleCommit.Release(); }
+    }
 
     private SongCacheUsage ScanCache(bool clear)
     {
@@ -191,16 +196,42 @@ internal sealed partial class SongFileStore(string dataDirectory)
         {
             Span<byte> head = stackalloc byte[12];
             input.ReadExactly(head);
-            if (extension switch
+            if (!MatchesHeader(head, extension)) return false;
+        }
+        return DecodeAudio(path, extension, expected);
+    }
+
+    internal static bool MatchesHeader(ReadOnlySpan<byte> head, string extension) => head.Length >= 12 && !(extension switch
             {
                 ".m4a" => !head[4..8].SequenceEqual("ftyp"u8),
                 ".mp3" => !head[..3].SequenceEqual("ID3"u8) && !(head[0] == 0xff && (head[1] & 0xe0) == 0xe0),
+                ".flac" => !head[..4].SequenceEqual("fLaC"u8),
+                ".ogg" => !head[..4].SequenceEqual("OggS"u8),
                 _ => true
-            }) return false;
-        }
-        // The same decode-only BASS device used for playback, never an output device.
+            });
+
+    private static readonly object ValidationPluginLock = new();
+    private static bool DecodeAudio(string path, string extension, long expected)
+    {
         if (!Bass.Init(0, 44100, DeviceInitFlags.Default) && Bass.LastError != Errors.Already) return false;
         Bass.CurrentDevice = 0;
+        if (extension is not (".flac" or ".ogg")) return CheckDuration(path, expected);
+        lock (ValidationPluginLock)
+        {
+            // BASS reports Already when the playback engine owns the plugin.
+            int plugin = extension switch
+            {
+                ".flac" => BassGaplessEngine.LoadDecoder("bassflac.dll"),
+                ".ogg" => BassGaplessEngine.LoadDecoder("bassopus.dll"),
+                _ => 0
+            };
+            try { return CheckDuration(path, expected); }
+            finally { if (plugin != 0) Bass.PluginFree(plugin); }
+        }
+    }
+
+    private static bool CheckDuration(string path, long expected)
+    {
         int handle = Bass.CreateStream(path, 0, 0, BassFlags.Decode | BassFlags.Prescan);
         if (handle == 0) return false;
         try
@@ -241,7 +272,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
         if (cache && commitGate == null) CheckCapacity(asset.Bytes, limitMb);
         if (cache && !RoomForCache(asset.Bytes)) throw new IOException("缓存盘需要保留 1 GB 可用空间");
         string tmp = Path.Combine(folder, Prefix + Guid.NewGuid().ToString("N") + PartExtension);
-        bool created = false, commitHeld = false;
+        bool created = false, commitHeld = false, singleHeld = false;
         try
         {
             string digest;
@@ -288,13 +319,14 @@ internal sealed partial class SongFileStore(string dataDirectory)
                 throw new InvalidDataException("音频无法读取或时长不完整");
             // Transfer and validation can overlap. Publish the final pair only while
             // pruning/clearing is excluded, then release before the next download.
-            if (cache) commitGate ??= _singleCommit;
-            if (commitGate != null)
+            if (commitGate != null && commitGate != _singleCommit)
             {
                 await commitGate.WaitAsync(ct).ConfigureAwait(false);
                 commitHeld = true;
                 CheckCurrent();
             }
+            await _singleCommit.WaitAsync(ct).ConfigureAwait(false);
+            singleHeld = true;
             string title = cache ? Prefix + CacheKey(song, owner) + "-" + digest : FileTitle(song);
             for (int i = 1; i <= 100; i++)
             {
@@ -340,6 +372,7 @@ internal sealed partial class SongFileStore(string dataDirectory)
         }
         finally
         {
+            if (singleHeld) _singleCommit.Release();
             if (commitHeld) commitGate!.Release();
             if (created) TryDelete(tmp);
         }

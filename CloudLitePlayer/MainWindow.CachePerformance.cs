@@ -115,12 +115,15 @@ public partial class MainWindow
         int Unavailable, bool Stopped, IReadOnlyList<TrackItem> Retry, string Reasons)
     {
         internal static CacheReport From(FreeSnapshotRun r) => new(r.Source, r.Total, r.Completed,
-            r.Existing, r.Full + r.Failed, r.Unavailable, r.WasCancelled, r.Progress.FailedSongs,
+            r.Existing, r.Full + r.Failed, r.Unavailable, r.WasCancelled, r.Progress.Snapshot().FailedSongs,
             (r.Full > 0 ? " · 空间不足" : "") + (r.Unavailable > 0 ? FreeSnapshotUnavailableDetail(r) : ""));
-        internal static CacheReport Public(MusicSource source, int count, CacheRun state, bool stopped) =>
-            new(source, count, state.Done.GetValueOrDefault(source), state.Hits.GetValueOrDefault(source),
+        internal static CacheReport Public(MusicSource source, int count, CacheRun run, bool stopped)
+        {
+            var state = run.Snapshot();
+            return new(source, count, state.Done.GetValueOrDefault(source), state.Hits.GetValueOrDefault(source),
                 state.Failures.GetValueOrDefault(source), state.NotAvailable.GetValueOrDefault(source), stopped,
                 state.FailedSongs.Where(t => t.Source == source).ToList(), "");
+        }
     }
     private IEnumerable<CacheRun> ActiveCacheControls()
     {
@@ -164,7 +167,7 @@ public partial class MainWindow
         CacheActivity.Visibility = Visibility.Visible;
         var reports = _cacheReports.Values.Concat(_publicReports.Values).Concat(live.Select(CacheReport.From)).ToList();
         if (_publicBatch != null && _publicRun != null)
-            foreach (var item in _publicRun.Totals)
+            foreach (var item in _publicRun.Snapshot().Totals)
                 reports.Add(CacheReport.Public(item.Key, item.Value, _publicRun, false));
         int total = reports.Sum(x => x.Count), done = reports.Sum(x => x.Done);
         int failed = reports.Sum(x => x.Failed), unavailable = reports.Sum(x => x.Unavailable);

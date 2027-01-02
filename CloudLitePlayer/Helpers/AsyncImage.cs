@@ -272,6 +272,8 @@ public static class AsyncImage
         try
         {
             var bmp = await CacheService.GetImageAsync(url, size, cts.Token);
+            if (cts.IsCancellationRequested || GetUrl(img) != url) return;
+            if (_suspended) { Defer(img); return; }
             if (!cts.IsCancellationRequested && bmp != null && GetUrl(img) == url && (int)img.GetValue(Requested) == size)
             {
                 EnqueueCommit(img, url, size, bmp);

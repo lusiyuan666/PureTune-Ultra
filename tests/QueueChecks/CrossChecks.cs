@@ -359,8 +359,14 @@ internal static class CrossChecks
                 Must(reset.NativeOrder.Length == 0 && reset.Rows.Single().Song.Id == 888, "reset keeps imports");
                 var broken = Path.Combine(folder,new string('A',64)+".json");
                 await File.WriteAllTextAsync(broken,"broken");
+                var alternative = file + ".other";
+                try { Must((await store.ExportAsync(alternative, scope, () => true)).Lists == 3, "foreign damaged file isolated"); }
+                finally { File.Delete(alternative); }
+                var ownBytes = File.ReadAllBytes(legacy);
+                await File.WriteAllTextAsync(legacy,"broken");
                 try { await store.ExportAsync(file, scope, () => true); throw new Exception("damaged source allowed"); }
                 catch(JsonException) { }
+                finally { File.WriteAllBytes(legacy, ownBytes); }
                 Must(saved==File.ReadAllText(file),"backup preserved");
                 File.Delete(broken);
             }

@@ -826,16 +826,16 @@ public partial class MainWindow
                     {
                         case FreeSnapshotSaveStatus.Added: run.Added++; _cacheTransfers.Saved(run.Progress, saved.Bytes); break;
                         case FreeSnapshotSaveStatus.Existing: run.Existing++; break;
-                        default: run.Full++; run.Progress.FailedSongs.Add(song); break;
+                        default: run.Full++; run.Progress.RecordFailure(song); break;
                     }
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (OperationCanceledException) when (!Current()) { run.Stop.Cancel(); return; }
-            catch (OperationCanceledException) { run.Failed++; run.Progress.FailedSongs.Add(song); NoteCacheIssue(song, SongAccessIssue.Network); }
+            catch (OperationCanceledException) { run.Failed++; run.Progress.RecordFailure(song); NoteCacheIssue(song, SongAccessIssue.Network); }
             catch (InvalidDataException)
             {
-                run.Failed++; run.Progress.FailedSongs.Add(song);
+                run.Failed++; run.Progress.RecordFailure(song);
                 if (Current()) NoteCacheIssue(song, SongAccessIssue.Invalid);
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException or
@@ -850,7 +850,7 @@ public partial class MainWindow
                     _ => SongAccessIssue.Unknown
                 });
                 DiagnosticLogger.Warn("FreeSnapshot", $"Capture failed for {song.Source}: {ex.GetType().Name}");
-                run.Failed++; run.Progress.FailedSongs.Add(song);
+                run.Failed++; run.Progress.RecordFailure(song);
             }
             finally
             {

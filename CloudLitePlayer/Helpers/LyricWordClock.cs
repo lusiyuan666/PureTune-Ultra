@@ -9,11 +9,11 @@ public sealed class LyricWordClock
 {
     // One mutable colour source for every resting row and every unsung gradient stop.
     public SolidColorBrush RestingBrush { get; } = new(Color.FromRgb(155,155,155));
-    internal GradientStop RestingStop { get; } = new(Color.FromRgb(155,155,155), 1);
     internal void SetRestingInk(Color color)
     {
         if (RestingBrush.Color == color) return;
-        RestingStop.Color = RestingBrush.Color = color;
+        RestingBrush.Color = color;
+        _target?.UpdateRestingStops(color);
     }
 
     internal static double ResolveSpeed(double? percent, int oldIndex) =>

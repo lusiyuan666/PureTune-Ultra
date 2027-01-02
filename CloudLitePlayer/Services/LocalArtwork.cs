@@ -30,8 +30,9 @@ internal static class LocalArtwork
 
     public static string Register(string path, long id)
     {
-        var key = $"{Prefix}{(id == 0 ? LocalMusicLibraryService.GetStableId(path) : id):X16}";
-        lock (Revisions) if (Revisions.TryGetValue(id, out var version)) key += "/" + version;
+        var resolvedId = id == 0 ? LocalMusicLibraryService.GetStableId(path) : id;
+        var key = $"{Prefix}{resolvedId:X16}";
+        lock (Revisions) if (Revisions.TryGetValue(resolvedId, out var version)) key += "/" + version;
         Paths.Add(key, path);
         return key;
     }

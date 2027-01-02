@@ -120,7 +120,7 @@ public sealed class TrayIconService : IDisposable
         if (msg != WM_TRAYICON)
             return false;
 
-        int ev = lParam.ToInt32() & 0xFFFF;
+        int ev = (int)(lParam.ToInt64() & 0xFFFF);
         if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK)
         {
             RestoreRequested?.Invoke();
@@ -135,7 +135,16 @@ public sealed class TrayIconService : IDisposable
         return false;
     }
 
+    private bool _menuOpen;
     private void ShowContextMenu()
+    {
+        if (_menuOpen || _disposed) return;
+        _menuOpen = true;
+        try { ShowContextMenuCore(); }
+        finally { _menuOpen = false; }
+    }
+
+    private void ShowContextMenuCore()
     {
         IntPtr menu = CreatePopupMenu();
         if (menu == IntPtr.Zero) return;
@@ -155,6 +164,7 @@ public sealed class TrayIconService : IDisposable
             GetCursorPos(out var pt);
             SetForegroundWindow(_hwnd);
             uint cmd = TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.X, pt.Y, _hwnd, IntPtr.Zero);
+            if (_disposed) return;
             PostMessageW(_hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero);
 
             switch (cmd)

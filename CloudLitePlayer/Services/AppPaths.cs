@@ -18,7 +18,8 @@ internal static class AppPaths
         int index = Array.FindLastIndex(args, a => a.Equals("--data-dir", StringComparison.OrdinalIgnoreCase));
         if (index > 0 && index + 1 < args.Length) return Path.GetFullPath(args[index + 1], root);
         var config = Path.Combine(root, "data.path");
-        return Path.GetFullPath(File.Exists(config) ? File.ReadAllText(config).Trim() : "Data", root);
+        var value = File.Exists(config) ? File.ReadAllText(config).Trim() : "";
+        return Path.GetFullPath(value.Length == 0 ? "Data" : value, root);
     }
     internal static readonly string AudioTempDirectory = Path.Combine(DataDirectory, "Temp");
 

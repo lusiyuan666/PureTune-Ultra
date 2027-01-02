@@ -35,11 +35,23 @@ public partial class DesktopLyricsWindow : Window
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
-    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+    static DesktopLyricsWindow()
+    {
+        Ease.Freeze();
+        Accent.Freeze();
+    }
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")]
-    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetLong64(IntPtr window, int index);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetLong32(IntPtr window, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetLong64(IntPtr window, int index, IntPtr value);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static extern int SetLong32(IntPtr window, int index, int value);
+
+    private static IntPtr GetWindowLongPtr(IntPtr window, int index) =>
+        IntPtr.Size == 8 ? GetLong64(window, index) : new IntPtr(GetLong32(window, index));
 
     public event Action? PrevRequested;
     public event Action? PlayPauseRequested;
@@ -373,7 +385,10 @@ public partial class DesktopLyricsWindow : Window
             exStyle |= WS_EX_TRANSPARENT;
         else
             exStyle &= ~WS_EX_TRANSPARENT;
-        SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(exStyle));
+        if (IntPtr.Size == 8) SetLong64(hwnd, GWL_EXSTYLE, new IntPtr(exStyle));
+        else SetLong32(hwnd, GWL_EXSTYLE, unchecked((int)exStyle));
+        const uint noZOrder = 4, frameChanged = 0x20;
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | noZOrder | frameChanged);
     }
 
     public event Action? PinRequested;

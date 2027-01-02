@@ -79,7 +79,9 @@ public sealed class GlobalHotkeyService : IDisposable
         if (_disposed || msg != WM_HOTKEY)
             return false;
 
-        int id = wParam.ToInt32();
+        long rawId = wParam.ToInt64();
+        if (rawId is < int.MinValue or > int.MaxValue) return false;
+        int id = (int)rawId;
         if (_registeredIds.Contains(id) && Enum.IsDefined(typeof(HotkeyAction), id))
         {
             HotkeyPressed?.Invoke((HotkeyAction)id);

@@ -260,7 +260,11 @@ public partial class MainWindow
             System.Diagnostics.Trace.WriteLine("Wallpaper decode " + ex.GetType().Name);
             await Dispatcher.InvokeAsync(() =>
             {
-                if (generation == _wallpaperGeneration) WallpaperLabel.Text = "图片无法读取，请重新选择";
+                if (generation == _wallpaperGeneration)
+                {
+                    _wallpaperLoaded = null;
+                    WallpaperLabel.Text = "图片无法读取，请重新选择";
+                }
             });
         }
     }

@@ -58,6 +58,10 @@ public partial class MainWindow
             string ne = !user.IsLoggedIn ? "未登录" : user.VipType > 0 ? "有会员记录" : "有登录记录";
             NetworkResult.Text = $"网易云 · {results[0]} · {ne}\nQQ 音乐 · {results[1]} · {qq}\n仅检测站点连通性，播放权限以歌曲实际返回为准。";
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!ct.IsCancellationRequested) NetworkResult.Text = "网络检查失败，请稍后重试";
+        }
         finally { NetworkTest.IsEnabled = true; }
     }
 }

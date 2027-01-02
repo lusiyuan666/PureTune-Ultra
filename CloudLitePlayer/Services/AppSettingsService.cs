@@ -322,19 +322,31 @@ public static class AppSettingsService
 {
     private static readonly string SettingsPath = Path.Combine(AppPaths.DataDirectory, "settings.json");
 
+    private static bool _protectSettings;
     public static AppSettings Load()
     {
+        lock (_saveLock) return LoadCore();
+    }
+
+    private static AppSettings LoadCore()
+    {
+        _protectSettings = false;
         try
         {
             // Windows can refuse to replace an open destination. Coordinate the short
             // file read with the atomic rename, leaving parsing outside the write lock.
-            string? json;
-            lock (_saveLock)
-                json = File.Exists(SettingsPath) ? File.ReadAllText(SettingsPath) : null;
+            string? json = null;
+            for (int attempt = 0; ; attempt++)
+            {
+                try { json = File.ReadAllText(SettingsPath); break; }
+                catch (FileNotFoundException) { break; }
+                catch (DirectoryNotFoundException) { break; }
+                catch (IOException) when (attempt < 3) { Thread.Sleep(40); }
+            }
             if (json != null)
             {
                 using var doc = JsonDocument.Parse(json);
-                var settings = doc.RootElement.Deserialize<AppSettings>() ?? new AppSettings();
+                var settings = doc.RootElement.Deserialize<AppSettings>() ?? throw new JsonException();
                 if (!Enum.IsDefined(settings.NeteaseFreeListenScope)) settings.NeteaseFreeListenScope = FreeListenScope.Off;
                 if (!Enum.IsDefined(settings.QqFreeListenScope)) settings.QqFreeListenScope = FreeListenScope.Off;
                 settings.SongCacheLimitMb = SongFileStore.Limit(settings.SongCacheLimitMb);
@@ -383,7 +395,17 @@ public static class AppSettingsService
             // Only a fresh install follows the build channel. Keep the saved choice on upgrade.
             return new AppSettings { UpdateChannel = BuildInfo.ReleaseChannel };
         }
-        catch { }
+        catch (JsonException)
+        {
+            try
+            {
+                var backup = SettingsPath + ".corrupt";
+                if (File.Exists(backup)) backup += "." + Guid.NewGuid().ToString("N");
+                File.Copy(SettingsPath, backup);
+            }
+            catch { _protectSettings = true; }
+        }
+        catch { _protectSettings = true; }
         return new AppSettings();
     }
 
@@ -398,7 +420,7 @@ public static class AppSettingsService
             lock (_saveLock)
             {
                 // 较早排队的播放进度快照不能覆盖刚保存的音源选择。
-                if (version <= _writtenVersion) return;
+                if (_protectSettings || version <= _writtenVersion) return;
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
                 var tempPath = SettingsPath + ".tmp";
                 File.WriteAllText(tempPath, json);
@@ -437,7 +459,12 @@ public static class AppSettingsService
 
     internal static void SaveLastQueue(string sourceName, IReadOnlyList<TrackItem> queue, string path)
     {
-        string temp = path + ".tmp";
+        lock (_saveLock) SaveQueueCore(sourceName, queue, path);
+    }
+
+    private static void SaveQueueCore(string sourceName, IReadOnlyList<TrackItem> queue, string path)
+    {
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             if (queue.Count == 0) { File.Delete(path); return; }

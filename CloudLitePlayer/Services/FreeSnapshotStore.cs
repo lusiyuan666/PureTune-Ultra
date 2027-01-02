@@ -53,7 +53,8 @@ internal sealed partial class FreeSnapshotStore : IDisposable
     private readonly SemaphoreSlim _io = new(1, 1);
     private readonly object _indexLock = new();
     private readonly Dictionary<string, SnapshotEntry> _index = new(StringComparer.Ordinal);
-    private bool _disposed;
+    private volatile bool _disposed;
+    private readonly CancellationTokenSource _disposeCts = new();
 
     internal FreeSnapshotStore(string dataDirectory, string tempDirectory, bool backgroundIndex = false)
     {
@@ -270,6 +271,8 @@ internal sealed partial class FreeSnapshotStore : IDisposable
 
     internal async Task<string?> FindAsync(TrackItem song, string owner, CancellationToken ct = default)
     {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
+        ct = operation.Token;
         ct.ThrowIfCancellationRequested();
         if (!IsAvailable || song.Source is not (MusicSource.Netease or MusicSource.QQ)) return null;
         await Ready.WaitAsync(ct).ConfigureAwait(false);
@@ -286,6 +289,8 @@ internal sealed partial class FreeSnapshotStore : IDisposable
         Func<Uri, CancellationToken, Task<HttpResponseMessage>> fetch, Func<bool> current, IProgress<int>? progress,
         CancellationToken ct, int limitMb, bool pruneAfterSave = true, CacheTransfers? transfers = null)
     {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
+        ct = operation.Token;
         void CheckCurrent()
         {
             ct.ThrowIfCancellationRequested();
@@ -534,6 +539,8 @@ internal sealed partial class FreeSnapshotStore : IDisposable
 
     internal async Task<FreeSnapshotUsage> PruneAsync(OfflineOwners scope, CancellationToken ct = default)
     {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
+        ct = operation.Token;
         ct.ThrowIfCancellationRequested();
         if (!IsAvailable) return default;
         await Ready.WaitAsync(ct).ConfigureAwait(false);
@@ -571,6 +578,8 @@ internal sealed partial class FreeSnapshotStore : IDisposable
 
     private string? OpenPlaybackFile(TrackItem song, string owner, CancellationToken ct)
     {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
+        ct = operation.Token;
         ct.ThrowIfCancellationRequested();
         if (!IsAvailable || song.Source is not (MusicSource.Netease or MusicSource.QQ)) return null;
         Ready.Wait(ct);
@@ -589,7 +598,7 @@ internal sealed partial class FreeSnapshotStore : IDisposable
             {
                 if (!TryReadHeader(input, out var header, out int storedHeaderLength) ||
                     storedHeaderLength != entry.HeaderLength || CacheKey(header) != key ||
-                    header.Digest != entry.Digest) { DeleteEntry(entry); return null; }
+                    header.Digest != entry.Digest) { if (!_disposed) DeleteEntry(entry); return null; }
                 byte[] salt = Convert.FromBase64String(header.Salt);
                 byte[] prefix = Convert.FromBase64String(header.NoncePrefix);
                 byte[] fileKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, _key, KeySize, salt, KeyInfo);
@@ -659,7 +668,7 @@ internal sealed partial class FreeSnapshotStore : IDisposable
                                        JsonException or FormatException)
         {
             TryDelete(temp);
-            DeleteEntry(entry);
+            if (!_disposed) DeleteEntry(entry);
             return null;
         }
         catch
@@ -752,6 +761,7 @@ internal sealed partial class FreeSnapshotStore : IDisposable
         _io.Wait();
         try
         {
+            if (_disposed) return 0;
             SnapshotEntry[] entries;
             lock (_indexLock) entries = _index.Values.Where(e => MatchesOwner(e, owners)).ToArray();
             int failed = 0;
@@ -765,11 +775,22 @@ internal sealed partial class FreeSnapshotStore : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_watchLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
+        _disposeCts.Cancel();
         StopWatching();
-        _io.Dispose();
-        CryptographicOperations.ZeroMemory(_key);
+        try { Ready.GetAwaiter().GetResult(); }
+        catch (Exception ex) when (Recoverable(ex)) { }
+        _io.Wait();
+        try { FlushIndex(); }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(_key);
+            _io.Release(); // cancelled waiters can still be unwinding
+        }
     }
 
     private sealed class SnapshotHeader

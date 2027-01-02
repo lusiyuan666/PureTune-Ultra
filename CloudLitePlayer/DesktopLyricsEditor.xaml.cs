@@ -14,6 +14,7 @@ public partial class DesktopLyricsEditor : UserControl
     private readonly Action _changed;
     private readonly StackPanel[] _pages;
     private readonly bool _embedded;
+    private bool _unloaded;
     private Task<PlayerFont[]>? _fonts;
 
     public DesktopLyricsEditor(DesktopLyricsOptions options, Action changed, bool embedded = false)
@@ -22,6 +23,8 @@ public partial class DesktopLyricsEditor : UserControl
         _changed = changed;
         _embedded = embedded;
         InitializeComponent();
+        Loaded += (_, _) => _unloaded = false;
+        Unloaded += (_, _) => _unloaded = true;
         if (embedded) Sections.Visibility = Visibility.Collapsed;
         _pages = [LayoutPage, MotionPage, FontPage, ColorPage, VisibilityPage];
         string[] names = ["布局", "动效", "字体", "色彩", "显隐"];
@@ -314,7 +317,7 @@ public partial class DesktopLyricsEditor : UserControl
         try
         {
             var list = await (_fonts ??= Task.Run(PlayerFonts.List));
-            if (!IsLoaded || !FontPage.IsAncestorOf(type)) return;
+            if (_unloaded || !FontPage.IsAncestorOf(type)) return;
             var items = new List<PlayerFont> { new("", "跟随播放页", "") };
             items.AddRange(list);
             if (!items.Any(x => x.Id == o.FontName))
@@ -332,6 +335,7 @@ public partial class DesktopLyricsEditor : UserControl
         catch (Exception)
         {
             _fonts = null;
+            if (_unloaded || !FontPage.IsAncestorOf(type)) return;
             font.ItemsSource = new[] { new PlayerFont("", "读取失败，请重新打开字体页", "") };
             font.SelectedIndex = 0;
         }

@@ -180,7 +180,24 @@ internal sealed partial class CrossPlaylistStore
             {
                 string key = Path.GetFileNameWithoutExtension(path).ToUpperInvariant();
                 if (key.Length != 64 || !key.All(Uri.IsHexDigit)) continue;
-                var snapshot = ReadFile(path);
+                // Unknown hashes can belong to unopened lists. Resolve ownership before decoding rows.
+                byte[]? candidate = null;
+                if (!scope.Known.ContainsKey(key))
+                {
+                    try
+                    {
+                        candidate = File.ReadAllBytes(path);
+                        using var metadata = JsonDocument.Parse(candidate,
+                            new JsonDocumentOptions { AllowDuplicateProperties = false });
+                        var rootElement = metadata.RootElement;
+                        if (rootElement.ValueKind != JsonValueKind.Object ||
+                            !rootElement.TryGetProperty(nameof(Snapshot.PlaylistId), out var id) ||
+                            id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out var playlist) ||
+                            scope.ResolveExport(key, playlist) == null) continue;
+                    }
+                    catch (JsonException) { continue; }
+                }
+                var snapshot = candidate == null ? ReadFile(path) : ParseSnapshot(candidate);
                 if (snapshot.Rows.Length == 0 && snapshot.NativeOrder.Length == 0) continue;
                 if (scope.ResolveExport(key, snapshot.PlaylistId) is not { } owner) continue;
                 ValidateSnapshot(owner, snapshot);

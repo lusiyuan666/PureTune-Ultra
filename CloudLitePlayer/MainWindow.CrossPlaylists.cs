@@ -77,7 +77,7 @@ public partial class MainWindow
         finally
         {
             _editingPlaylist = false;
-            OrderSyncButton.IsEnabled = true;
+            RefreshOrderHint();
         }
     }
     private int _destinationRevision;

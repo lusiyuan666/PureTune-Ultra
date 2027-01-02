@@ -24,6 +24,9 @@ public partial class MainWindow
     // Only the main HWND can park. Keep HwndSource, the window tree, taskbar
     // integration and every playback/lyric clock alive for immediate recovery.
     private HwndTarget? _parkedTarget;
+    private HwndSource? _parkedSource;
+    private int _resumeRetries;
+    private bool _resumeQueued;
     private long _parkedAt;
     private bool _parkSampled;
 
@@ -31,12 +34,12 @@ public partial class MainWindow
         long quietMs, bool audioSafe, bool desktopLyrics, bool interacting) =>
         deep && (hidden || covered && !desktopLyrics) && quietMs >= 8000 && audioSafe && !interacting;
 
-    private static void RebindTarget(HwndTarget target, RenderMode mode)
+    private void RebindTarget(HwndTarget target, RenderMode mode)
     {
         // Changing the mode alone leaves compositor textures attached. Rebind
         // synchronously, without pumping messages or detaching HwndSource.RootVisual
         // (the latter would unload/reload controls and repeat startup handlers).
-        var root = target.RootVisual;
+        var root = target.RootVisual ?? this;
         target.RenderMode = mode;
         try { target.RootVisual = null; }
         finally { target.RootVisual = root; }
@@ -51,6 +54,8 @@ public partial class MainWindow
             !ReferenceEquals(target.RootVisual, this)) return;
         try
         {
+            _parkedSource = source;
+            _resumeRetries = 0;
             _parkedTarget = target;
             _parkedAt = Environment.TickCount64;
             _parkSampled = false;
@@ -67,19 +72,36 @@ public partial class MainWindow
     private void ResumeGameGraphics()
     {
         if (_parkedTarget is not { } target) return;
-        _parkedTarget = null;
-        if (PresentationSource.FromVisual(this) is not HwndSource { IsDisposed: false } source ||
-            !ReferenceEquals(source.CompositionTarget, target)) return;
+        if (_parkedSource is not { IsDisposed: false } source ||
+            !ReferenceEquals(source.CompositionTarget, target))
+        {
+            _parkedSource = null;
+            _parkedTarget = null;
+            return;
+        }
         try
         {
             RebindTarget(target, RenderMode.Default);
+            _parkedTarget = null;
+            _parkedSource = null;
             InvalidateVisual();
         }
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ArgumentException)
         {
             DiagnosticLogger.Warn("Idle", $"Graphics restore ({ex.GetType().Name})");
-            if (!source.IsDisposed && target.RenderMode != RenderMode.Default)
-                InvalidateVisual();
+            if (source.IsDisposed || _isReallyExiting) return;
+            try { if (target.RootVisual == null) target.RootVisual = this; }
+            catch (Exception restore) when (restore is InvalidOperationException or COMException or ArgumentException) { }
+            if (_resumeQueued || _resumeRetries >= 3) return;
+            _resumeQueued = true;
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100 * ++_resumeRetries) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                _resumeQueued = false;
+                if (_parkedTarget == target && _parkedSource == source && !_isReallyExiting) ResumeGameGraphics();
+            };
+            timer.Start();
         }
     }
 
@@ -133,26 +155,36 @@ public partial class MainWindow
     private void StartDesktopForegroundWatch()
     {
         if (_desktopFocusProc != null) return;
+        var weak = new WeakReference<MainWindow>(this);
         _desktopFocusProc = (watch, _, _, _, _, _, _) =>
         {
-            if (watch != _desktopFocusWatch || _isReallyExiting || Dispatcher.HasShutdownStarted || _focusCheckQueued) return;
-            _focusCheckQueued = true;
-            Dispatcher.InvokeAsync(() =>
-            {
-                _focusCheckQueued = false;
-                if (_desktopFocusWatch == 0 || !IsDesktopLyricsEnabled) return;
-                // A swap chain can be promoted several frames after activation.
-                _desktopSettleUntil = Environment.TickCount64 + 1000;
-                CheckDesktopVisibility();
-            }, DispatcherPriority.Input);
+            if (weak.TryGetTarget(out var owner)) owner.OnDesktopFocus(watch);
         };
         const uint foregroundEvent = 3, outOfContext = 0;
         _desktopFocusWatch = SetWinEventHook(foregroundEvent, foregroundEvent, 0, _desktopFocusProc, 0, 0, outOfContext);
+        if (_desktopFocusWatch == 0) _desktopFocusProc = null;
     }
 
+    private void OnDesktopFocus(nint watch)
+    {
+        if (watch != _desktopFocusWatch || _isReallyExiting || Dispatcher.HasShutdownStarted || _focusCheckQueued) return;
+        _focusCheckQueued = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            _focusCheckQueued = false;
+            if (_desktopFocusWatch == 0 || !IsDesktopLyricsEnabled) return;
+            // A swap chain can be promoted several frames after activation.
+            _desktopSettleUntil = Environment.TickCount64 + 1000;
+            CheckDesktopVisibility();
+        }, DispatcherPriority.Input);
+    }
+
+    // A failed native unhook may still call this thunk. It only holds a weak reference to the window.
+    private static readonly System.Collections.Concurrent.ConcurrentBag<DesktopFocusProc> FailedUnhooks = new();
     private void StopDesktopForegroundWatch()
     {
-        if (_desktopFocusWatch != 0 && !UnhookWinEvent(_desktopFocusWatch)) return;
+        if (_desktopFocusWatch != 0 && !UnhookWinEvent(_desktopFocusWatch) && _desktopFocusProc != null)
+            FailedUnhooks.Add(_desktopFocusProc);
         _desktopFocusWatch = 0;
         _desktopFocusProc = null;
     }

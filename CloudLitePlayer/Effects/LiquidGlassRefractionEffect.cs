@@ -10,6 +10,8 @@ namespace CloudLitePlayer.Effects;
 /// </summary>
 public sealed class LiquidGlassRefractionEffect : ShaderEffect
 {
+    static LiquidGlassRefractionEffect() => SharedPixelShader.Freeze();
+
     private static readonly PixelShader SharedPixelShader = new()
     {
         UriSource = new Uri("pack://application:,,,/PureTune;component/Shaders/LiquidGlassRefraction.ps", UriKind.Absolute)

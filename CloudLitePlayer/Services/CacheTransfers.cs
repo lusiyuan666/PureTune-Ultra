@@ -28,6 +28,20 @@ internal readonly record struct CacheLimits(int Provider, int Total, int Backgro
 // UI reads are coalesced. No per-buffer Dispatcher posts.
 internal sealed class CacheRun
 {
+    private readonly object _sync = new();
+    internal sealed record State(Dictionary<MusicSource, int> Totals, Dictionary<MusicSource, int> Done,
+        Dictionary<MusicSource, int> Failures, Dictionary<MusicSource, int> Hits,
+        Dictionary<MusicSource, int> NotAvailable, TrackItem[] FailedSongs, long Bytes, int Saved);
+    internal State Snapshot()
+    {
+        lock (_sync) return new(new(Totals), new(Done), new(Failures), new(Hits),
+            new(NotAvailable), FailedSongs.ToArray(), Bytes, Saved);
+    }
+
+    internal void SetTotal(MusicSource source, int count) { lock (_sync) Totals[source] = count; }
+    internal void RecordFailure(TrackItem song) { lock (_sync) FailedSongs.Add(song); }
+    internal void AddSaved(long bytes) { lock (_sync) { Bytes += bytes; Saved++; } }
+
     internal readonly Dictionary<MusicSource, int> Totals = [];
     internal volatile bool Paused;
     internal readonly List<TrackItem> FailedSongs = [];
@@ -36,6 +50,11 @@ internal sealed class CacheRun
     internal readonly Dictionary<MusicSource, int> Hits = [];
     internal readonly Dictionary<MusicSource, int> NotAvailable = [];
     internal void Finish(TrackItem song, SongCacheResult result)
+    {
+        lock (_sync) FinishCore(song, result);
+    }
+
+    private void FinishCore(TrackItem song, SongCacheResult result)
     {
         Done[song.Source] = Done.GetValueOrDefault(song.Source) + 1;
         if (result == SongCacheResult.Existing) Hits[song.Source] = Hits.GetValueOrDefault(song.Source) + 1;
@@ -53,11 +72,21 @@ internal sealed class CacheRun
     private double _speed;
     internal void SetPaused(bool paused)
     {
+        lock (_sync) SetPausedCore(paused);
+    }
+
+    private void SetPausedCore(bool paused)
+    {
         Paused = paused;
         if (paused) _clock.Stop();
         else { _clock.Start(); _stamp = _clock.ElapsedMilliseconds; _last = Bytes; _speed = 0; }
     }
     internal string Speed(int remaining, bool settled)
+    {
+        lock (_sync) return SpeedCore(remaining, settled);
+    }
+
+    private string SpeedCore(int remaining, bool settled)
     {
         if (Paused) return "已暂停";
         long elapsed = _clock.ElapsedMilliseconds;
@@ -162,7 +191,7 @@ internal sealed class CacheTransfers(int intervalMs = 120)
         lock (_sync)
         {
             _volume += bytes;
-            if (run != null) { run.Bytes += bytes; run.Saved++; }
+            run?.AddSaved(bytes);
         }
     }
     private sealed class Lane

@@ -19,7 +19,7 @@ internal sealed partial class HighlightScene : IDisposable
     private readonly IDCompositionGaussianBlurEffect? _focusBlur;
     internal bool SupportsFocus => _focusBlur != null;
     internal float FocusSigma { get; private set; }
-    private bool _dirty;
+    private bool _dirty, _disposed;
     private bool _visible = true;
     internal bool IsVisible => _visible;
 
@@ -89,6 +89,8 @@ internal sealed partial class HighlightScene : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _target?.SetRoot(null!);
         _composition?.Commit();
         _focusBlur?.Dispose();
@@ -106,6 +108,7 @@ internal sealed partial class HighlightScene : IDisposable
 
     internal sealed class Tile : IDisposable
     {
+        private bool _disposed;
         private readonly HighlightScene _scene;
         private readonly IDCompositionVisual _visual, _parent;
         private readonly IDCompositionSurface _surface;
@@ -178,12 +181,19 @@ internal sealed partial class HighlightScene : IDisposable
                 _scene._context.UpdateSubresource<Half>(rgba, texture, 0, (uint)_width * 8, 0, box);
                 _scene.VerifyUpload(this, texture, box, rgba, _width, _height, artwork);
             }
-            finally { _surface.EndDraw().CheckError(); }
+            catch
+            {
+                try { _surface.EndDraw(); } catch { }
+                throw;
+            }
+            _surface.EndDraw().CheckError();
             _scene._dirty = true;
         }
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             _parent.RemoveVisual(_visual);
             _scene.VerifyRemoval(this);
             _scene._dirty = true;

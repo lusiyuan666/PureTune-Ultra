@@ -266,6 +266,7 @@ internal static class QueueChecks
 
         U1Checks.Run().GetAwaiter().GetResult();
         AuditNetworkChecks.Run();
+        AuditStorageChecks.Run().GetAwaiter().GetResult();
         QueuePersistenceChecks.Run();
         CheckAdvance().GetAwaiter().GetResult();
         CheckPresentation();

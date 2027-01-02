@@ -242,8 +242,7 @@ public sealed class KaraokeText : Control
             var lit = (Highlight as SolidColorBrush)?.Color ?? (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             var dim = (Foreground as SolidColorBrush)?.Color ?? Colors.White;
             slice.Ink.GradientStops[0].Color = lit;
-            if (Foreground == Clock.RestingBrush) slice.Ink.GradientStops[1] = Clock.RestingStop;
-            else slice.Ink.GradientStops[1].Color = dim;
+            slice.Ink.GradientStops[1].Color = dim;
             dc.PushTransform(slice.Motion);
             dc.DrawGlyphRun(slice.Ink, run);
             dc.Pop();
@@ -252,6 +251,12 @@ public sealed class KaraokeText : Control
     }
 
     // The HDR pass consumes this exact shaped layout, including wrapped and fallback runs.
+    internal void UpdateRestingStops(Color color)
+    {
+        if (_singingRuns == null || Foreground != Clock.RestingBrush) return;
+        foreach (var (_, slice) in _singingRuns.Parts) slice.Ink.GradientStops[1].Color = color;
+    }
+
     internal Prepared? HighlightRuns => _singingRuns;
     // A width change may remeasure a short line without changing its desired
     // size. WPF then retains its drawing and never calls OnRender. Consume

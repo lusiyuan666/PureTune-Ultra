@@ -74,9 +74,9 @@ public partial class MainWindow
         _lyricsSource = result.Source;
         LyricsMatchBtn.ToolTip = $"当前歌词：{result.Source}，点击更换版本";
         ApplyTrackLyrics(track, result.Lines);
-        if (track.Source == MusicSource.QQ && _chorusCts is { IsCancellationRequested: false } request &&
+        if (track.Source == MusicSource.QQ && _chorusCts?.IsCancellationRequested != true &&
             _currentChorusTrack == null && result.Lines.Count is >= 6 and <= 1600)
-            _ = EstimateQqChorusAsync(track, result.Lines, request.Token);
+            _ = EstimateQqChorusAsync(track, result.Lines, _playTrackCts?.Token ?? _updateLifetime.Token);
     }
 
     private void AutoMatchLocalLyrics_Changed(object sender, RoutedEventArgs e)

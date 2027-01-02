@@ -73,6 +73,8 @@ internal static partial class OfflineLyrics
             if (parts.Length == 0) continue;
             var time = TimeSpan.FromMilliseconds(Math.Max(0, first.Time.TotalMilliseconds + shift));
             var matches = mark.Matches(first.Text);
+            var plain = mark.Replace(first.Text, "");
+            int leading = plain.Length - plain.TrimStart().Length;
             List<LyricWord> words = [];
             int offset = 0;
             for (int i = 0; i < matches.Count; i++)
@@ -86,8 +88,10 @@ internal static partial class OfflineLyrics
                     g+1 < groups.Length ? (long)groups[g+1].Key.TotalMilliseconds + shift : duration;
                 if (to <= from) continue;
                 if (end <= start) end = start + 350;
-                if (offset+to-from <= parts[0].Length && end > 0)
-                    words.Add(new(offset, to-from, Math.Max(0,start), (int)Math.Min(int.MaxValue,end-Math.Max(0,start))));
+                int left = Math.Clamp(offset - leading, 0, parts[0].Length);
+                int right = Math.Clamp(offset + to - from - leading, 0, parts[0].Length);
+                if (right > left && end > 0)
+                    words.Add(new(left, right-left, Math.Max(0,start), (int)Math.Min(int.MaxValue,end-Math.Max(0,start))));
                 offset += to-from;
             }
             result.Add(new LyricLine { Text = parts[0], Time = time, Translation = string.Join(" / ", parts.Skip(1)), Words = words });

@@ -12,7 +12,7 @@ public partial class MainWindow
 {
     private string _libraryRule = "";
     private FileSystemWatcher? _folderWatch;
-    private CancellationTokenSource? _watchDelay;
+    private CancellationTokenSource? _watchDelay, _watchImport;
     private static string LocationsFile => Path.Combine(AppPaths.DataDirectory, "local-locations.json");
 
     private void StartLibraryTools()
@@ -41,7 +41,8 @@ public partial class MainWindow
                 next.Error += (_,_) => Dispatcher.InvokeAsync(() => { if (next == _folderWatch) ShowToast("目录监听中断，请重新选择文件夹"); });
                 try { next.EnableRaisingEvents = true; } catch { next.Dispose(); throw; }
             }
-            _watchDelay?.Cancel();
+            _watchImport?.Cancel();
+        _watchDelay?.Cancel();
             _watchDelay = null;
             _watchPaths.Clear();
             _folderWatch?.Dispose();
@@ -75,13 +76,20 @@ public partial class MainWindow
             {
                 int epoch;
                 do { epoch = _watchEpoch; await Task.Delay(1800,delay.Token); }
-                while (epoch != _watchEpoch || _importingLocalMusic);
+                while (epoch != _watchEpoch || _importingLocalMusic || _watchImport != null);
                 if (_isReallyExiting || sender != _folderWatch) return;
                 var incoming = _watchPaths.ToArray();
                 _watchPaths.Clear();
                 _watchDelay = null;
-                var result = await _localMusicLibrary.ImportAsync(incoming, true, delay.Token);
-                if (result.AddedCount > 0) await RefreshLocalMusicViewAsync();
+                using var import = _watchImport = new CancellationTokenSource();
+                try
+                {
+                    var result = await _localMusicLibrary.ImportAsync(incoming, true, import.Token);
+                    if (import.IsCancellationRequested || sender != _folderWatch || _isReallyExiting) return;
+                    _localMusicTracks = result.Tracks.ToList();
+                    if (result.AddedCount > 0) await RefreshLocalMusicViewAsync();
+                }
+                finally { if (_watchImport == import) _watchImport = null; }
             }
             catch (OperationCanceledException) { }
             catch (Exception) { ShowToast("自动导入失败，请手动重新扫描"); }

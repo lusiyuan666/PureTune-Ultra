@@ -19,7 +19,7 @@ internal static class LocalLocations
             foreach (var (from,to) in JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllBytes(file)) ?? [])
             {
                 if (!SafePath(from) || !SafePath(to)) throw new InvalidDataException();
-                next.Add(from, to);
+                if (!next.TryAdd(from, to)) throw new InvalidDataException();
             }
         }
         Volatile.Write(ref _paths, next);
@@ -77,11 +77,21 @@ internal static class LocalLocations
             }
             var data = JsonSerializer.SerializeToUtf8Bytes(next);
             if (data.Length > 16 * 1024 * 1024) throw new InvalidDataException();
-            await File.WriteAllBytesAsync(tmp, data).ConfigureAwait(false);
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+            await using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await output.WriteAsync(data).ConfigureAwait(false);
+                output.Flush(true);
+            }
             File.Move(tmp,file,true);
             Volatile.Write(ref _paths,next);
         }
-        finally { Gate.Release(); if (File.Exists(tmp)) File.Delete(tmp); }
+        finally
+        {
+            Gate.Release();
+            try { File.Delete(tmp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     internal static IEnumerable<TrackItem> Filter(IEnumerable<TrackItem> songs,string rule)

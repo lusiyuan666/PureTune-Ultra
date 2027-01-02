@@ -29,7 +29,9 @@ internal sealed partial class FreeSnapshotStore
         if (previous.Count + change == 0) _usage.Remove(key);
         else _usage[key] = new(previous.Count + change, previous.Bytes + change * header.PlainBytes);
     }
+    private readonly object _watchLock = new();
     private FileSystemWatcher? _watcher;
+    private System.Threading.Timer? _rescan;
     internal Task Ready { get; } = Task.CompletedTask;
     internal int HeadersRead { get; private set; }
     internal event Action? IndexChanged;
@@ -64,7 +66,9 @@ internal sealed partial class FreeSnapshotStore
         catch (Exception ex) when (Recoverable(ex)) { return false; }
     }
 
-    private void ReloadIndex()
+    private void ReloadIndex() => ReloadIndex(false);
+
+    private void ReloadIndex(bool rescan)
     {
         var cached = ReadIndex();
         var found = new List<SnapshotEntry>();
@@ -88,12 +92,18 @@ internal sealed partial class FreeSnapshotStore
                 if (entry?.Header.Source is MusicSource.Netease or MusicSource.QQ) found.Add(entry);
             }
         }
-        catch (Exception ex) when (Recoverable(ex)) { }
+        catch (Exception ex) when (Recoverable(ex)) { if (rescan) return; }
         lock (_indexLock)
         {
+            if (rescan)
+            {
+                _index.Clear();
+                _usage.Clear();
+                _indexedBytes = 0;
+            }
             foreach (var entry in found) _index[entry.Key] = entry;
             foreach (var entry in _index.Values) CountEntry(entry, 1);
-            _dirty = HeadersRead > 0 || _index.Count != cached.Count;
+            _dirty = rescan || HeadersRead > 0 || _index.Count != cached.Count;
         }
         FlushIndex();
     }
@@ -164,22 +174,66 @@ internal sealed partial class FreeSnapshotStore
     // Keep removals and truncations out of visible rows without checking paths on every scroll.
     internal void WatchFiles()
     {
+        lock (_watchLock) StartWatching();
+    }
+
+    private void StartWatching()
+    {
         if (!IsAvailable || _watcher != null) return;
         try
         {
             _watcher = new FileSystemWatcher(_root, Prefix + "*" + SnapshotExtension)
             {
+                InternalBufferSize = 65536,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size
             };
             _watcher.Deleted += (_, e) => RecheckEntry(e.Name);
             _watcher.Renamed += (_, e) => RecheckEntry(e.OldName);
             _watcher.Changed += (_, e) => RecheckEntry(e.Name);
+            _watcher.Error += (sender, _) =>
+            {
+                lock (_watchLock)
+                {
+                    if (_disposed || sender != _watcher) return;
+                    _rescan ??= new System.Threading.Timer(_ => Reconcile());
+                    _rescan.Change(400, Timeout.Infinite);
+                }
+            };
             _watcher.EnableRaisingEvents = true;
         }
         catch (Exception ex) when (Recoverable(ex)) { StopWatching(); }
     }
 
-    internal void StopWatching() => Interlocked.Exchange(ref _watcher, null)?.Dispose();
+    private void Reconcile()
+    {
+        try
+        {
+            Ready.GetAwaiter().GetResult();
+            _io.Wait(_disposeCts.Token);
+            try
+            {
+                lock (_watchLock) if (_disposed || _watcher == null) return;
+                FlushIndex();
+                ReloadIndex(true);
+            }
+            finally { _io.Release(); }
+            IndexChanged?.Invoke();
+        }
+        catch (Exception ex) when (Recoverable(ex) || ex is OperationCanceledException) { }
+    }
+
+    internal void StopWatching()
+    {
+        FileSystemWatcher? previous;
+        lock (_watchLock)
+        {
+            previous = _watcher;
+            _watcher = null;
+            _rescan?.Dispose();
+            _rescan = null;
+        }
+        previous?.Dispose();
+    }
 
     private void RecheckEntry(string? name)
     {

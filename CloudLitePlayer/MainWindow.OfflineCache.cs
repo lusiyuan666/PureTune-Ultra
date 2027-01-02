@@ -147,7 +147,7 @@ public partial class MainWindow
         _publicRun = new CacheRun();
         _publicReports.Clear();
         if (!_freeSnapshotRuns.Values.Any(r => r.Visible)) _cacheReports.Clear();
-        foreach (var group in batch.Songs.GroupBy(x => x.Source)) _publicRun.Totals[group.Key] = group.Count();
+        foreach (var group in batch.Songs.GroupBy(x => x.Source)) _publicRun.SetTotal(group.Key, group.Count());
         ShowCacheStrip();
         StartCacheMonitor();
         var owners = SongOwners();

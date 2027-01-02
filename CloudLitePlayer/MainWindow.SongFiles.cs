@@ -452,9 +452,7 @@ public partial class MainWindow
         var selected = (sender as Button)?.DataContext as TrackItem;
         if (selected == null || !tracks.Contains(selected)) selected = tracks[0];
         CloseSettingsPanel();
-        _isRoamingMode = false;
-        _queueSourceName = "离线缓存";
-        _player.SetQueueAndSelect(tracks, selected);
+        ReplacePlaybackQueue(tracks, selected, "离线缓存");
         await PlayTrackAsync(selected);
     }
 }

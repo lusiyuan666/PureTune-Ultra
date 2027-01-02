@@ -316,9 +316,7 @@ public partial class MainWindow
         if (selected.Count == 0) return;
         CloseBatch();
         DismissSearchSuggestions();
-        _isRoamingMode = _isHeartbeatQueueActive = false;
-        _queueSourceName = _batchTitle + " · 已选";
-        _player.SetQueueAndSelect(selected, selected[0]);
+        ReplacePlaybackQueue(selected, selected[0], _batchTitle + " · 已选");
         await PlayTrackAsync(selected[0]);
     }
 
@@ -335,6 +333,8 @@ public partial class MainWindow
         }
         if (empty)
         {
+            ++_queueResetGeneration;
+            _isRoamingMode = _isHeartbeatQueueActive = false;
             _queueSourceName = _batchTitle;
             SelectPausedSong(_player.CurrentTrack!);
         }

@@ -63,6 +63,8 @@ internal sealed class DevicePlaylistStore(string path)
         return new(1, result);
     }
 
+    private static bool InvalidField(string value, int limit) => value.Length > limit || value.Any(char.IsControl);
+
     private static DeviceBook Validate(DeviceBook? doc)
     {
         if (doc is not { Format: 1, Lists.Count: <= 500 }) throw new InvalidDataException();
@@ -79,6 +81,9 @@ internal sealed class DevicePlaylistStore(string path)
                     string.IsNullOrWhiteSpace(t.Name) || t.Name.Length > 1024 || t.Artists == null || t.Album == null ||
                     t.ExternalId == null || t.MediaMid == null || t.LocalFilePath == null || t.CoverUrl == null ||
                     t.ExternalArtistId == null || t.PrimaryArtistName == null || t.ExternalAlbumId == null ||
+                    InvalidField(t.Artists, 4096) || InvalidField(t.Album, 2048) || InvalidField(t.MediaMid, 256) ||
+                    InvalidField(t.ExternalArtistId, 256) || InvalidField(t.PrimaryArtistName, 1024) ||
+                    InvalidField(t.ExternalAlbumId, 256) || InvalidField(t.CoverUrl, 4096) ||
                     t.CloudOwnerId < 0 || t.CloudSongId < 0 || (t.CloudSongId == 0) != (t.CloudOwnerId == 0) ||
                     (t.Source != MusicSource.Netease && t.CloudSongId != 0) || !seen.Add(Key(t.ToTrackItem())))
                     throw new InvalidDataException();
@@ -132,10 +137,20 @@ internal sealed class DevicePlaylistStore(string path)
             // Serialize commits across instances. A different copy, deletion or damaged
             // file must be reopened explicitly, even if length and timestamp match.
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using var lease = new FileStream(path + ".lock", FileMode.CreateNew, FileAccess.Write,
-                FileShare.None, 1, FileOptions.DeleteOnClose);
-            revision = await Write(path, book, revision).ConfigureAwait(false);
-            current = book;
+            var lockPath = path + ".lock";
+            var lease = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+            try
+            {
+                revision = await Write(path, book, revision).ConfigureAwait(false);
+                current = book;
+            }
+            finally
+            {
+                lease.Dispose();
+                // On Windows another instance's open lease denies deletion.
+                try { File.Delete(lockPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
         finally { gate.Release(); }
     }
@@ -148,7 +163,12 @@ internal sealed class DevicePlaylistStore(string path)
         var tmp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            await File.WriteAllBytesAsync(tmp, bytes).ConfigureAwait(false);
+            await using (var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                65536, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await output.WriteAsync(bytes).ConfigureAwait(false);
+                output.Flush(true);
+            }
             var stamp = SHA256.HashData(bytes);
             if (expected == null) File.Move(tmp, file, overwrite: false);
             else
@@ -194,10 +214,7 @@ internal sealed class DevicePlaylistStore(string path)
                     !t.ExternalId.All(char.IsAsciiLetterOrDigit) || !t.MediaMid.All(char.IsAsciiLetterOrDigit)))
                     throw new InvalidDataException();
                 if (t.Source == MusicSource.Netease && t.Id <= 0) throw new InvalidDataException();
-                if (!Uri.TryCreate(t.CoverUrl, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
-                    !uri.IsDefaultPort || uri.UserInfo.Length > 0 ||
-                    !(uri.IdnHost.EndsWith(".music.126.net", StringComparison.OrdinalIgnoreCase) ||
-                      uri.IdnHost.EndsWith(".qq.com", StringComparison.OrdinalIgnoreCase))) t.CoverUrl = "";
+                t.CoverUrl = OfflineArtwork.PublicCover(t.Source, t.CoverUrl);
                 t.IsImported = false;
                 rows.Add(t);
             }
