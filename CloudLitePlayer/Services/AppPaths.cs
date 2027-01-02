@@ -35,6 +35,18 @@ internal static class AppPaths
         var data = Environment.GetEnvironmentVariable("PURETUNE_DATA");
         if (string.IsNullOrEmpty(data) || !Path.IsPathFullyQualified(data)) return null;
         string expected = Path.Combine(data, "Runtime", host.Name, "PureTune.exe");
-        return expected.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase) ? entry : null;
+        return SameHostPath(expected, Environment.ProcessPath) ? entry : null;
+    }
+
+    // CreateProcessW uses the handle-verified extended path. PURETUNE_DATA
+    // contains the plain drive path. Only fold that prefix, never UNC/devices.
+    internal static bool SameHostPath(string expected, string? processPath)
+    {
+        if (processPath == null) return false;
+        if (processPath.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+            processPath.Length >= 7 && char.IsAsciiLetter(processPath[4]) &&
+            processPath[5] == ':' && processPath[6] == '\\')
+            processPath = processPath[4..];
+        return expected.Equals(processPath, StringComparison.OrdinalIgnoreCase);
     }
 }

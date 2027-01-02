@@ -20,7 +20,7 @@ public static class BuildInfo
     internal static string ShortVersion(string value) =>
         value.EndsWith(".0", StringComparison.Ordinal) && value.Count(c => c == '.') == 2
             ? value[..^2] : value;
-    public const string ReferenceEdition = "1.4.2 · U2";
+    public const string ReferenceEdition = "1.4.2 · U3";
     public static string DisplayVersion => ReferenceEdition + (ReleaseChannel == UpdateConfig.Beta ? " Beta" : "");
     public static string Product => App.GetCustomAttribute<AssemblyProductAttribute>()!.Product;
     public static bool Ultra => Get("Edition") == "ultra";

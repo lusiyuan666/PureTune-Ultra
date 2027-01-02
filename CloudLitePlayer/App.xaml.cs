@@ -32,7 +32,10 @@ public partial class App : Application
             base.OnStartup(e);
             bool isolated = string.Equals(Path.GetFullPath(probe), AppPaths.DataDirectory,
                 StringComparison.OrdinalIgnoreCase);
-            Shutdown(isolated && Resources.Count + Resources.MergedDictionaries.Count > 0 ? 73 : 74);
+            // --data-dir alone can mask a failed launcher's path check.
+            var entry = Environment.GetEnvironmentVariable("PURETUNE_LAUNCHER");
+            bool recognized = entry == null || string.Equals(entry, AppPaths.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+            Shutdown(isolated && recognized && Resources.Count + Resources.MergedDictionaries.Count > 0 ? 73 : 74);
             return;
         }
         InstallGlobalExceptionHandlers();

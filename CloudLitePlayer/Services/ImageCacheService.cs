@@ -48,15 +48,70 @@ public sealed class ImageCacheService : IDisposable
     private readonly object _lock = new();
 
     public ImageCacheService() : this(Path.Combine(AppPaths.DataDirectory, "covers"),
-        ImageHandler()) { }
+        new ArtworkTransport()) { }
 
-    private static SocketsHttpHandler ImageHandler()
+    private static SocketsHttpHandler ImageHandler(Uri? proxy = null)
     {
-        var handler = QqMediaCheck.PublicHandler();
+        var handler = proxy == null ? QqMediaCheck.PublicHandler() : new SocketsHttpHandler
+        {
+            UseCookies = false, AllowAutoRedirect = false, UseProxy = true,
+            Proxy = new WebProxy(proxy), PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        };
         handler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45);
         handler.MaxConnectionsPerServer = 6;
         handler.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
         return handler;
+    }
+
+    // Fake-IP DNS is meaningful only to the configured local proxy. Never connect
+    // to a synthetic address directly or forward a private/mixed answer.
+    internal static bool CanRelayArtwork(Uri target, Uri? proxy, IPAddress[] answers) =>
+        target.IsAbsoluteUri && target.Scheme == "https" && ArtworkUri(target.AbsoluteUri) == target &&
+        NeteaseAudioUrlPolicy.IsLoopbackProxy(proxy) &&
+        answers.Length != 0 && answers.All(NeteaseAudioUrlPolicy.IsSynthetic);
+
+    private sealed class ArtworkTransport : DelegatingHandler
+    {
+        private readonly Dictionary<Uri, HttpMessageInvoker> _relays = new();
+        private bool _closed;
+
+        internal ArtworkTransport() : base(ImageHandler()) { }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var target = request.RequestUri!;
+            var proxy = HttpClient.DefaultProxy.GetProxy(target);
+            if (proxy != null && NeteaseAudioUrlPolicy.IsLoopbackProxy(proxy) &&
+                CanRelayArtwork(target, proxy, await Dns.GetHostAddressesAsync(target.IdnHost, ct).ConfigureAwait(false)))
+            {
+                HttpMessageInvoker relay;
+                lock (_relays)
+                {
+                    ObjectDisposedException.ThrowIf(_closed, this);
+                    if (!_relays.TryGetValue(proxy, out relay!))
+                    {
+                        if (_relays.Count >= 4) throw new HttpRequestException("图片代理变更过于频繁");
+                        _relays.Add(proxy, relay = new HttpMessageInvoker(ImageHandler(proxy)));
+                    }
+                }
+                return await relay.SendAsync(request, ct).ConfigureAwait(false);
+            }
+            return await base.SendAsync(request, ct).ConfigureAwait(false);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                lock (_relays)
+                {
+                    _closed = true;
+                    foreach (var relay in _relays.Values) relay.Dispose();
+                    _relays.Clear();
+                }
+            }
+            base.Dispose(disposing);
+        }
     }
 
     private readonly CancellationTokenSource _shutdown = new();
@@ -166,6 +221,7 @@ public sealed class ImageCacheService : IDisposable
     private static readonly int[] PreviewSizes =
         [320, 256, 240, 220, 200, 192, 176, 160, 144, 128, 120, 112, 104, 96, 88, 80, 72, 64, 56, 48];
     private static readonly int[] OfflineSizes = [MaxDecodeSize, .. PreviewSizes];
+    private static readonly int[] CommonCoverSizes = [72, 64, 80, 320, MaxDecodeSize];
 
     internal BitmapImage? TryGetPlaybackPreview(string? url)
     {
@@ -174,17 +230,17 @@ public sealed class ImageCacheService : IDisposable
         return null;
     }
 
-    private async Task<BitmapImage?> ReadOriginalFromPreviewAsync(string url)
+    private async Task<BitmapImage?> ReadOriginalFromPreviewAsync(string url, int decodeSize)
     {
-        foreach (int size in PreviewSizes)
+        foreach (int size in decodeSize == MaxDecodeSize ? PreviewSizes : CommonCoverSizes)
         {
-            if (AppendResizeParam(url, size) != url) continue;
+            if (size == decodeSize) continue; // Only called for unmodified QQ artwork URLs.
             string path = Path.Combine(_diskCacheDir, $"{HashKey($"{url}#{size}")}.jpg");
             if (!File.Exists(path)) continue;
             try
             {
                 var bytes = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
-                if (await TryDecodeAsync(bytes, MaxDecodeSize).ConfigureAwait(false) is { } original)
+                if (await TryDecodeAsync(bytes, decodeSize).ConfigureAwait(false) is { } original)
                     return original;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -375,9 +431,9 @@ public sealed class ImageCacheService : IDisposable
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
-        if (size == MaxDecodeSize && Uri.TryCreate(sizedUrl, UriKind.Absolute, out var uri) &&
+        if (size <= MaxDecodeSize && Uri.TryCreate(sizedUrl, UriKind.Absolute, out var uri) &&
             uri.Host is "y.gtimg.cn" or "y.qq.com" &&
-            await ReadOriginalFromPreviewAsync(sizedUrl).ConfigureAwait(false) is { } original)
+            await ReadOriginalFromPreviewAsync(sizedUrl, size).ConfigureAwait(false) is { } original)
             return original;
 
         // A truncated file or a CDN error page must never become a permanent cache hit.
@@ -406,7 +462,8 @@ public sealed class ImageCacheService : IDisposable
                 await SaveToDiskAsync(path, data).ConfigureAwait(false);
                 return image;
             }
-            catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException) { }
+            catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException
+                or System.Net.Sockets.SocketException) { }
         }
         return null;
     }

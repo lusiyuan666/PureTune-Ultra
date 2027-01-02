@@ -78,11 +78,15 @@ public sealed class NeteaseAudioUrlPolicy : IDisposable
         return addresses;
     }
 
-    private static bool IsSynthetic(IPAddress address)
+    internal static bool IsSynthetic(IPAddress address)
     {
         var b = address.GetAddressBytes();
         return b.Length == 4 && b[0] == 198 && b[1] is 18 or 19;
     }
+
+    internal static bool IsLoopbackProxy(Uri? proxy) =>
+        proxy is { IsAbsoluteUri: true, Scheme: "http" or "https", UserInfo.Length: 0 } &&
+        IPAddress.TryParse(proxy.IdnHost, out var ip) && IPAddress.IsLoopback(ip);
 
     // A local proxy may publish synthetic answers for every CDN. Never add them to
     // IsPublicAddress or pass one to the direct connector. Use the official host over
@@ -98,8 +102,7 @@ public sealed class NeteaseAudioUrlPolicy : IDisposable
         {
             var secure = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = -1 }.Uri;
             var proxy = _proxyFor(secure);
-            if (proxy is { IsAbsoluteUri: true, Scheme: "http" or "https", UserInfo.Length: 0 }
-                && IPAddress.TryParse(proxy.IdnHost, out var ip) && IPAddress.IsLoopback(ip))
+            if (IsLoopbackProxy(proxy))
                 return (secure, proxy);
         }
         throw new HttpRequestException("Audio DNS returned a non-public destination.");

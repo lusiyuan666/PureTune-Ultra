@@ -2,7 +2,7 @@
 
 把 QQ 音乐、网易云音乐和本地文件排在同一个队列里听。你可以把几张歌单合并到本机，让歌词跟着歌声逐字展开，也可以把歌词留在桌面上，只看正在唱的那一句。
 
-[**下载 12.7.10 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.10/PureTune-12.7.10-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10)　·　[实机截图](docs/Gallery.md)　·　[升级与数据](#升级与数据)　·　[相比原版](#相比原版)
+[**下载 12.7.11 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.11/PureTune-12.7.11-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.11)　·　[实机截图](docs/Gallery.md)　·　[升级与数据](#升级与数据)　·　[相比原版](#相比原版)
 
 基于 [i-han9 的 PureTune](https://github.com/i-han9/PureTune) 独立开发，由 [@lusiyuan666](https://github.com/lusiyuan666) 维护。适用于 Windows 10 1809 及以上版本和 Windows 11。
 
@@ -85,9 +85,17 @@
 
 ## 更新说明
 
-**12.7.10 · 2027 年 1 月 2 日**　[完整更新日志](CHANGELOG.md) · [所有版本](https://github.com/lusiyuan666/PureTune-Ultra/releases)
+**12.7.11 · 2027 年 1 月 2 日**　[完整更新日志](CHANGELOG.md) · [所有版本](https://github.com/lusiyuan666/PureTune-Ultra/releases)
 
-本版界面显示 **1.4.2 · U2**，Windows 安装包和自动更新使用 **12.7.10**。
+本版界面显示 **1.4.2 · U3**，Windows 安装包和自动更新使用 **12.7.11**。
+
+- **升级后找回原资料**　修复部分 Windows 启动路径带扩展前缀时，播放器误用空数据目录的问题。标准和兼容模式均识别原目录，安装自检也会确认这一点。
+- **封面和头像**　修复使用本机代理和虚拟 DNS 时，新图片加载失败、列表显示黑白占位块的问题。恢复图片加载无需关闭代理或清空缓存。
+- **侧栏缩略图**　QQ 歌单可从相同地址已缓存的原图重新生成缩略图，减少重复下载。
+
+如果曾在空白资料下新增歌单或播放记录，请先保留整个 `Data` 文件夹。修复版优先读取原资料，不自动合并两处数据。
+
+### 12.7.10 的主要变化
 
 - **桌面歌词**　开启后默认在游戏和其他全屏窗口中保持显示。锁定或鼠标穿透时，将鼠标停在歌词上约一秒即可看到解锁按钮。部分独占全屏游戏仍会限制桌面叠加显示。
 - **歌词与播放控制**　顶栏集中管理歌词选项，喜欢、评论和桌面歌词保留独立入口。点「＋」可下载歌曲、添加到歌单或切换封面律动。移除了迷你播放窗口。
@@ -106,7 +114,7 @@
 
 ## 相比原版
 
-当前 Windows 版为 **12.7.10（1.4.2 · U2）**。常用差异可以直接查看 [跨歌单定位](CloudLitePlayer/MainWindow.TrackLocator.cs)、[悬停解锁](CloudLitePlayer/DesktopLyricsWindow.Unlock.cs) 和 [播放页控件](CloudLitePlayer/MainWindow.xaml)。下方折叠表保留早期版本的逐项源码对照。
+当前 Windows 版为 **12.7.11（1.4.2 · U3）**。常用差异可以直接查看 [跨歌单定位](CloudLitePlayer/MainWindow.TrackLocator.cs)、[悬停解锁](CloudLitePlayer/DesktopLyricsWindow.Unlock.cs) 和 [播放页控件](CloudLitePlayer/MainWindow.xaml)。下方折叠表保留早期版本的逐项源码对照。
 
 <details>
 <summary>历史对照 · 原版 1.4.1 与 Ultra 12.7.5</summary>

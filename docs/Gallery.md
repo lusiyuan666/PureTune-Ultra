@@ -1,6 +1,6 @@
 # PureTune Ultra · Windows 实机图集
 
-[返回项目首页](../README.md)　·　[下载 Windows 版](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10)　·　[常用快捷键](../README.md#快捷键)
+[返回项目首页](../README.md)　·　[下载 Windows 版](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.11)　·　[常用快捷键](../README.md#快捷键)
 
 以下 25 张图截自 Windows 上运行的 PureTune Ultra 12.7.10。保留了界面的实际比例，裁去了账号、私人歌单和本机目录。点击图片可查看原图。
 

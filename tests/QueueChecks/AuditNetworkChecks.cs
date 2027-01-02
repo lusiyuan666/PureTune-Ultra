@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Reflection;
 using CloudLitePlayer.Models;
@@ -19,6 +20,14 @@ internal static class AuditNetworkChecks
         string root = Directory.CreateTempSubdirectory("PT-network-").FullName;
         try
         {
+            const string expected = @"G:\Music 测试\Data\Runtime\Standard\PureTune.exe";
+            Check(AppPaths.SameHostPath(expected, expected.ToLowerInvariant()) &&
+                AppPaths.SameHostPath(expected, @"\\?\" + expected) &&
+                !AppPaths.SameHostPath(expected, @"\\?\" + expected.Replace("Standard", "Compatible")) &&
+                !AppPaths.SameHostPath(expected, @"\\.\" + expected) &&
+                !AppPaths.SameHostPath(expected, @"\\?\UNC\" + expected) &&
+                !AppPaths.SameHostPath(expected, null), "launcher exact host path");
+            CheckArtwork(root);
             var box = Convert.FromHexString("000000016D6F6F76FFFFFFFFFFFFFFF0");
             byte[] asf = new byte[54];
             Convert.FromHexString("3026B2758E66CF11A6D900AA0062CE6C").CopyTo(asf, 0);
@@ -99,5 +108,48 @@ internal static class AuditNetworkChecks
             Console.WriteLine("PASS session migration, URL and path policy, retry cap, bounded metadata");
         }
         finally { Directory.Delete(root, true); }
+    }
+    private sealed class Offline : HttpMessageHandler
+    {
+        internal int Requests;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
+    }
+
+    private static void CheckArtwork(string root)
+    {
+        const string url = "https://y.gtimg.cn/music/photo/cover.jpg";
+        var proxy = new Uri("http://127.0.0.1:7897");
+        IPAddress[] fake = [IPAddress.Parse("198.18.0.5"), IPAddress.Parse("198.19.2.3")];
+        Check(ImageCacheService.CanRelayArtwork(new Uri(url), proxy, fake) &&
+            ImageCacheService.CanRelayArtwork(new Uri("https://p4.music.126.net/avatar"), new Uri("http://[::1]:7897"), fake) &&
+            !ImageCacheService.CanRelayArtwork(new Uri(url), null, fake) &&
+            !ImageCacheService.CanRelayArtwork(new Uri(url), new Uri("http://192.168.1.1"), fake) &&
+            !ImageCacheService.CanRelayArtwork(new Uri(url), new Uri("http://test@127.0.0.1"), fake) &&
+            !ImageCacheService.CanRelayArtwork(new Uri("https://y.gtimg.cn.invalid/"), proxy, fake) &&
+            !ImageCacheService.CanRelayArtwork(new Uri("http://y.gtimg.cn/"), proxy, fake) &&
+            !ImageCacheService.CanRelayArtwork(new Uri(url), proxy, []) &&
+            !ImageCacheService.CanRelayArtwork(new Uri(url), proxy, [fake[0], IPAddress.Loopback]) &&
+            !ImageCacheService.CanRelayArtwork(new Uri(url), proxy, [fake[1], IPAddress.Parse("8.8.8.8")]) &&
+            !ImageCacheService.CanRelayArtwork(new Uri(url), proxy, [IPAddress.Parse("10.0.0.1")]) &&
+            !NeteaseAudioUrlPolicy.IsPublicAddress(fake[0]), "artwork synthetic DNS isolation");
+        var transport = new Offline();
+        var folder = Path.Combine(root, "artwork");
+        using var cache = new ImageCacheService(folder, transport);
+        var key = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url + "#72"));
+        var path = Path.Combine(folder, Convert.ToHexString(key.AsSpan(0, 10)).ToLowerInvariant() + ".jpg");
+        var encoder = new System.Windows.Media.Imaging.JpegBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(
+            System.Windows.Media.Imaging.BitmapSource.Create(160, 120, 96, 96,
+                System.Windows.Media.PixelFormats.Bgr24, null, new byte[160 * 120 * 3], 160 * 3)));
+        using (var output = File.Create(path)) encoder.Save(output);
+        var thumb = cache.GetImageAsync(url, 64).GetAwaiter().GetResult();
+        Check(thumb is { PixelWidth: 64, PixelHeight: 48 } && transport.Requests == 0,
+            "72px track cache supplies 64px sidebar offline");
+        Check(cache.GetImageAsync(url + "?other", 64).GetAwaiter().GetResult() == null && transport.Requests > 0,
+            "different artwork cannot borrow cached bytes");
     }
 }
