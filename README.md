@@ -1,16 +1,14 @@
-<a href="https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10"><img src="docs/screenshots/u2-sailing.svg" width="100%" alt="PureTune Ultra 12.7.10 · 1.4.2 U2，Windows 版，支持 QQ 音乐、网易云音乐和本地音乐"></a>
-
 # PureTune Ultra
 
 把 QQ 音乐、网易云音乐和本地文件排在同一个队列里听。你可以把几张歌单合并到本机，让歌词跟着歌声逐字展开，也可以把歌词留在桌面上，只看正在唱的那一句。
 
-[**下载 12.7.10 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.10/PureTune-12.7.10-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10)　·　[完整图集](docs/Gallery.md)　·　[升级与数据](#升级与数据)　·　[相比原版](#相比原版)
+[**下载 12.7.10 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.10/PureTune-12.7.10-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10)　·　[实机截图](docs/Gallery.md)　·　[升级与数据](#升级与数据)　·　[相比原版](#相比原版)
 
 基于 [i-han9 的 PureTune](https://github.com/i-han9/PureTune) 独立开发，由 [@lusiyuan666](https://github.com/lusiyuan666) 维护。适用于 Windows 10 1809 及以上版本和 Windows 11。
 
-<a href="docs/screenshots/u2-04-on.png"><img src="docs/screenshots/u2-04-on.png" width="100%" alt="12.7.10 歌词页，左侧是暮色航线的封面和播放控制，右侧是双语歌词"></a>
+[![PureTune Ultra 在 Windows 上打开 Tank 吕建忠《三国恋》，左侧为唱片封面与播放控制，右侧为逐字歌词](docs/screenshots/windows-playing.jpg)](docs/screenshots/windows-playing.jpg)
 
-<sub>12.7.10 开发版界面，使用《暮色航线》演示数据。点图查看原尺寸。[查看歌词选项、下载菜单和评论区](docs/Gallery.md#歌词播放页)</sub>
+《三国恋》 · Tank 吕建忠　｜　Windows 12.7.10 本机播放器截图　·　[查看隐藏控制栏后的歌词页](docs/Gallery.md#沉浸阅读)
 
 ## 这版可以这样用
 
@@ -28,43 +26,24 @@
 
 点击播放栏封面进入歌词页，按 `F11` 切换全屏。进度条下方依次是独占输出、音质、评论和桌面歌词。喜欢按钮紧挨下一首，点一次就能收藏。
 
-<table>
-<tr>
-<td width="50%" valign="top"><a href="docs/screenshots/u2-05-small.png"><img src="docs/screenshots/u2-05-small.png" width="100%" alt="歌词选项面板"></a><br><b>让歌词跟上音乐</b><br>在「歌词选项」调整字号、显示方式、翻译和本曲校时。若整份歌词都不对，再用「匹配歌词」换一个版本。</td>
-<td width="50%" valign="top"><a href="docs/screenshots/u2-03-plus.png"><img src="docs/screenshots/u2-03-plus.png" width="100%" alt="加号菜单中的添加到歌单、下载歌曲和封面律动"></a><br><b>边听边整理</b><br>点「＋」将歌曲加入歌单或下载。封面律动也在这里，新用户默认关闭。</td>
-</tr>
-</table>
+| 调整歌词 | 管理当前歌曲 |
+| :--- | :--- |
+| [![顶栏歌词选项菜单](docs/screenshots/windows-lyrics-options.jpg)](docs/screenshots/windows-lyrics-options.jpg) | [![播放键右侧的加号菜单](docs/screenshots/windows-song-actions.jpg)](docs/screenshots/windows-song-actions.jpg) |
+| 点左上角「歌词选项」，调整字号、切换显示方式、校准本曲时间或重新匹配歌词。 | 点「＋」，可以添加到歌单、下载歌曲或开关封面律动。评论和桌面歌词可以直接点进度条下的图标。 |
 
 ### 从另一张歌单找回当前曲目
 
-例如从「爱听」播放一首歌，再切到「会听」。点定位后，如果当前列表里没有这首歌，Ultra 会优先核对播放来源，再查找当前账号下其他歌单中的匹配项。找到后跳转并将歌曲滚动到可见位置。
+例如从通勤歌单播放一首歌，再切到另一张歌单。点定位后，如果当前列表里没有这首歌，Ultra 会优先核对播放来源，再查找当前账号下其他歌单中的匹配项。找到后跳转并将歌曲滚动到可见位置。
 
 已登录时，确认歌单都没有这首歌才会打开待播清单。遇到歌单尚未同步或网络请求失败，播放器会提示稍后重试。未登录时可以直接定位到待播清单。
 
 ### 按设备调音
 
-<details>
-<summary>查看智能响度平衡、空间音效和十段均衡器</summary>
-
-<a href="docs/screenshots/ultra-effects-1278.png"><img src="docs/screenshots/ultra-effects-1278.png" width="100%" alt="12.7.8 音效与均衡器界面"></a>
-
-在「偏好设置 → 播放与音质 → 音效与均衡器」选择输出设备。耳机和音箱可以保留不同曲线，双击单个滑杆可归零。上图截自 12.7.8。
-
-</details>
+在「偏好设置 → 播放与音质 → 音效与均衡器」选择输出设备。耳机和音箱可以保留不同的均衡器曲线，双击单个滑杆可归零。不同专辑之间音量落差较大时，可以先打开智能响度平衡，再按喜好调整低音和人声。
 
 ### 歌单与本地音乐
 
-<table>
-<tr>
-<td width="65%" rowspan="2" valign="middle"><a href="docs/screenshots/ultra-home.png?raw=true"><img src="docs/screenshots/preview/home.jpg" width="100%" alt="浅色首页的每日推荐、精选歌单和悬浮播放栏"></a><br><b>首页与每日推荐</b></td>
-<td width="35%"><a href="docs/screenshots/ultra-playlist.jpg?raw=true"><img src="docs/screenshots/preview/playlist.jpg" width="100%" alt="耳机里的夏天，混排 QQ 音乐、网易云和本地歌曲"></a><br><b>跨平台歌单</b></td>
-</tr>
-<tr><td><a href="docs/screenshots/ultra-albums.jpg?raw=true"><img src="docs/screenshots/preview/albums.jpg" width="100%" alt="深色主题下的本地专辑封面墙"></a><br><b>本地专辑</b></td></tr>
-</table>
-
-图中「耳机里的夏天」在 QQ 音乐里有 **10 首**。加上本机保存的 **4 首**其他来源的歌曲，Ultra 可连播 **14 首**。点「仅看跨平台」就能找到这 4 首。
-
-<sub>以上三张歌单与本地音乐截图沿用 12.7.5 演示图，示例曲目为周杰伦《晴天》。昵称、歌单、评论、播放状态与歌词文字均用于演示。点击预览可查看原图。</sub>
+一张平台歌单也能收录其他来源的歌曲。列表上方会分别标出平台曲目数和本机附加数，点「仅看跨平台」可以单独查看后者。本机附加的歌曲只保存在当前设备，换电脑前请备份本机数据。
 
 ## 更新说明
 
@@ -83,17 +62,7 @@
 
 先在播放栏打开桌面歌词，再进入「偏好设置 → 桌面歌词」。只想看一句，可以选「极简单行」。希望玩游戏时减少动画，可以选「游戏静态」，歌词会原位换句，暂停逐字、滚动和桌面 HDR。
 
-<table>
-<tr>
-<td valign="top" width="33%"><a href="docs/screenshots/ultra-desktop.jpg?raw=true"><img src="docs/screenshots/preview/desktop.jpg" width="100%" alt="布局"></a><br><b>布局</b><br>六种布局可选，长句可跟随进度。</td>
-<td valign="top" width="33%"><a href="docs/screenshots/ultra-visibility.jpg?raw=true"><img src="docs/screenshots/preview/visibility.jpg" width="100%" alt="显隐"></a><br><b>显隐</b><br>全屏自动置顶，可选临时移到副屏。</td>
-<td valign="top" width="33%"><a href="docs/screenshots/ultra-game.jpg?raw=true"><img src="docs/screenshots/preview/game.jpg" width="100%" alt="游戏静态"></a><br><b>游戏静态</b><br>换回普通布局，原有动效随之恢复。</td>
-</tr>
-</table>
-
 > **全屏时看不到歌词？** 请先确认播放栏的桌面歌词已打开。进入全屏时会自动置顶并穿透鼠标，切出后恢复。部分独占全屏游戏会绕过桌面合成，单屏建议改用无边框全屏，双屏可开启「全屏时临时将歌词移到另一块屏幕」。
-
-[查看桌面逐字、HDR、液态玻璃与缓存设置的高清图](docs/Gallery.md)
 
 ## 相比原版
 
