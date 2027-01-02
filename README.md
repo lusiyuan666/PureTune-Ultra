@@ -2,7 +2,7 @@
 
 **一张歌单，三个来源。** 把 QQ 音乐、网易云音乐和本地文件排在一起听。在现有歌单里补上另一平台的歌，手机上的原歌单保持不变。也可以直接新建本机歌单。
 
-[**下载 12.7.7 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.7/PureTune-12.7.7-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.7)　·　[相比原版](#相比原版)　·　[完整图集](docs/Gallery.md)　·　[更新说明](#更新说明)　·　[升级与数据](#升级与数据)
+[**下载 12.7.8 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.8/PureTune-12.7.8-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.8)　·　[相比原版](#相比原版)　·　[完整图集](docs/Gallery.md)　·　[更新说明](#更新说明)　·　[升级与数据](#升级与数据)
 
 基于 [i-han9 的 PureTune](https://github.com/i-han9/PureTune) 独立开发，由 [@lusiyuan666](https://github.com/lusiyuan666) 维护。适用于 Windows 10 1809 及以上版本和 Windows 11。
 
@@ -26,13 +26,15 @@
 
 ## 更新说明
 
-**12.7.7 · 2027 年 1 月 2 日**　[完整更新日志](CHANGELOG.md) · [所有版本](https://github.com/lusiyuan666/PureTune-Ultra/releases)
+**12.7.8 · 2027 年 1 月 2 日**　[完整更新日志](CHANGELOG.md) · [所有版本](https://github.com/lusiyuan666/PureTune-Ultra/releases)
 
-- **偏好设置**　设置分成九类，支持搜索。收听同步和账号放在一起，快捷键与启动设置合并。资源占用、诊断和性能模式放在同一页。切换设置时窗口大小保持不变，外观预览按比例显示。
-- **免费听歌与缓存快照**　在「下载与缓存」里统一管理网易云音乐和 QQ 音乐。用同一账号在手机端看一次广告领取免费时长，确认原曲可播后保存快照。只要快照还在，同一账号在本机可以继续听已缓存的歌曲。
-- **缓存保留**　播放缓存取消 24 小时过期。关闭新增缓存、调低上限或空间不足时，已有歌曲保留。普通缓存和两平台快照分别管理容量，空间不足时暂停新增，可手动清理或调高上限。
-- **歌词显示**　支持提前换行，下一句开唱前保持原色。逐字扫光速度可连续调节，20% 按每个字的时间匀速扫过。优化逐行渐亮、HDR 高光同步及 4K 双语歌词渲染。
-- **安装更新**　修复升级时临时自检程序仍被占用，导致更新报错的问题。延后清理占用中的临时文件，保留原数据目录。
+本版界面显示 **1.4.2 · U1**，安装包和自动更新沿用 Ultra 的 **12.7.8** 版本号。
+
+- **响度平衡与 EQ**　打开「偏好设置 → 播放与音质 → 音效与均衡器」，可启用智能响度平衡、十段均衡器和空间音效。设置按输出设备保存，首次使用默认关闭。
+- **本地歌词**　支持音频文件内嵌歌词、双语和增强 LRC，兼容 UTF-8、UTF-16 和 GB18030。可在歌曲同目录或 Lyrics、lrc 子目录查找同名歌词，手动匹配优先。
+- **多歌单合并导入**　在本机歌单中点「合并导入」，可选多个网易云、QQ 音乐和本机歌单，或粘贴歌单链接、数字 ID。先预览新增和重复数量，再确认导入。合并结果保存在本机，不改动云端原歌单。
+- **歌单封面**　可用歌曲封面自动拼图，也可选择自定义封面，随时切回自动生成。
+- **迷你播放**　点主窗口右上角的迷你播放按钮，可在小窗中查看歌词、切歌和暂停，支持拖动与置顶。
 
 ### 游戏里怎么看歌词
 
@@ -54,7 +56,7 @@
 
 本表对照原作者 [PureTune v1.4.1](https://github.com/i-han9/PureTune/releases/tag/v1.4.1) 与本仓库 [Ultra v12.7.5](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.5) 的正式发布源码。两边独立编号。**两版都支持** QQ 音乐、网易云音乐、本地文件、逐字与桌面歌词、队列拖动、WASAPI 独占和应用内更新。
 
-**怎么选？** 经常混排三个来源、给单曲换歌词，或需要游戏副屏歌词和 HDR 高亮，可以先试 Ultra。重视内嵌歌词格式、按设备保存均衡器与响度设置，建议也看看[原版的音频与音效中心](https://github.com/i-han9/PureTune/blob/v1.4.1/web/src/components/AudioCenterModal.tsx)。原版 1.4.1 还修复了 QQ 自建歌单写入和大歌单分页。
+**新版变化**　以下为历史版本对照。自 [Ultra 12.7.8](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.8) 起，Ultra 也支持内嵌歌词、按设备保存均衡器和响度设置，以及多歌单合并导入。
 
 | 使用场景 | 原版 1.4.1 | Ultra 12.7.5 |
 | --- | --- | --- |
