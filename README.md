@@ -1,31 +1,58 @@
-<a href="https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10"><img src="docs/screenshots/ultra-12710.svg" width="100%" alt="PureTune Ultra 12.7.10 · 1.4.2 U2，Windows 跨平台歌单与十段均衡器"></a>
+<a href="https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10"><img src="docs/screenshots/u2-sailing.svg" width="100%" alt="PureTune Ultra 12.7.10 · 1.4.2 U2，Windows 版，支持 QQ 音乐、网易云音乐和本地音乐"></a>
 
 # PureTune Ultra
 
-**把 QQ 音乐、网易云音乐和本地歌曲排在一起听。** 选几张歌单，先看哪些歌重复，再合并到本机。原歌单留在各自的平台上。换到耳机或音箱，播放器会记住为这个输出设备调好的均衡器、响度平衡和空间音效。
+把 QQ 音乐、网易云音乐和本地文件排在同一个队列里听。你可以把几张歌单合并到本机，让歌词跟着歌声逐字展开，也可以把歌词留在桌面上，只看正在唱的那一句。
 
 [**下载 12.7.10 正式版 · Windows x64**](https://github.com/lusiyuan666/PureTune-Ultra/releases/download/v12.7.10/PureTune-12.7.10-Setup-x64.exe)　·　[发布说明与校验文件](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.10)　·　[完整图集](docs/Gallery.md)　·　[升级与数据](#升级与数据)　·　[相比原版](#相比原版)
 
 基于 [i-han9 的 PureTune](https://github.com/i-han9/PureTune) 独立开发，由 [@lusiyuan666](https://github.com/lusiyuan666) 维护。适用于 Windows 10 1809 及以上版本和 Windows 11。
 
+<a href="docs/screenshots/u2-04-on.png"><img src="docs/screenshots/u2-04-on.png" width="100%" alt="12.7.10 歌词页，左侧是暮色航线的封面和播放控制，右侧是双语歌词"></a>
+
+<sub>12.7.10 开发版界面，使用《暮色航线》演示数据。点图查看原尺寸。[查看歌词选项、下载菜单和评论区](docs/Gallery.md#歌词播放页)</sub>
+
 ## 这版可以这样用
 
 | 想做什么 | 从哪里开始 |
 | --- | --- |
+| 找回正在听的歌 | 在歌单页点「定位当前播放歌曲」。即使已经切到另一张歌单，也会优先回到这首歌所在的位置。 |
+| 下载当前歌曲 | 在歌词页点播放键右侧的「＋」→「下载歌曲」。也可将鼠标移到歌单或待播清单中的歌曲上，点下载图标。可用音质和下载权限取决于音源。 |
+| 解锁桌面歌词 | 主窗口收起后，将鼠标停在锁定的歌词上约一秒，点击浮现的解锁图标即可。 |
 | 换歌时少调几次音量 | 在「偏好设置 → 播放与音质 → 音效与均衡器」打开智能响度平衡。十段 EQ 支持预设和自定义，每段可调 ±12 dB。 |
 | 把几张歌单合成一张 | 进入本机歌单，点「合并导入」。选好来源后预览新增和重复数量，再确认导入。 |
 | 给本地歌曲配上歌词 | 将同名 LRC 放在歌曲旁边，或放入 Lyrics、lrc 子目录。也能读取内嵌歌词，支持双语与逐字显示。 |
 | 工作或游戏时看歌词 | 在播放栏打开桌面歌词。六种桌面布局可单独设置，游戏静态模式支持原位换句。 |
 
-<a href="docs/screenshots/ultra-effects-1278.png?raw=true"><img src="docs/screenshots/ultra-effects-1278.png" width="100%" alt="音效与均衡器实机界面，展示智能响度平衡、空间音效和十段 EQ"></a>
-
-<sub>12.7.8 实机界面，左下角显示 1.4.2 · U1。图中音效开关已关闭，保留了自定义曲线。首次使用默认关闭音效。</sub>
-
 ## 界面预览
 
-<a href="docs/screenshots/ultra-lyrics.png?raw=true"><img src="docs/screenshots/preview/lyrics.jpg" width="100%" alt="《晴天》演示画面，左侧为封面、Hi-Res 音质和播放控制，右侧为逐字高亮示例"></a>
+点击播放栏封面进入歌词页，按 `F11` 切换全屏。进度条下方依次是独占输出、音质、评论和桌面歌词。喜欢按钮紧挨下一首，点一次就能收藏。
 
-**沉浸歌词**　点击播放栏封面进入，按 `F11` 切换全屏。当前行逐渐变清晰，未唱到的字和前后两行使用相同的底色。歌词版本不对时，在「歌词选项」中点「匹配歌词」换一个版本，歌曲从当前位置继续播放。
+<table>
+<tr>
+<td width="50%" valign="top"><a href="docs/screenshots/u2-05-small.png"><img src="docs/screenshots/u2-05-small.png" width="100%" alt="歌词选项面板"></a><br><b>让歌词跟上音乐</b><br>在「歌词选项」调整字号、显示方式、翻译和本曲校时。若整份歌词都不对，再用「匹配歌词」换一个版本。</td>
+<td width="50%" valign="top"><a href="docs/screenshots/u2-03-plus.png"><img src="docs/screenshots/u2-03-plus.png" width="100%" alt="加号菜单中的添加到歌单、下载歌曲和封面律动"></a><br><b>边听边整理</b><br>点「＋」将歌曲加入歌单或下载。封面律动也在这里，新用户默认关闭。</td>
+</tr>
+</table>
+
+### 从另一张歌单找回当前曲目
+
+例如从「爱听」播放一首歌，再切到「会听」。点定位后，如果当前列表里没有这首歌，Ultra 会优先核对播放来源，再查找当前账号下其他歌单中的匹配项。找到后跳转并将歌曲滚动到可见位置。
+
+已登录时，确认歌单都没有这首歌才会打开待播清单。遇到歌单尚未同步或网络请求失败，播放器会提示稍后重试。未登录时可以直接定位到待播清单。
+
+### 按设备调音
+
+<details>
+<summary>查看智能响度平衡、空间音效和十段均衡器</summary>
+
+<a href="docs/screenshots/ultra-effects-1278.png"><img src="docs/screenshots/ultra-effects-1278.png" width="100%" alt="12.7.8 音效与均衡器界面"></a>
+
+在「偏好设置 → 播放与音质 → 音效与均衡器」选择输出设备。耳机和音箱可以保留不同曲线，双击单个滑杆可归零。上图截自 12.7.8。
+
+</details>
+
+### 歌单与本地音乐
 
 <table>
 <tr>
@@ -37,7 +64,7 @@
 
 图中「耳机里的夏天」在 QQ 音乐里有 **10 首**。加上本机保存的 **4 首**其他来源的歌曲，Ultra 可连播 **14 首**。点「仅看跨平台」就能找到这 4 首。
 
-<sub>本节沿用 12.7.5 演示图，示例曲目为周杰伦《晴天》。昵称、歌单、评论、播放状态与歌词文字均用于演示。点击预览可查看原图。</sub>
+<sub>以上三张歌单与本地音乐截图沿用 12.7.5 演示图，示例曲目为周杰伦《晴天》。昵称、歌单、评论、播放状态与歌词文字均用于演示。点击预览可查看原图。</sub>
 
 ## 更新说明
 
@@ -69,6 +96,11 @@
 [查看桌面逐字、HDR、液态玻璃与缓存设置的高清图](docs/Gallery.md)
 
 ## 相比原版
+
+当前 Windows 版为 **12.7.10（1.4.2 · U2）**。常用差异可以直接查看 [跨歌单定位](CloudLitePlayer/MainWindow.TrackLocator.cs)、[悬停解锁](CloudLitePlayer/DesktopLyricsWindow.Unlock.cs) 和 [播放页控件](CloudLitePlayer/MainWindow.xaml)。下方折叠表保留早期版本的逐项源码对照。
+
+<details>
+<summary>历史对照 · 原版 1.4.1 与 Ultra 12.7.5</summary>
 
 本表对照原作者 [PureTune v1.4.1](https://github.com/i-han9/PureTune/releases/tag/v1.4.1) 与本仓库 [Ultra v12.7.5](https://github.com/lusiyuan666/PureTune-Ultra/releases/tag/v12.7.5) 的正式发布源码。两边独立编号。**两版都支持** QQ 音乐、网易云音乐、本地文件、逐字与桌面歌词、队列拖动、WASAPI 独占和应用内更新。
 
@@ -105,6 +137,8 @@
 | 音质与输出 | [音质选项](https://github.com/i-han9/PureTune/blob/v1.4.1/web/src/components/SettingControls.tsx#L4-L24) · [设备设置](https://github.com/i-han9/PureTune/blob/v1.4.1/web/src/components/SettingsModal.tsx#L635-L651) | [录音匹配](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/Services/RecordingMatcher.cs) · [独占输出](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/MainWindow.ImmersiveQueue.cs#L146-L172) |
 | 显示与后台 | [设置](https://github.com/i-han9/PureTune/blob/v1.4.1/web/src/components/SettingsModal.tsx) · [后台挂起](https://github.com/i-han9/PureTune/blob/v1.4.1/PureTune/MainWindow.xaml.cs#L661-L708) | [HDR](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/MainWindow.HdrSettings.cs) · [外观](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/MainWindow.Skins.cs) · [性能](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/Services/PerformancePolicy.cs) |
 | 缓存与升级 | [缓存管理](https://github.com/i-han9/PureTune/blob/v1.4.1/web/src/components/SettingsModal.tsx#L714-L749) · [更新](https://github.com/i-han9/PureTune/blob/v1.4.1/PureTune/Services/AppUpdateService.cs) | [免费听](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/MainWindow.FreeListening.cs) · [缓存性能](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/MainWindow.CachePerformance.cs) · [更新清单](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/Services/UpdateFeed.cs) · [安装包校验](https://github.com/lusiyuan666/PureTune-Ultra/blob/v12.7.5/CloudLitePlayer/Services/UpdatePackage.cs) |
+
+</details>
 
 </details>
 
